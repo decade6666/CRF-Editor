@@ -1545,6 +1545,75 @@ with reserve_project_history_purge(session, project_id, config) as files:
 
 ---
 
+### 19. Administrator Historical Differences and Word Revision Summary
+
+#### 1. Scope / Trigger
+
+C3 owns same-project captured-design comparison, the administrator comparison UI and an independent Word revision summary. Synchronize this contract when modifying comparison DTOs/readers, matching/order/impact/filter/count semantics, report generation or the archive-host lifecycle. C2 (§18) still owns persistence/originals/leases; C6 owns quick capture/project restore, C7 owns sealed-set production/read authorization, and C8 owns system recovery. No new migration, persistent identity, live-edit/merge/restore API, Agent change or scheduler is introduced here.
+
+#### 2. Signatures
+
+- `design_history_reader.py`: frozen `CapturedDesignRecord(design, info, column_widths_json)`, `make_captured_record(design, *, record_id, label, created_at, kind, origin, storage_source, column_widths=None, asset_hash=None, artifacts=())`; `CapturedRecordReader.read(record_id) -> CapturedDesignRecord`; `compare_history_records(reader, before_id, after_id, *, project_id, form_id=None, category=None)`.
+- `design_comparison_service.py`: `compare_design_records(before, after, *, form_id=None, category=None) -> ComparisonResult`; no DB, files, capture, rendering or writes. C6 can pass a validated coherent ephemeral current capture; C7 readers can serve the original captured project after live-project purge without querying live Project existence in the pure layer.
+- Dedicated current-admin GET routes under `/api/admin/projects/{project_id}/design-baselines`: `/comparison` and `/comparison/report`, registered before `/{baseline_id}`. Closed query: required `before_id` / `after_id` (lower-hex32), optional `form_id` / `category`, optional `result_hash` (lower-hex64). `/report` requires `result_hash`; both routes reject duplicate/unknown query keys. Category is `semantic|layout|order|delivery`.
+- Frontend `DesignBaselineComparison.vue` / `useDesignBaselineComparison({projectId, active, rows, page, contextVersion}, onAccessLost)` owns selection/result/report state; `comparisonGroups(result)` de-duplicates shared details, `formatComparisonValue(value, present)` preserves null/empty/absent. `DesignBaselinesView` synchronously advances `contextVersion` across every project/active departure, even when A→B→A coalesces before child render.
+- `design_revision_report_service.py`: `render_revision_report(result) -> bytes`; independent in-memory DOCX text/tables, using existing python-docx and C2's bounded seekable package sink. Response uses fixed safe filename, DOCX media type, SHA-256 in the existing opt-in `X-CRF-Original-SHA256` transport header and `Cache-Control: no-store`. This header does not turn the report into an archived original.
+
+#### 3. Contracts
+
+1. Reuse §18 preflight/fresh protected `archive_scope` admission. GET holds a short physical read snapshot established before current token/admin/project reads and no writer transaction; compare/download repeats authorization per request. `LiveBaselineReader` checks exact project membership, snapshot/layout hashes, complete pair indexes and actual retained-original size/hash through C2's verifier before comparison. It never reads current design/Logo or regenerates originals. Ordinary owner/Agent access stays denied; no product/private exchange inventory changes.
+2. Producer validation preserves schema1 IDs/case/nulls/legacy design values, refuses forged content hashes and incomplete/invalid artifact indexes, and derives capabilities from `kind`, not origin. `layout_mode` is `server_automatic|explicit|uncaptured`. Quick inputs have no independent layout/assets/originals; compare common persisted design including orientation/annotations, but label uncaptured files/independent widths unavailable rather than deletion/corruption. Current live API/UI produces/selects only C2 formal pairs. Synthetic data-only/scheduled/full-set readers establish the handoff, not an implemented C6/C7 producer.
+3. Same-table/parent row keys are a practical matching basis, always `unverified`, never proof of continuous identity. OID/attribute contradictions are `ambiguous`; remapped IDs stay additions/removals, with same-OID/similar/parent-conflicting candidates flagged rather than merged. A matched row's OID confidence is shared by attribute and relative-move items, so an order-only filter cannot remove its ambiguity or uncertain count. OIDs and labels are context/evidence only, never automatic fallback identity. Unchanged rows still retain the global caveat. Index unmatched evidence once; do not scan all candidate pairs.
+4. Compare semantic and persisted layout attributes through explicit schema descriptors. Relative order uses matched-row increasing-subsequence analysis (O(n log n)), not numeric ordinal equality; inserted/deleted rows do not move every following row. Preserve each existing surface's NULL ordering: units/field definitions follow their SQLite library lists (NULL-first), codelists follow their NULL-last query, forms retain Word's999999 sentinel, and codelist options retain Word's+infinity/NULL-last even when actual ordinals exceed999999. Other compared ordinal columns are non-nullable. Project-list ordinal is separate. Shared library changes occur once and carry the union of before/after affected form IDs, including legacy `field` dependencies and visit-form links. Build only direct graph memberships, freeze them, then share the parent's same immutable `frozenset` for every option; never copy `options × affected forms` before result-budget checks. Form groups reference change IDs, never duplicate global totals.
+5. Closed result: `contract_version=1`, `project_id`, `before`/`after` record metadata (distinct content/layout/asset/original hashes and capabilities), explicit `filters`, filtered `summary`, `overall_summary`, ordered `changes`, union `forms`, `warnings`, `result_hash`. Changes expose entity/key/OID/label, operation/category/attribute, before/after plus presence flags, affected forms, section and matching basis/confidence. Null, empty and absent remain distinct. Form filtering retains no-form/global/unplaced changes; category filtering applies explicitly. Counts measure difference items, not unique objects or sum of form groups. Returned metadata must not alias reader-owned state.
+6. `result_hash` is SHA-256 over canonical UTF-8 JSON of the entire normalized result excluding that hash. UI and Word use the same service/pair/direction/filters; report requests bind the displayed hash and revalidate, never silently change contract or pair. Start/end are selected comparison endpoints, not chronological claims: reverse selection is supported, never reordered by creation time, and neutral endpoint/value labels govern additions/removals. File-byte hash differences are delivery changes, not semantic/regulatory evidence. Report text uses plain text, visibly escapes invalid XML controls and creates no user links/fields, file paths or external renderer input. Its exclusively generated unmerged table rows populate only their own XML cells; do not use a whole-table `row.cells` projection per appended row in python-docx1.0.1. It does not edit archived documents or promise byte-identical report rendering across app versions.
+7. Budgets: schema1 input limits remain50,000 cumulative rows /32MiB UTF-8 per snapshot. Complete comparison caps20,000 change items /8MiB canonical UTF-8 output; query string caps4096 bytes; report sink caps16MiB before write/seek/truncate. Budget failures reject the whole operation, never truncate, evict history or change ordinary export. These are finite safety limits, not latency guarantees: the cell-construction regression does not measure all python-docx/lxml grid-lookup costs. Raising limits requires total-render scaling and protected-reader duration checks, not only `_Cell` counts. No new environment variables/dependencies/runner/build command.
+8. Archive comparison state is local to its host. Preserve explicit selected metadata through history pagination, but invalidate pair/filter results and pending downloads on changed inputs. Uninterrupted project/auth/active/disposal generations own callbacks, error/finally updates and download publication; deactivation/session loss must clear sensitive state, not just prevent a late assignment. Interpolate user text, never `v-html`.
+
+#### 4. Validation & Error Matrix
+
+| Input/state | Required outcome |
+|---|---|
+| Missing/stale browser auth or Agent bearer / current non-admin |401 /403 before pair disclosure; no-store |
+| Missing/recycled project or foreign/missing live record |404, no foreign data; ordinary owner helper unchanged |
+| Unknown/duplicate query, malformed ID/hash/filter, report missing hash |422 safe message without echoed values |
+| Unsupported snapshot schema / mismatched displayed result hash |409 `SNAPSHOT_SCHEMA_UNSUPPORTED` / `COMPARISON_RESULT_CHANGED` |
+| Pure cross-project pair / wrong project returned by a reader |422 `COMPARISON_PROJECT_MISMATCH` /404 `COMPARISON_RECORD_NOT_FOUND` |
+| Missing/corrupt retained originals |500 `BASELINE_INTEGRITY_FAILED`, no re-render/replacement |
+| Incomplete/invalid producer record |422 `COMPARISON_RECORD_INVALID` or the existing codec/layout domain error |
+| Query/result/item/report budget exceeded |413 `COMPARISON_LIMIT_EXCEEDED`, no truncated success |
+| Any successful compare/report |No design/history DML, no original-byte change; same normalized filter/count/hash |
+
+#### 5. Good / Base / Bad Cases
+
+- Good: one dictionary option changes, shared across two forms; one difference references both forms, full/filtered counts stay truthful and Word describes the displayed result.
+- Base: identical captures return zero design differences with identity/capability caveats; formal byte differences alone remain delivery changes.
+- Bad: match equal OIDs after ID remap as a rename; mark quick missing files as deleted; compare raw ordinals after insertion; count shared changes once per form; render current design on report/original download; export after changed pair/filter with an old result.
+
+#### 6. Tests Required — Assertion Points
+
+- `test_design_comparison.py`: every category, reverse/identical/null/blank/OID/ambiguous/remapped identity, relative insertion/move, shared impact/library/visit/legacy, synthetic quick/formal/full-set and C6 pure-preview use.
+- `test_design_comparison_bounds.py`: evidence-index call bound rather than quadratic scans, parent rebinding, no metadata alias, explicit layout provenance, reused-field/form-layout collision, closed artifact limits, schema/filter/cumulative output and reader project boundaries.
+- `test_design_comparison_regression.py`:512-form/512-option no-change fan-out shares one immutable parent impact object, no Cartesian membership copies; actual `get_option_labels` proves NULL/1000000→999998 order transition and reverse diff, while form999999 compatibility remains unchanged. Real library repository/SQLite queries verify unit/field-definition NULL-first and codelist NULL-last before/after reindexing; OID-changed moves retain ambiguity and uncertain counts in forward/reverse and order-only views.
+- `test_design_comparison_api.py`: current admin versus owner/Agent/anonymous/role/auth-version loss, exact-project rejection/no disclosure, closed/duplicate query, retained integrity, no DML/original mutation, report hash binding and complete-output failures.
+- `test_design_revision_report.py`: normalized pair/direction/count/hash and literal text, no external links, null/empty display, A4/fixed dual widths, invalid XML controls, bounded package writes. Compare dimensions in OOXML twips, not exact unrounded centimeter EMUs. Count real external cell constructions at32/128 same-section differences against a linear bound while checking all row content; timestamps reversed against selection retain neutral start/end headings and values.
+- Frontend comparison mount tests must exercise real controls, same query/hash filters, safe text, cross-page selection, pair/filter resets and delayed compare/report/auth/project/deactivation/disposal cases without weakening the existing clock/warning gates. Different-time reversed records must show neutral endpoint labels and unchanged selected direction. Real authenticated desktop/narrow/subpath acceptance and Word/WPS visual rendering remain separate evidence.
+
+#### 7. Wrong vs Correct
+
+```python
+# Wrong: equal OID is not an identity bridge and raw ordinals flood insertions.
+match = after_by_oid[before_oid]
+changed = before.order_index != after.order_index
+# Correct: validate captured inputs, retain row-key caveats, compare relative order;
+# reader owns authorization/leases; no durable capture or live restore is implied.
+result = compare_history_records(reader, before_id, after_id, project_id=project_id,
+                                 form_id=form_id, category=category)
+report_bytes = render_revision_report(result)  # separate explicit report only
+```
+
+---
+
 ## How to Maintain Cross-Stack Contracts
 
 ### Before Changing Contract Code

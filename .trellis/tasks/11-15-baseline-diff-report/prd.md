@@ -2,7 +2,9 @@
 
 ## Goal and Allocation
 
-Explain revisions between two usable history records of the same local project, including manual/automatic pairs. Own parent R2 and the comparison/report side of R3/R12; inherit R7/R8. Planning only; source requirements are in `../11-15-crf-versioned-delivery/prd.md`.
+Explain revisions between two usable history records of the same local project, including manual/automatic pairs. Own parent R2 and the comparison/report side of R3/R12; inherit R7/R8. Source requirements are in `../11-15-crf-versioned-delivery/prd.md`.
+
+On 2026-11-28 the user requested completion of the next child in the parent execution sequence, which is C3 after integrated C1/C4/C2. That initial authorization covered C3 implementation and synthetic verification in `/home/decade/crf-editor-c3` on `task/crf-c3`, not Git integration or production access. After Fable review and repairs, a separate AskUserQuestion answer authorized product/Trellis commits, C3 archival/journal and local merge into main; retain the worktree/branch and do not push, deploy, delete temporary evidence or start C6/C7/C8.
 
 ## Requirements
 
