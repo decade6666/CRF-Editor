@@ -1567,3 +1567,48 @@ OID 大写功能已由用户在8888验收；独立记录测试宿主时钟回拨
 
 - 仅按已确认范围完成日志提交、本地快进合并和 main 正常推送；最终远端 SHA 与收据保存在外部证据目录。
 - 后续任务、部署、生产服务与资源清理均需另行明确授权，不自动启动。
+
+
+## Session 42: C3 历史差异与修订说明验收收尾
+<!-- trellis-session: v=2 fp=9a4198fd4e44b0e5 -->
+
+**Date**: 2026-11-28
+**Task**: C3 历史差异与修订说明验收收尾
+**Branch**: `task/crf-c3`
+
+### Summary
+
+完成管理员同项目历史差异对比和独立 Word 修订说明，Fable 四项发现已修复复核；仅归档 C3 并记录验收证据，按单独授权准备本地合并 main，不推送、不部署或清理资源。
+
+### Main Changes
+
+- 只读比较覆盖新增、删除、属性、相对顺序、共享影响与能力差异；保守行键/OID 身份判定、不猜重命名，独立 Word 报告绑定所选方向、筛选及结果 hash，不改历史原件或普通编辑/Agent 契约。
+- Fable 独立审查发现报告逐行整表展开、反向比较文案、移动项置信度及实体 NULL 排序四项引入缺陷；先有10个后端/1个组件 RED 回归，再作最小修复，限定独立复核确认4/4，无新增回归。
+- 产品9e5ff63、规范与验收c59402d已分开提交；仅 C3 归档于 .trellis/tasks/archive/2026-11/11-15-baseline-diff-report/（82a4f0e），完成日期2026-11-28，父任务4/8。工作树/分支与外部证据保留，其他规划任务未启动。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `9e5ff63` | feat(history): 新增历史差异对比与独立修订说明 |
+| `c59402d` | docs(task): 记录 C3 契约与审查验收证据 |
+
+### Testing
+
+- [OK，既有全量] 隔离后端 python -m pytest --cov=src --cov=main --cov-report=term-missing:skip-covered：2260 passed，覆盖12227/13478=90.718207%，高于2139例基线90.391899%；现有1656项警告保留。
+- [OK，既有全量] frontend npm test：1140个node测试、57文件1076个组件测试通过；同配置覆盖lines92.23%、statements88.81%、functions90.35%、branches82.10%，四项均不下降且>=80%。
+- [OK，既有检查] python -m ruff format --check .（231文件）、npm run lint、定向Prettier、npm run build和VITE_BASE_PATH=/crf/独立临时构建通过；未修改runner、依赖、发布流程或在用主树产物。
+- [OK，实际隔离浏览器] 根路径桌面/390px及/crf/反向V2→V1比较、筛选清空、真实Word下载通过；实际文件方向、筛选、结果/文件hash一致，关键截图已查看，无console错误。仅任务进程已停止，临时文件保留，未读取真实凭据/数据库或访问systemd/8888。
+- [OK，独立复核] Fable另跑79后端、54组件、11node及临时语义/增长探针；同结果17个DOCX包part逐字一致，cell计数4N+81。仍有python-docx/lxml grid查询增长；20k行合成纯渲染24.70s不是端到端线性或生产时限保证，预算与租约不放宽。
+- [OK，本轮收尾] 15个源码/测试SHA256与上述全量检查点一致；归档7文件除status/completedAt外内容保留，curated implement/check各3条验证通过，正常提交门禁及脱敏Gitleaks预扫通过。超长spec自动注入警告保留，未改hook或阈值。本轮只改任务/日志，不重复跑代码测试、构建或浏览器。
+- [BLOCKED] Bandit缺本地模块；完整DOCX XSD校验缺工具导出/defusedxml。未安装依赖或修补工具；已有ZIP/XML结构、内容、宽度和有界写入测试不能替代完整XSD。
+- [NOT RUN] Word/WPS视觉、Windows/macOS C3原生验收、生产容量/真实部署、adapter stdio E2E及独立前端typecheck；在用8888服务未更新。所有修复前RED及验收脚本中间失败详见归档verification.md，不伪称首次全部通过。
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 完成本日志独立中文提交后，仅执行已授权本地快进合并；核对main/task分支、归档及清洁状态。任何冲突或非本会话改动先调查，不强制覆盖。
+- 不推送、不部署、不重建在用main前端、不重启systemd/8888，不删除task/crf-c3、工作树或/tmp证据；下一子任务C6仍需另行指示。

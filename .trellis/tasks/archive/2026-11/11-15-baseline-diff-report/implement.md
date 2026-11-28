@@ -14,8 +14,8 @@
 - [x] Triage all four Fable findings:10 backend/1 mounted RED regressions preceded minimal repairs; full2260 backend/1140 node/1076 mount tests, nondecreasing coverage, lint/format/build and actual root/390px/subpath reversed Word-download checks passed. Unrelated observations were not fixed.
 - [x] Fable limited independent repair recheck confirmed4/4 with no introduced regression; package-part parity,79 backend/54 mount/11 node cases and retained synthetic probes support the result. Nonblocking library grid-lookup cost and optional wording were recorded, not expanded. Implementation-ready handoff is complete without assuming Git authorization.
 - [x] Separate AskUserQuestion authorization received for product/Trellis commits, C3 archival/journal and local integration; retain the worktree/branch, do not push/deploy/delete temporary evidence.
-- [x] Commit reviewed product source/tests/docs as `9e5ff63`; this standalone Trellis record commit preserves the normal gates and excludes product files.
-- [ ] Archive only C3 and record its journal in standalone commits, preparing the branch for the authorized local merge. The final main/branch Git-state check is reported separately, without changing live build/service state.
+- [x] Commit reviewed product source/tests/docs as `9e5ff63` and the standalone Trellis contract/evidence record as `c59402d`; preserve the normal gates and exclude product files from Trellis commits.
+- [x] Archive only C3 in `82a4f0e` and record session 42 in the standalone journal commit, preparing the branch for the authorized local merge. The final main/branch Git-state check is reported separately, without changing live build/service state.
 
 ## Preconditions
 
