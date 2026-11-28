@@ -1,6 +1,7 @@
 <script setup>
-import { computed, onActivated, onDeactivated, onMounted, ref } from 'vue';
+import { computed, onActivated, onDeactivated, onMounted, ref, watch } from 'vue';
 import DesignBaselinePreview from './DesignBaselinePreview.vue';
+import DesignBaselineComparison from './DesignBaselineComparison.vue';
 import { useDesignBaselines } from '../composables/useDesignBaselines.js';
 import { baselineTables } from '../composables/designBaselinePreview.js';
 import { formatBytes } from '../composables/byteSize.js';
@@ -39,6 +40,15 @@ const {
   remove,
   download,
 } = useDesignBaselines(active);
+const comparisonContextVersion = ref(0);
+// Preserve every departure even when parent renders coalesce A -> B -> A.
+watch(
+  [projectId, active],
+  () => {
+    comparisonContextVersion.value += 1;
+  },
+  { flush: 'sync' },
+);
 const previewForm = ref(null);
 const tables = computed(() => baselineTables(previewForm.value));
 const textLocked = computed(() => creating.value || Boolean(pending.value));
@@ -129,6 +139,16 @@ onDeactivated(() => {
       :total="total"
       layout="prev, pager, next, total"
       @current-change="loadHistory"
+    />
+
+    <DesignBaselineComparison
+      :key="projectId || 'no-project'"
+      :active="active"
+      :project-id="projectId"
+      :rows="rows"
+      :page="page"
+      :context-version="comparisonContextVersion"
+      @access-lost="projectId = null"
     />
 
     <section v-if="context" class="capture-card" aria-labelledby="capture-title">

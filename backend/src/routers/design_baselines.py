@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Callable, Coroutine, Iterator
 from contextlib import nullcontext
 from typing import Any, Literal
@@ -10,6 +11,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, Requ
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -29,10 +31,13 @@ from src.schemas.design_baseline import (
     DeleteResponse,
     OpaqueId,
 )
+from src.schemas.design_comparison import ComparisonQuery, ComparisonResult
 from src.services import design_baseline_access_service as access
 from src.services import design_baseline_service as service
 from src.services import design_baseline_storage_service as storage
 from src.services.design_baseline_state_service import project_history_access, project_history_removal
+from src.services.design_history_reader import LiveBaselineReader, compare_history_records
+from src.services.design_revision_report_service import render_revision_report
 from src.services.design_revision_service import REVISION_HEADER, DesignStateError
 from src.services.design_snapshot_service import SnapshotError
 
@@ -159,6 +164,59 @@ def create_baseline(
     result, replay = service.create_baseline(scope, data, if_match)
     response.status_code = 200 if replay else 201
     return result
+
+
+def comparison_query(request: Request) -> ComparisonQuery:
+    if len(request.scope.get("query_string", b"")) > 4096:
+        raise SnapshotError("比较请求超出处理上限", "COMPARISON_LIMIT_EXCEEDED", 413)
+    parameters = list(request.query_params.multi_items())
+    if len({key for key, _value in parameters}) != len(parameters):
+        raise HTTPException(422, "比较请求不能重复指定参数")
+    try:
+        return ComparisonQuery.model_validate(dict(parameters))
+    except ValidationError as exc:
+        raise HTTPException(422, "比较请求格式不正确，请检查记录编号和筛选范围") from exc
+
+
+def compared_result(scope: access.AdminArchiveScope, query: ComparisonQuery) -> ComparisonResult:
+    result = compare_history_records(
+        LiveBaselineReader(scope),
+        query.before_id,
+        query.after_id,
+        project_id=scope.project_id,
+        form_id=query.form_id,
+        category=query.category,
+    )
+    if query.result_hash is not None and query.result_hash != result.result_hash:
+        raise SnapshotError("比较结果或契约已变化，请重新查看后下载修订说明", "COMPARISON_RESULT_CHANGED", 409)
+    return result
+
+
+@router.get("/admin/projects/{project_id}/design-baselines/comparison", response_model=ComparisonResult)
+def compare_baselines(
+    scope: access.AdminArchiveScope = Depends(archive_scope),
+    query: ComparisonQuery = Depends(comparison_query),
+) -> ComparisonResult:
+    return compared_result(scope, query)
+
+
+@router.get("/admin/projects/{project_id}/design-baselines/comparison/report")
+def revision_summary(
+    scope: access.AdminArchiveScope = Depends(archive_scope),
+    query: ComparisonQuery = Depends(comparison_query),
+) -> Response:
+    if query.result_hash is None:
+        raise HTTPException(422, "请先查看比较结果，再下载对应的修订说明")
+    content = render_revision_report(compared_result(scope, query))
+    return Response(
+        content,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers={
+            "Content-Disposition": f'attachment; filename="design-revision-{query.before_id[:8]}-{query.after_id[:8]}.docx"',
+            "X-CRF-Original-SHA256": hashlib.sha256(content).hexdigest(),
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @router.get("/admin/projects/{project_id}/design-baselines/{baseline_id}", response_model=BaselineDetail)

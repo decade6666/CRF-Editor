@@ -320,6 +320,17 @@ The admin workspace has a **备份与留档 (Backup and Archives)** entry. Selec
 
 > **Platform capability and TOC page numbers**: Windows formal rendering binds a kill-on-close job during process creation; the interface requires Windows 10 / Server 2016 or later. Missing required APIs or attributes still return `501 / BASELINE_PLATFORM_UNSUPPORTED`, never an uncontained launch fallback. Windows does not run external TOC precomputation: both originals retain nonempty fallback page numbers, updateable Word fields and an explicit update instruction. Native lifetime, paired-original, write-bound and actual no-console package private-entry checks have passed; this is not full desktop GUI, Word/WPS or macOS runtime acceptance. Linux and ordinary Word export remain unchanged.
 
+### Historical Differences and Revision Summaries
+
+In **备份与留档 (Backup and Archives)**, administrators can select two archives of the same project as the comparison **start** and **end**, inspect project/visit/library/form differences, and download a separate Word revision summary. Reversed selection is supported: records are not reordered by creation time, and additions/removals and start/end values follow the selected direction. Comparison and reporting are read-only: they create no history, change no current design, and never rewrite retained eCRF/aCRF originals.
+
+- **Changes and counts**: distinguish additions, removals, attribute edits and relative moves, classified as semantic, layout, order or delivery differences. One insertion does not mark every following row as moved. A shared definition/dictionary/option/unit change is counted once with affected-form references. Form/category filters disclose both full and filtered item counts; form filtering retains project-level and unplaced-library/global differences. UI and Word use the same normalized result and filter scope.
+- **Identity caveat**: matching uses snapshot row keys, not proof of continuous identity. Delete/recreate, import and restoration can reuse or remap numeric IDs; equal OIDs do not automatically imply the same object or a rename. Conflicting or similar candidates are marked for manual review.
+- **Files and layout**: design checksums, layout provenance and original-file checksums are distinct. Different original bytes alone do not establish a semantic change, and a design checksum is not regulatory proof. Uncaptured data-snapshot files/independent widths are unavailable, not deletions. The current UI selects implemented formal archives only; scheduled quick snapshots and full-system backup producers are still unimplemented.
+- **Separate report and safety**: Word summaries bind the displayed pair, direction, filters and result checksum; they are not archived originals. Each comparison/report request revalidates the current administrator and retained-pair integrity. Project/page/session departure suppresses late results and downloads. Complete output is limited to 20,000 differences / 8 MiB JSON, and a separate DOCX to 16 MiB; over-limit operations fail explicitly rather than silently truncating. No restore, merge or original-document redlining controls are added.
+
+Read-only API: `GET /api/admin/projects/{project_id}/design-baselines/comparison`, with required `before_id` / `after_id`, optional `form_id` / `category`. Its `/report` sibling additionally requires the displayed `result_hash` to bind the download to that same normalized comparison.
+
 ### Word Document Export Format
 
 The exported Word document contains:

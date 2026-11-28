@@ -2,7 +2,7 @@
 
 # frontend Module Notes
 
-> Last updated: 2026-11-21
+> Last updated: 2026-11-28
 
 ## Module Responsibilities
 - Provide the Vue 3 single-page interface for the CRF editor.
@@ -68,6 +68,8 @@
 - `App.vue` first fetches `/api/auth/me` after login, then decides whether to enter the admin workbench or regular-user main workbench; it also manages project copy, database import/export, the Word export dropdown (`导出eCRF` / `导出aCRF`), export rate limiting, settings dialog, dark mode switching, and regular-user password change. The Word-import wizard (dialog + deterministic import state machine) lives in `WordImportDialog.vue` / `useWordImport.js`; App keeps the `导入Word` entry, the visibility ref, and the `open-designer` handoff, and `resetSessionState()` closes the wizard.
 
 - `components/DesignBaselinesView.vue` / `DesignBaselinePreview.vue`, `composables/useDesignBaselines.js` / `designBaselinePreview.js`: lazy third admin page (`archives`, 备份与留档) in App's existing KeepAlive. Own project/history/request lifetimes and creation inputs; read-only frozen preview delegates to DesignerWordPreview/shared render/presentation/planners/geometry, with independent in-page weights and no designer localStorage or annotation writes. Requests and exact original download go through useApi; cross-stack §18 owns the API, privacy, precondition/replay, cancellation and Windows capability/TOC boundaries. `tests/component/DesignBaselinesView.spec.js` / `DesignBaselinePreview.spec.js` / `AppDesignBaselines.spec.js` and `tests/designBaselinePreview.test.js` / `useApiOriginals.test.js` cover the public behavior, including normal-fill callback/width parity, frozen aCRF/inline rendering and real useApi no-store original/confirmed-delete responses, not authenticated browser acceptance.
+
+- `components/DesignBaselineComparison.vue` / `composables/useDesignBaselineComparison.js`: read-only selected-start→end history selection inside the archive host (not chronological reordering); one normalized server result supplies full/filtered counts, identity/capability/layout provenance, de-duplicated shared details and form references. The host passes project/active/rows/page plus a synchronous departure `contextVersion` (same-batch A→B→A cannot revive work). Pair/filter/project/auth/deactivation/disposal changes invalidate comparison/report publication; downloads use real `api.getOriginal`, the displayed result hash, a fixed filename and released object URLs. New mount/source suites are `tests/component/DesignBaselineComparison.spec.js` and `tests/designBaselineComparison.test.js`; cross-stack §19 owns the API, matching/count/filter/Word and future-reader boundary. C6/C7 producers and restore controls remain absent.
 
 ## Dependencies and Scripts
 - Tech stack: Vue 3, Vite, Element Plus, vuedraggable, sortablejs.
