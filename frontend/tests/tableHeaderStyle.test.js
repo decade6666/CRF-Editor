@@ -74,6 +74,6 @@ test('VisitsTab visit-form list uses Element Plus bordered table headers', () =>
   assert.match(visitsSource, /<el-table-column prop="name" label="表单名称" show-overflow-tooltip \/>/)
   assert.match(visitsSource, /<el-table-column label="操作" width="90" fixed="right">/)
   assert.match(visitsSource, /aria-label="预览"[\s\S]*@click\.stop="openFormPreview\(row\)"/)
-  assert.match(visitsSource, /aria-label="移除"[\s\S]*@click\.stop="removeFormFromVisit\(row\.id\)"/)
+  assert.match(visitsSource, /aria-label="移除"[\s\S]*@click\.stop="removeFormFromVisit\(row\)"/)
   assert.doesNotMatch(visitsSource, /manual-list-header visit-form-list-header/)
 })

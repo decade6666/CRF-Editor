@@ -18,9 +18,12 @@ function extractBetween(startMarker, endMarker) {
 test('CodelistsTab exposes copy action through project-scoped copy endpoint', () => {
   const copyFn = extractBetween('async function copyCl(c)', 'async function delCl(c)')
 
-  assert.match(copyFn, /api\.post\(`\/api\/projects\/\$\{props\.projectId\}\/codelists\/\$\{c\.id\}\/copy`, \{\}\)/)
+  assert.match(copyFn, /const context = captureManagementContext\(\)/)
+  assert.match(copyFn, /const revision = requireMatchingDesignSeeds\(c\)/)
+  assert.match(copyFn, /api\.postWithMetadata\(`\/api\/projects\/\$\{context\.projectId\}\/codelists\/\$\{c\.id\}\/copy`, \{\}, \{ revision \}\)/)
+  assert.match(copyFn, /if \(!context\.isCurrent\(\)\) return/)
   assert.match(copyFn, /await reload\(\)/)
-  assert.match(copyFn, /ElMessage\.success\('复制成功'\)/)
+  assert.match(copyFn, /if \(context\.isCurrent\(\)\) ElMessage\.success\('复制成功'\)/)
 })
 
 test('CodelistsTab operation column matches form list copy edit delete layout', () => {

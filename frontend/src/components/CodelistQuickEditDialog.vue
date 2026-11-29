@@ -4,6 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import { api, getApiSessionGeneration, truncRefs } from '../composables/useApi';
 import { countDistinctForms } from '../composables/fieldReferenceImpact';
 import { confirmDelete } from '../composables/projectDeleteConfirmation';
+import { designStateError } from '../composables/designRevision.js';
 
 // FieldsTab / FormDesignerTab 共用的字典快捷增/改弹窗（shared-rule-convergence R3）。
 // 表单状态、校验、引用确认与缓存失效（codelists + field-definitions）都在本组件内完成；
@@ -19,6 +20,7 @@ const props = defineProps({
   },
   codelistId: { type: Number, default: null },
   codelists: { type: Array, default: () => [] },
+  revision: { type: String, default: null },
   addTitle: { type: String, default: '新增选项字典' },
   showCodeColumn: { type: Boolean, default: true },
   codePlaceholder: { type: String, default: '编码' },
@@ -59,6 +61,7 @@ const PENDING_OPTION_MESSAGE = '有一项标签尚未点击“添加”，是否
 // lastClosedSession 记录最近一次真实关闭（@close）时的会话：会话被替换但弹窗从未关闭（项目/
 // 目标在途切换）属于同一弹窗实例，旧操作仍可静默收尾；关闭后重开则是新弹窗，旧收尾必须完全静默。
 let dialogSession = 0;
+let openingRevision = null;
 let lastClosedSession = 0;
 let pendingReminderActive = false;
 // S1：编辑快照保存的在途登记（「项目:字典」目标键）。真实宿主用独立固定 edit 实例：保存
@@ -83,6 +86,7 @@ watch(
       return;
     }
     resetForm();
+    openingRevision = props.revision;
     dialogSession += 1;
     saving.value =
       props.mode === 'edit' &&
@@ -294,6 +298,8 @@ async function confirmSave() {
   // S2：描述与名称/选项一样在首个 await 之前定格——引用读在途期间同目标重开会把表单
   // 播种回宿主旧值，快照载荷必须携带最初提交的描述而非重开播种回的旧描述。
   const opDescription = formDescription.value;
+  const opRevision = openingRevision;
+  const opAuthSession = getApiSessionGeneration();
   pendingEditSaves.add(opKey);
   saving.value = true;
   // 一次保存固定其发起时的弹窗会话与「项目:字典」目标。会话被替换时分三种归属：
@@ -310,14 +316,17 @@ async function confirmSave() {
     lastClosedSession >= opSession &&
     !(props.mode === 'edit' && props.projectId === opProjectId && props.codelistId === opCodelistId);
   try {
+    if (!opRevision) throw designStateError('PRECONDITION_REQUIRED', '页面缺少已加载的设计状态，当前输入已保留；请重新打开最新字典后重试', { status: 428 });
     const refs = await api.get(`/api/projects/${opProjectId}/codelists/${opCodelistId}/references`);
+    if (disposed || getApiSessionGeneration() !== opAuthSession || isOperationStale(opProjectId, opCodelistId) || reopenedForAnotherTarget()) return;
     // 影响提醒只在引用跨两个及以上表单时出现（与字段库 fieldReferenceImpact 同口径：同表单多字段/重复行合并计数）；
     // 单表单内任意多条引用直接保存。
     if (countDistinctForms(refs) > 1) {
       const msg = truncRefs(refs.map((r) => `${r.form_name}(${r.form_code})-${r.field_label}(${r.field_var})`));
       await ElMessageBox.confirm(`修改将影响以下字段：\n${msg}\n确认修改？`, '影响提醒', { type: 'warning' });
     }
-    await api.put(`/api/projects/${opProjectId}/codelists/${opCodelistId}/snapshot`, {
+    if (disposed || getApiSessionGeneration() !== opAuthSession || isOperationStale(opProjectId, opCodelistId) || reopenedForAnotherTarget()) return;
+    await api.putWithMetadata(`/api/projects/${opProjectId}/codelists/${opCodelistId}/snapshot`, {
       name: draft.savedName,
       description: opDescription,
       options: draft.normalizedOptions.map((opt) => ({
@@ -325,9 +334,9 @@ async function confirmSave() {
         code: opt.code,
         decode: opt.decode,
       })),
-    });
+    }, { revision: opRevision });
     invalidateCodelistCaches(opProjectId);
-    if (reopenedForAnotherTarget()) return;
+    if (disposed || getApiSessionGeneration() !== opAuthSession || reopenedForAnotherTarget()) return;
     if (isOperationStale(opProjectId, opCodelistId)) {
       closeDialog();
       return;
@@ -337,9 +346,18 @@ async function confirmSave() {
     closeDialog();
     ElMessage.success('保存成功');
   } catch (e) {
-    if (e === 'cancel') return;
+    if (e === 'cancel' || e === 'close') return;
     invalidateCodelistCaches(opProjectId);
-    if (reopenedForAnotherTarget()) return;
+    if (disposed || getApiSessionGeneration() !== opAuthSession || reopenedForAnotherTarget()) return;
+    // 恢复身份拒绝必须保留原草稿和原标签，不能靠宿主刷新把旧快照重新授权。
+    if (e.committed) {
+      if (dialogSession === opSession) ElMessage.error('操作已提交，但未能确认返回结果；当前输入已保留，请勿重复提交，请重新打开最新字典核对');
+      return;
+    }
+    if (e.code === 'STALE_STATE' || e.code === 'PRECONDITION_REQUIRED') {
+      if (dialogSession === opSession) ElMessage.error(`保存未完成：${e.message}；当前输入已保留，请保留草稿后重新打开最新字典`);
+      return;
+    }
     // 过期操作的失败只提示原始错误；「已刷新为最新字典数据」仅适用于仍刷新宿主数据的路径
     if (isOperationStale(opProjectId, opCodelistId)) {
       ElMessage.error(e.message);

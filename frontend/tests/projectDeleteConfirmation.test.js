@@ -155,8 +155,9 @@ test('standard management delete handlers require confirmation before delete API
   // 2.5：访视流程页内移除访视表单不二次确认，直接 DELETE
   const removeBody = getFunctionBody(visitsSource, 'removeFormFromVisit')
   assert.doesNotMatch(removeBody, /confirmDelete|ElMessageBox\.confirm/)
-  assert.ok(removeBody.indexOf('api.del') >= 0)
-  assert.match(removeBody, /catch \(e\) \{ if \(e !== 'cancel'\) ElMessage\.error\(e\.message\) \}/)
+  assert.match(removeBody, /const revision = requireMatchingDesignSeeds\(visit, form\)/)
+  assert.match(removeBody, /await api\.delWithMetadata\(`\/api\/visits\/\$\{visit\.id\}\/forms\/\$\{form\.id\}`, \{ revision \}\)/)
+  assert.match(removeBody, /catch \(e\) \{ if \(context\.isCurrent\(\) && e !== 'cancel' && e !== 'close'\) ElMessage\.error\(e\.message\) \}/)
 
   // All handlers should NOT use double-confirm helpers
   for (const [source, functionName] of [
@@ -182,10 +183,11 @@ test('standard management delete handlers require confirmation before delete API
 test('visit flow matrix removes an unchecked association directly without confirmation', () => {
   const body = getFunctionBody(visitsSource, 'toggleCell')
 
-  assert.match(body, /if \(has\) \{\s*await api\.del\(`\/api\/visits\/\$\{visitId\}\/forms\/\$\{formId\}`\)/)
+  assert.match(body, /const revision = requireMatchingDesignSeeds\(visit, form\)/)
+  assert.match(body, /if \(has\) await api\.delWithMetadata\(`\/api\/visits\/\$\{visit\.id\}\/forms\/\$\{form\.id\}`, \{ revision \}\)/)
   assert.doesNotMatch(body, /confirmDelete|ElMessageBox\.confirm/)
-  assert.match(body, /await reloadVisitForms\(\)/)
-  assert.match(body, /catch \(e\) \{ if \(e !== 'cancel'\) ElMessage\.error\(e\.message \|\| '操作失败'\) \}/)
+  assert.match(body, /if \(context\.isCurrent\(\)\) await reloadVisitForms\(\)/)
+  assert.match(body, /catch \(e\) \{ if \(context\.isCurrent\(\) && e !== 'cancel' && e !== 'close'\) ElMessage\.error\(e\.message \|\| '操作失败'\) \}/)
   assert.doesNotMatch(visitsSource, /import \{ confirmDelete \} from '\.\.\/composables\/projectDeleteConfirmation'/)
 })
 

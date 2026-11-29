@@ -1,12 +1,27 @@
 // 真实 ProjectInfoTab + Element Plus：项目元数据保存与 Logo 草稿（项目原图 / 上传 / 清除 / 机构预设）的既有行为。
-// 只替换外部边界：api.get（机构预设）、fetch（Logo 读取与资料保存）、Blob URL；宿主按 App 的方式回写 project。
+// 只替换外部边界：api.get（机构预设）、getWithMetadata（成对项目详情）、fetch（Logo 与资料保存）、Blob URL。
+// 详情固定标签只在真实读取时返回；保存仍经真实 useApi，不在写前补读。
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { defineComponent, h, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import ProjectInfoTab from '../../src/components/ProjectInfoTab.vue';
 import { api } from '../../src/composables/useApi.js';
-import { body, buttonByText, chooseFiles, fakeResponse, formItem, scriptFetch, settle } from './appTestHarness.js';
+import { body, buttonByText, chooseFiles, fakeResponse as baseResponse, formItem, scriptFetch, settle } from './appTestHarness.js';
+
+const REVISION = '"crf-design-v1:p5:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:r1"';
+function fakeResponse(options = {}) {
+  const response = baseResponse(options);
+  return {
+    ...response,
+    status: response.ok ? 200 : 400,
+    text: async () => {
+      const data = await response.json();
+      return data == null ? '' : JSON.stringify(data);
+    },
+    headers: { get: (name) => String(name).toLowerCase() === 'x-crf-design-revision' ? REVISION : response.headers.get(name) },
+  };
+}
 
 const SESSION = 'test-session';
 const DEFAULT_SCREENING = 'S|__|__||__|__|__|';
@@ -27,6 +42,10 @@ function mountTab(project, { presets = () => Promise.resolve(PRESETS) } = {}) {
     url === '/api/organization-presets' ? presets() : Promise.reject(new Error(`未脚本化 GET: ${url}`)),
   );
   const current = ref(project);
+  vi.spyOn(api, 'getWithMetadata').mockImplementation(async (url) => {
+    if (url !== `/api/projects/${current.value.id}`) throw new Error(`未脚本化详情: ${url}`);
+    return { data: { ...current.value }, revision: REVISION };
+  });
   const updates = [];
   // 宿主与 App.onProjectUpdated 一致：保存成功后用服务端返回值替换 project prop。
   const Host = defineComponent({
@@ -192,8 +211,9 @@ describe('ProjectInfoTab · 保存项目资料', () => {
 
   it.each([
     ['服务端原因', () => Promise.resolve({ detail: '项目名称已存在' }), '保存失败: 项目名称已存在'],
-    ['空原因', () => Promise.resolve({ detail: '' }), '保存失败: 未知错误'],
-    ['不可读响应体', () => Promise.reject(new SyntaxError('Unexpected token')), '保存失败: 未知错误'],
+    // 统一 useApi 边界：空 HTTP 原因使用其请求失败兜底，响应读取失败保留可观察错误。
+    ['空原因', () => Promise.resolve(null), '保存失败: 请求失败'],
+    ['不可读响应体', () => Promise.reject(new SyntaxError('Unexpected token')), '保存失败: Unexpected token'],
   ])('保存被拒绝且返回%s时提示并不回写项目', async (_case, json, message) => {
     scriptFetch({ [PROFILE_ROUTE]: () => fakeResponse({ ok: false, json }) });
     const { wrapper, updates } = mountTab(projectFixture());

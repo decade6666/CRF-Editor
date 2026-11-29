@@ -5,6 +5,7 @@ import { api, genCode, truncRefs, getApiSessionGeneration } from '../composables
 import { buildPartialDeleteMessage, confirmReferenceAwareBatchDelete, formatFieldReference, showReferenceBlockedAlert } from '../composables/referenceDeleteGuard'
 import { useSortableTable } from '../composables/useSortableTable'
 import { useOrdinalQuickEdit } from '../composables/useOrdinalQuickEdit'
+import { designSeedRevision, requireMatchingDesignSeeds, seedDesignData, useDesignWriteContext } from '../composables/designWriteSeed.js'
 import { rankFuzzyMatches } from '../composables/searchRanking'
 import { OID_ERROR, isValidOptionalOid, toUpperAsciiOid } from '../composables/oidValidation.js'
 import { Delete, DocumentCopy, EditPen, Plus } from '@element-plus/icons-vue'
@@ -32,6 +33,14 @@ const filteredCodelists = computed(() =>
 // 右侧：选项搜索（搜索时禁用拖拽，保留原始数据顺序）
 const searchOpt = ref('')
 const selected = ref(null)
+const captureContext = useDesignWriteContext(() => props.projectId)
+let projectionGeneration = 0
+let selectionGeneration = 0
+function captureManagementContext() {
+  const ticket = readTicket
+  const version = props.contextVersion
+  return captureContext(() => props.active && ticket === readTicket && version === props.contextVersion)
+}
 function optionSearchTexts(option) {
   return [option.code, option.decode, `${option.code ?? ''}${option.decode ?? ''}`]
 }
@@ -74,9 +83,10 @@ async function load({ reportReadFailure = false } = {}) {
     generation === readGeneration &&
     getApiSessionGeneration() === authSession
   try {
-    const nextCodelists = await api.cachedGet(`/api/projects/${pid}/codelists`)
+    const loaded = await api.cachedGetWithMetadata(`/api/projects/${pid}/codelists`)
     if (!readCurrent()) return false
-    codelists.value = nextCodelists
+    projectionGeneration += 1
+    codelists.value = seedDesignData(loaded.data, loaded.revision)
     if (selected.value) {
       selected.value = codelists.value.find(item => item.id === selected.value.id) || null
     }
@@ -97,33 +107,55 @@ async function load({ reportReadFailure = false } = {}) {
 }
 // 写操作后强制刷新：先失效缓存，再重新加载，最后 bump 全局 refreshKey 让其他 Tab 同步字典名/选项
 async function reload() {
-  api.invalidateCache(`/api/projects/${props.projectId}/codelists`)
-  await load()
-  refreshKey.value++
+  const context = captureManagementContext()
+  api.invalidateCache(`/api/projects/${context.projectId}/codelists`)
+  const installed = await load()
+  if (installed && context.isCurrent()) refreshKey.value++
 }
-const { initSortable: initCodelistsSortable } = useSortableTable(
+function captureCodelistOrder() {
+  const context = captureManagementContext()
+  const generation = projectionGeneration
+  return { ...context, seeds: [codelists.value], url: codelistsReorderUrl.value,
+    isProjectionCurrent: () => context.isCurrent() && generation === projectionGeneration }
+}
+function captureOptionOrder() {
+  const context = captureManagementContext()
+  const generation = projectionGeneration
+  const selection = selectionGeneration
+  return { ...context, seeds: [selected.value], url: optionsReorderUrl.value,
+    isProjectionCurrent: () => context.isCurrent() && generation === projectionGeneration && selection === selectionGeneration }
+}
+async function saveManagementOrder(ids, context) {
+  const revision = requireMatchingDesignSeeds(...(context?.seeds || []))
+  await api.postWithMetadata(context.url, ids, { revision })
+  api.invalidateCache(`/api/projects/${context.projectId}/codelists`)
+}
+const { initSortable: initCodelistsSortable, tableKey: codelistsTableKey } = useSortableTable(
   codelistsTableRef,
   filteredCodelists,
   codelistsReorderUrl,
-  { reloadFn: reload, isFiltered: isCodelistsFiltered }
+  { reloadFn: reload, isFiltered: isCodelistsFiltered, captureContext: captureCodelistOrder, saveOrder: saveManagementOrder }
 )
 const optionSourceList = computed(() => selected.value?.options || [])
 async function reloadSelectedOptions() {
   const id = selected.value?.id
+  const context = captureManagementContext()
+  const generation = selectionGeneration
   await reload()
-  if (id) selected.value = codelists.value.find(c => c.id === id) || null
+  if (context.isCurrent() && generation === selectionGeneration && id) selected.value = codelists.value.find(c => c.id === id) || null
 }
-const { initSortable: initOptionsSortable } = useSortableTable(
+const { initSortable: initOptionsSortable, tableKey: optionsTableKey } = useSortableTable(
   optionsTableRef,
   optionSourceList,
   optionsReorderUrl,
-  { reloadFn: reloadSelectedOptions, isFiltered: isOptionsFiltered, renderList: visibleOptions }
+  { reloadFn: reloadSelectedOptions, isFiltered: isOptionsFiltered, renderList: visibleOptions,
+    captureContext: captureOptionOrder, saveOrder: saveManagementOrder }
 )
 function applyCodelists(nextCodelists) {
   const selectedId = selected.value?.id ?? null
-  codelists.value = nextCodelists
+  codelists.value = seedDesignData(nextCodelists, designSeedRevision(codelists.value))
   if (selectedId != null) {
-    selected.value = nextCodelists.find((item) => item.id === selectedId) || null
+    selected.value = codelists.value.find((item) => item.id === selectedId) || null
   }
 }
 function applyOptions(nextOptions) {
@@ -132,8 +164,8 @@ function applyOptions(nextOptions) {
   const nextCodelists = codelists.value.map((item) => (
     item.id === selectedId ? { ...item, options: nextOptions } : item
   ))
-  codelists.value = nextCodelists
-  selected.value = nextCodelists.find((item) => item.id === selectedId) || null
+  codelists.value = seedDesignData(nextCodelists, designSeedRevision(codelists.value))
+  selected.value = codelists.value.find((item) => item.id === selectedId) || null
 }
 const {
   editingId: editingCodelistId,
@@ -147,6 +179,8 @@ const {
   isFiltered: isCodelistsFiltered,
   reloadFn: reload,
   renderList: filteredCodelists,
+  captureContext: captureCodelistOrder,
+  saveOrder: saveManagementOrder,
 })
 const {
   editingId: editingOptionId,
@@ -160,6 +194,8 @@ const {
   isFiltered: isOptionsFiltered,
   reloadFn: reloadSelectedOptions,
   renderList: visibleOptions,
+  captureContext: captureOptionOrder,
+  saveOrder: saveManagementOrder,
 })
 // 读取触发结构（单一批量 watcher）：
 // 项目 id / 可见性 / 宿主上下文计数 / 注入 refreshKey 四个源合并进一个 immediate 批量
@@ -202,8 +238,8 @@ watch(
   },
   { immediate: true },
 )
-watch(() => props.projectId, () => { selected.value = null; selOpts.value = [] })
-watch(() => selected.value?.id, () => { selOpts.value = []; nextTick(() => initOptionsSortable()) })
+watch(() => props.projectId, () => { selected.value = null; selOpts.value = []; selCls.value = []; cancelCodelistOrdinalEdit(); cancelOptionOrdinalEdit() }, { flush: 'sync' })
+watch(() => selected.value?.id, () => { selectionGeneration += 1; selOpts.value = []; cancelOptionOrdinalEdit(); nextTick(() => initOptionsSortable()) }, { flush: 'sync' })
 
 // 字典名称列宽持久化
 const codelistNameColWidth = ref(parseInt(localStorage.getItem('crf_codelistNameColWidth')) || 120)
@@ -220,34 +256,47 @@ async function addCl() {
 }
 
 async function copyCl(c) {
+  const context = captureManagementContext()
   try {
-    await api.post(`/api/projects/${props.projectId}/codelists/${c.id}/copy`, {})
+    const revision = requireMatchingDesignSeeds(c)
+    await api.postWithMetadata(`/api/projects/${context.projectId}/codelists/${c.id}/copy`, {}, { revision })
+    api.invalidateCache(`/api/projects/${context.projectId}/codelists`)
+    if (!context.isCurrent()) return
     await reload()
-    ElMessage.success('复制成功')
-  } catch (e) { ElMessage.error(e.message) }
+    if (context.isCurrent()) ElMessage.success('复制成功')
+  } catch (e) { if (context.isCurrent()) ElMessage.error(e.message) }
 }
 
 async function delCl(c) {
+  const context = captureManagementContext()
   try {
-    const refs = await api.get(`/api/projects/${props.projectId}/codelists/${c.id}/references?include_unplaced=true`)
+    const revision = requireMatchingDesignSeeds(c)
+    const refs = await api.get(`/api/projects/${context.projectId}/codelists/${c.id}/references?include_unplaced=true`)
+    if (!context.isCurrent()) return
     if (refs.length) {
       const msg = truncRefs(refs.map(formatFieldReference))
       return await showReferenceBlockedAlert(ElMessageBox, `该字典被以下字段引用，需先解除相关字段的引用：\n${msg}`)
     }
     await ElMessageBox.confirm(`确认删除字典 "${c.name}"？`, '删除确认', { type: 'warning' })
-    await api.del(`/api/projects/${props.projectId}/codelists/${c.id}`)
+    if (!context.isCurrent()) return
+    await api.delWithMetadata(`/api/projects/${context.projectId}/codelists/${c.id}`, { revision })
+    api.invalidateCache(`/api/projects/${context.projectId}/codelists`)
+    if (!context.isCurrent()) return
     if (selected.value?.id === c.id) selected.value = null
-    reload()
-  } catch (e) { if (e !== 'cancel') ElMessage.error(e.message) }
+    await reload()
+  } catch (e) { if (context.isCurrent() && e !== 'cancel' && e !== 'close') ElMessage.error(e.message) }
 }
 
 const selCls = ref([])
 async function batchDelCl() {
+  const context = captureManagementContext()
   try {
-    const ids = selCls.value.map(c => c.id)
-    if (!ids.length) return ElMessage.warning('请先选择要删除的字典')
     const items = [...selCls.value]
-    const refsMap = await api.post(`/api/projects/${props.projectId}/codelists/batch-references?include_unplaced=true`, { ids })
+    const ids = items.map(c => c.id)
+    if (!ids.length) return ElMessage.warning('请先选择要删除的字典')
+    const revision = requireMatchingDesignSeeds(...items)
+    const refsMap = await api.post(`/api/projects/${context.projectId}/codelists/batch-references?include_unplaced=true`, { ids })
+    if (!context.isCurrent()) return
     const toDelete = await confirmReferenceAwareBatchDelete(ElMessageBox, {
       items,
       refsMap,
@@ -255,30 +304,45 @@ async function batchDelCl() {
       nameOf: (c) => c.name,
       describeRefs: (refs) => truncRefs(refs.map(formatFieldReference), 3, '、'),
     })
-    if (!toDelete.length) return
+    if (!context.isCurrent() || !toDelete.length) return
     const deleteIds = toDelete.map((x) => x.id)
-    const { deleted } = await api.post(`/api/projects/${props.projectId}/codelists/batch-delete`, { ids: deleteIds })
+    const { deleted } = (await api.postWithMetadata(`/api/projects/${context.projectId}/codelists/batch-delete`, { ids: deleteIds }, { revision })).data
+    api.invalidateCache(`/api/projects/${context.projectId}/codelists`)
+    if (!context.isCurrent()) return
     selCls.value = []
     if (deleteIds.includes(selected.value?.id)) selected.value = null
-    reload()
-    if (toDelete.length < items.length) ElMessage.success(buildPartialDeleteMessage('字典', deleted, items.length - toDelete.length))
-  } catch (e) { if (e !== 'cancel') ElMessage.error(e.message) }
+    await reload()
+    if (context.isCurrent() && toDelete.length < items.length) ElMessage.success(buildPartialDeleteMessage('字典', deleted, items.length - toDelete.length))
+  } catch (e) { if (context.isCurrent() && e !== 'cancel' && e !== 'close') ElMessage.error(e.message) }
 }
 
 const selOpts = ref([])
 const optionsRowClassName = ({ row }) => (selOpts.value.some((o) => o.id === row.id) ? 'is-selected-row' : '')
 async function batchDelOpt() {
+  const selection = selectionGeneration
+  const context = captureManagementContext()
+  const target = selected.value
+  const items = [...selOpts.value]
+  const current = () => context.isCurrent() && selection === selectionGeneration
   try {
-    if (!selOpts.value.length) return ElMessage.warning('请先选择要删除的选项')
-    await ElMessageBox.confirm(`确认删除选中的 ${selOpts.value.length} 个选项？`, '批量删除', { type: 'warning' })
-    await api.post(`/api/projects/${props.projectId}/codelists/${selected.value.id}/options/batch-delete`, { ids: selOpts.value.map(o => o.id) })
-    selOpts.value = []
-    const id = selected.value.id; await reload(); selected.value = codelists.value.find(c => c.id === id) || null
-  } catch (e) { if (e !== 'cancel') ElMessage.error(e.message) }
+    if (!items.length) return ElMessage.warning('请先选择要删除的选项')
+    const revision = requireMatchingDesignSeeds(target, ...items)
+    await ElMessageBox.confirm(`确认删除选中的 ${items.length} 个选项？`, '批量删除', { type: 'warning' })
+    if (!current()) return
+    await api.postWithMetadata(`/api/projects/${context.projectId}/codelists/${target.id}/options/batch-delete`, { ids: items.map(o => o.id) }, { revision })
+    api.invalidateCache(`/api/projects/${context.projectId}/codelists`)
+    if (!context.isCurrent()) return
+    if (current()) selOpts.value = []
+    await reloadSelectedOptions()
+  } catch (e) { if (current() && e !== 'cancel' && e !== 'close') ElMessage.error(e.message) }
 }
 
+let addOptionSeed = null
+let addOptionContext = null
 function openAddOpt() {
   const n = selected.value?.options?.length || 0
+  addOptionSeed = selected.value
+  addOptionContext = captureManagementContext()
   optForm.code = `C.${n + 1}`; optForm.decode = ''
   showAddOpt.value = true
 }
@@ -286,67 +350,110 @@ function openAddOpt() {
 async function addOpt() {
   if (!optForm.code.trim()) return ElMessage.warning('请输入编码值')
   if (!optForm.decode.trim()) return ElMessage.warning('请输入标签')
+  const context = addOptionContext
+  const target = addOptionSeed
+  const payload = { ...optForm }
+  const current = () => context?.isCurrent() && addOptionContext === context && showAddOpt.value
   try {
-    await api.post(`/api/projects/${props.projectId}/codelists/${selected.value.id}/options`, { ...optForm })
-    showAddOpt.value = false; optForm.code = ''; optForm.decode = ''
-    const id = selected.value.id; await reload(); selected.value = codelists.value.find(c => c.id === id) || null
-  } catch (e) { ElMessage.error(e.message) }
+    const revision = requireMatchingDesignSeeds(target)
+    if (!current()) return
+    await api.postWithMetadata(`/api/projects/${context.projectId}/codelists/${target.id}/options`, payload, { revision })
+    api.invalidateCache(`/api/projects/${context.projectId}/codelists`)
+    if (!context.isCurrent()) return
+    if (current() && optForm.code === payload.code && optForm.decode === payload.decode) {
+      showAddOpt.value = false; optForm.code = ''; optForm.decode = ''
+    }
+    await reloadSelectedOptions()
+  } catch (e) { if (current()) ElMessage.error(e.message) }
 }
 
 async function delOpt(o) {
+  const context = captureManagementContext()
+  const target = selected.value
+  const selection = selectionGeneration
+  const current = () => context.isCurrent() && selection === selectionGeneration
   try {
+    const revision = requireMatchingDesignSeeds(target, o)
     await ElMessageBox.confirm(`确认删除选项 "${o.decode || o.code}"？`, '删除确认', { type: 'warning' })
-    const id = selected.value.id
-    await api.del(`/api/projects/${props.projectId}/codelists/${selected.value.id}/options/${o.id}`)
-    await reload(); selected.value = codelists.value.find(c => c.id === id) || null
-  } catch (e) { if (e !== 'cancel') ElMessage.error(e.message) }
+    if (!current()) return
+    await api.delWithMetadata(`/api/projects/${context.projectId}/codelists/${target.id}/options/${o.id}`, { revision })
+    api.invalidateCache(`/api/projects/${context.projectId}/codelists`)
+    if (context.isCurrent()) await reloadSelectedOptions()
+  } catch (e) { if (current() && e !== 'cancel' && e !== 'close') ElMessage.error(e.message) }
 }
 
 const showEditCl = ref(false)
 const editClForm = reactive({ name: '', code: '', description: '' })
 const editClTarget = ref(null)
+let editClContext = null
 
 function openEditCl(c) {
   Object.assign(editClForm, { name: c.name, code: c.code || '', description: c.description || '' })
+  editClContext = captureManagementContext()
   editClTarget.value = c; showEditCl.value = true
 }
 
 async function updateCl() {
   if (!isValidOptionalOid(editClForm.code)) return ElMessage.warning(OID_ERROR)
+  const context = editClContext
+  const target = editClTarget.value
+  const payload = { ...editClForm }
+  const current = () => context?.isCurrent() && editClContext === context && showEditCl.value
   try {
-    const refs = await api.get(`/api/projects/${props.projectId}/codelists/${editClTarget.value.id}/references`)
+    const revision = requireMatchingDesignSeeds(target)
+    if (!current()) return
+    const refs = await api.get(`/api/projects/${context.projectId}/codelists/${target.id}/references`)
+    if (!current()) return
     if (refs.length) {
       const msg = truncRefs(refs.map(r => `${r.form_name}(${r.form_code})-${r.field_label}(${r.field_var})`))
       await ElMessageBox.confirm(`修改将影响以下字段：\n${msg}\n确认修改？`, '影响提醒', { type: 'warning' })
     }
-    await api.put(`/api/projects/${props.projectId}/codelists/${editClTarget.value.id}`, { ...editClForm })
-    showEditCl.value = false
-    const id = selected.value?.id; await reload(); if (id) selected.value = codelists.value.find(c => c.id === id) || null
-  } catch (e) { if (e !== 'cancel') ElMessage.error(e.message) }
+    if (!current()) return
+    await api.putWithMetadata(`/api/projects/${context.projectId}/codelists/${target.id}`, payload, { revision })
+    api.invalidateCache(`/api/projects/${context.projectId}/codelists`)
+    if (!context.isCurrent()) return
+    await reload()
+    if (current() && Object.keys(payload).every(key => editClForm[key] === payload[key])) showEditCl.value = false
+  } catch (e) { if (current() && e !== 'cancel' && e !== 'close') ElMessage.error(e.message) }
 }
 
 const showEditOpt = ref(false)
 const editOptForm = reactive({ code: '', decode: '' })
 const editOptTarget = ref(null)
+let editOptDictionary = null
+let editOptContext = null
 
 function openEditOpt(o) {
   Object.assign(editOptForm, { code: o.code || '', decode: o.decode || '' })
+  editOptDictionary = selected.value
+  editOptContext = captureManagementContext()
   editOptTarget.value = o; showEditOpt.value = true
 }
 
 async function updateOpt() {
   if (!editOptForm.code.trim()) return ElMessage.warning('请输入编码值')
   if (!editOptForm.decode.trim()) return ElMessage.warning('请输入标签')
+  const context = editOptContext
+  const target = editOptTarget.value
+  const dictionary = editOptDictionary
+  const payload = { ...editOptForm }
+  const current = () => context?.isCurrent() && editOptContext === context && showEditOpt.value
   try {
-    const refs = await api.get(`/api/projects/${props.projectId}/codelists/${selected.value.id}/references`)
+    const revision = requireMatchingDesignSeeds(dictionary, target)
+    if (!current()) return
+    const refs = await api.get(`/api/projects/${context.projectId}/codelists/${dictionary.id}/references`)
+    if (!current()) return
     if (refs.length) {
       const msg = truncRefs(refs.map(r => `${r.form_name}(${r.form_code})-${r.field_label}(${r.field_var})`))
       await ElMessageBox.confirm(`修改将影响以下字段：\n${msg}\n确认修改？`, '影响提醒', { type: 'warning' })
     }
-    await api.put(`/api/projects/${props.projectId}/codelists/${selected.value.id}/options/${editOptTarget.value.id}`, { ...editOptForm })
-    showEditOpt.value = false
-    const id = selected.value.id; await reload(); selected.value = codelists.value.find(c => c.id === id) || null
-  } catch (e) { if (e !== 'cancel') ElMessage.error(e.message) }
+    if (!current()) return
+    await api.putWithMetadata(`/api/projects/${context.projectId}/codelists/${dictionary.id}/options/${target.id}`, payload, { revision })
+    api.invalidateCache(`/api/projects/${context.projectId}/codelists`)
+    if (!context.isCurrent()) return
+    await reload()
+    if (current() && editOptForm.code === payload.code && editOptForm.decode === payload.decode) showEditOpt.value = false
+  } catch (e) { if (current() && e !== 'cancel' && e !== 'close') ElMessage.error(e.message) }
 }
 
 function openAddCl() {
@@ -375,7 +482,7 @@ function openAddCl() {
           style="width:180px"
         />
       </div>
-      <el-table ref="codelistsTableRef" :data="filteredCodelists" size="small" border highlight-current-row
+      <el-table :key="codelistsTableKey" ref="codelistsTableRef" :data="filteredCodelists" size="small" border highlight-current-row
         @current-change="r => selected = r" @header-dragend="onClTableHeaderDragend"
         @selection-change="r => selCls = r" style="width:100%" height="100%" row-key="id">
         <el-table-column width="32" v-if="!isCodelistsFiltered">
@@ -448,6 +555,7 @@ function openAddCl() {
       </div>
       <!-- 选项列表 -->
       <el-table
+        :key="optionsTableKey"
         ref="optionsTableRef"
         :data="visibleOptions"
         size="small"

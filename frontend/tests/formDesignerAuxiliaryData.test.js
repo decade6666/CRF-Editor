@@ -51,12 +51,12 @@ test('FormDesignerTab guards in-flight designer auxiliary loads against project 
   )
   assert.match(
     formDesignerSource,
-    /async function loadCodelists\(projectId = props\.projectId, isCurrent = null\) \{[\s\S]*if \(projectId !== props\.projectId \|\| \(isCurrent && !isCurrent\(\)\)\) return false;[\s\S]*codelists\.value = loadedCodelists;[\s\S]*return true;[\s\S]*\}/,
+    /async function loadCodelists\(projectId = props\.projectId, isCurrent = null\) \{[\s\S]*const loadedCodelists = await api\.cachedGetWithMetadata\(`[\s\S]*if \(projectId !== props\.projectId \|\| \(isCurrent && !isCurrent\(\)\)\) return false;[\s\S]*codelists\.value = seedDesignData\(loadedCodelists\.data, loadedCodelists\.revision\);[\s\S]*return true;[\s\S]*\}/,
   )
   assert.match(formDesignerSource, /if \(isStaleLoad\(\)\) throw new Error\('项目已切换，请重新打开设计器'\)/)
   assert.match(formDesignerSource, /fieldDefs\.value = snapshot\.data\.definitions/)
-  assert.match(formDesignerSource, /codelists\.value = snapshot\.data\.codelists/)
-  assert.match(formDesignerSource, /units\.value = snapshot\.data\.units/)
+  assert.match(formDesignerSource, /codelists\.value = seedDesignData\(snapshot\.data\.codelists, snapshot\.revision\)/)
+  assert.match(formDesignerSource, /units\.value = seedDesignData\(snapshot\.data\.units, snapshot\.revision\)/)
 })
 
 

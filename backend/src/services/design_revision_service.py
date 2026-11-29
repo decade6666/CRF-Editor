@@ -2,11 +2,14 @@
 
 Only init_db installs this schema/triggers, never an external template/import engine.
 C6 callers must authorize inside their physical transaction, assert the reviewed
-revision, reconcile the graph, and invalidate even an empty/no-op replacement.
-The transaction owns commit/rollback; history bookkeeping must not call invalidate.
+revision, reconcile the graph, and rotate+advance even an empty/no-op replacement.
+The transaction owns commit/rollback; history bookkeeping must not rotate identity.
 """
 
 from __future__ import annotations
+
+import re
+import uuid
 
 from sqlalchemy import text
 from sqlalchemy.engine import Connection, Engine
@@ -32,6 +35,7 @@ DESIGN_TABLES = (
 )
 _IGNORED_COLUMNS = frozenset({"created_at", "updated_at"})
 _PROJECT_IGNORED_COLUMNS = _IGNORED_COLUMNS | {"owner_id", "deleted_at"}
+_DESIGN_TAG = re.compile(r'"crf-design-v1:p([1-9][0-9]*):([0-9a-f]{32}):r[0-9]+"')
 
 
 class DesignStateError(Exception):
@@ -62,8 +66,39 @@ def assert_design_revision(session: Session, project_id: int, expected: str | No
         raise DesignStateError(409, "STALE_STATE", "项目设计已发生变化，未保存本次修改；请查看最新内容后确认")
 
 
+def assert_design_identity(session: Session, project_id: int, expected: str | None) -> None:
+    """Management writers accept revision drift, never a replaced project graph.
+
+    The full supplied tag is bounded and syntax checked. Caller owns current
+    authorization, actual resource scope and the SAME physical writer transaction.
+    """
+    if not expected:
+        raise DesignStateError(428, "PRECONDITION_REQUIRED", "页面缺少设计状态，请更新页面后重试；请先保留未保存内容")
+    parsed = _DESIGN_TAG.fullmatch(expected) if len(expected) <= 160 else None
+    current = read_design_revision(session, project_id)
+    if parsed is None or parsed.groups() != _DESIGN_TAG.fullmatch(current).groups():
+        raise DesignStateError(
+            409, "STALE_STATE", "项目可能已恢复或替换，未保存本次修改；请先保留输入，再重新载入最新内容"
+        )
+
+
+def rotate_project_design_identity(session: Session, project_id: int) -> None:
+    """Rotate+advance atomically; the C6 caller owns review, graph, lease and commit.
+
+    C6 must hold exclusive project_history_removal admission and reauthorize in
+    a fresh BEGIN IMMEDIATE, then validate its reviewed full revision and graph.
+    This helper alone neither authorizes a replacement nor validates that review.
+    """
+    result = session.execute(
+        text("UPDATE project_design_state SET incarnation=:incarnation,revision=revision+1 WHERE project_id=:id"),
+        {"incarnation": uuid.uuid4().hex, "id": project_id},
+    )
+    if result.rowcount != 1:
+        raise RuntimeError("项目在线设计状态未初始化")
+
+
 def invalidate_project_design(session: Session, project_id: int) -> None:
-    """C6 graph replacement advances the current counter, never restores old state."""
+    """Advance ordinary invalidation only; graph replacement must rotate identity."""
     result = session.execute(
         text("UPDATE project_design_state SET revision=revision+1 WHERE project_id=:id"),
         {"id": project_id},

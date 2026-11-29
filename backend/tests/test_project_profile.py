@@ -203,28 +203,35 @@ def test_profile_upload_failure_keeps_old_logo_and_cleans_new_file(client, engin
     from sqlalchemy.orm import Session
 
     from src.models.project import Project
-    from src.schemas.project import ProjectUpdate
     from src.services import project_profile_service as profile_svc
 
     token = login_as(client, "alice")
     project_id = client.post("/api/projects", json=_metadata(), headers=auth_headers(token)).json()["id"]
     assert _put_profile(client, token, project_id, _metadata(), logo_action="upload", file=PNG).status_code == 200
 
-    # 直接调用服务并注入 DB 写失败：flush 抛错 → 新文件被清理、旧 Logo 保留
+    # 服务调用显式使用实际已加载的响应标签；预检 SELECT 不应被 DML 故障掩盖。
+    loaded_revision = client.get(f"/api/projects/{project_id}", headers=auth_headers(token)).headers[
+        "X-CRF-Design-Revision"
+    ]
     with Session(engine) as session:
         project = session.get(Project, project_id)
         old_logo = project.company_logo_path
+        session.rollback()
         real_flush = Session.flush
 
         def _boom(self, *args, **kwargs):
-            raise RuntimeError("注入的数据库故障")
+            if self.dirty:
+                raise RuntimeError("注入的数据库故障")
+            return real_flush(self, *args, **kwargs)
 
         monkeypatch.setattr(Session, "flush", _boom)
         try:
             with pytest.raises(RuntimeError, match="注入的数据库故障"):
                 profile_svc.update_project_profile(
-                    project,
-                    ProjectUpdate.model_validate(_metadata(trial_name="失败注入")),
+                    project_id,
+                    token,
+                    loaded_revision,
+                    json.dumps(_metadata(trial_name="失败注入")),
                     "upload",
                     None,
                     NS(file=BytesIO(PNG), filename="logo.png"),

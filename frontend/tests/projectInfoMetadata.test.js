@@ -14,7 +14,12 @@ test('ProjectInfoTab exposes screening number format under protocol number with 
   assert.match(source, /<el-form-item label="筛选号格式"><el-input v-model="form\.screening_number_format" @input="screeningNumberFormatTouched = true" \/><\/el-form-item>/)
   assert.ok(source.indexOf('label="方案编号"') < source.indexOf('label="筛选号格式"'))
   assert.match(source, /const metadata = \{ \.\.\.form \}/)
-  assert.match(source, /if \(!screeningNumberFormatTouched\.value && !props\.project\.screening_number_format && metadata\.screening_number_format === DEFAULT_SCREENING_NUMBER_FORMAT\) \{[\s\S]*metadata\.screening_number_format = null/)
+  assert.match(source, /if \(!screeningNumberFormatTouched\.value && !loadedProject\.value\?\.screening_number_format && metadata\.screening_number_format === DEFAULT_SCREENING_NUMBER_FORMAT\) \{[\s\S]*metadata\.screening_number_format = null/)
+  assert.match(source, /const result = await api\.getWithMetadata\(`\/api\/projects\/\$\{context\.projectId\}`\)/)
+  assert.match(source, /installProjectDetail\(result\.data, result\.revision\)/)
+  assert.match(source, /loadedProject\.value = cloneDesignState\(p\)[\s\S]*profileRevision\.value = revision/)
+  assert.match(source, /watch\(\(\) => props\.project\.id, \(\) => \{/)
+  assert.doesNotMatch(source, /watch\(\(\) => props\.project,/)
 })
 
 test('ProjectInfoTab unit input is an el-autocomplete with preset candidates', () => {
@@ -42,14 +47,19 @@ test('ProjectInfoTab logo draft state machine: upload/clear are local drafts', (
 })
 
 test('ProjectInfoTab save submits single profile request with logo_action', () => {
-  assert.match(source, /fetch\(apiUrl\(`\/api\/projects\/\$\{props\.project\.id\}\/profile`\), \{ method: 'PUT', body: fd, headers: getAuthHeaders\(\) \}\)/)
+  assert.match(source, /const revision = profileRevision\.value/)
+  assert.match(source, /api\.putWithMetadata\(`\/api\/projects\/\$\{context\.projectId\}\/profile`, buildProfilePayload\(\), \{ revision \}\)/)
+  assert.equal((source.match(/api\.putWithMetadata\(/g) || []).length, 1)
+  assert.doesNotMatch(source, /fetch\(apiUrl\(`[^`]*\/profile`\)/)
   assert.match(source, /fd\.append\('metadata', JSON\.stringify\(metadata\)\)/)
   assert.match(source, /fd\.append\('logo_action', logoDraft\.source \|\| 'keep'\)/)
-  assert.match(source, /if \(logoDraft\.source === 'preset' && logoDraft\.presetId != null\) \{[\s\S]*fd\.append\('preset_id', String\(logoDraft\.presetId\)\)/)
-  assert.match(source, /if \(logoDraft\.source === 'upload' && logoDraft\.file\) \{[\s\S]*fd\.append\('file', logoDraft\.file\)/)
-  // 失败保留草稿并报错
-  assert.match(source, /ElMessage\.error\('保存失败: ' \+ detail\)/)
-  assert.match(source, /let detail = '未知错误'/)
+  assert.match(source, /if \(logoDraft\.source === 'preset' && logoDraft\.presetId != null\) fd\.append\('preset_id', String\(logoDraft\.presetId\)\)/)
+  assert.match(source, /if \(logoDraft\.source === 'upload' && logoDraft\.file\) fd\.append\('file', logoDraft\.file\)/)
+  // 失败保留草稿并报错；已提交但响应不确定时不允许自动再次保存。
+  const catchBody = source.match(/\} catch \(error\) \{\s*if \(!context\.isCurrent\(\)\) return([\s\S]*?)\} finally/)?.[1] || ''
+  assert.match(catchBody, /uncertainSave\.value = Boolean\(error\.committed\)/)
+  assert.match(catchBody, /ElMessage\.error\(error\.committed \? error\.message : '保存失败: ' \+ error\.message\)/)
+  assert.doesNotMatch(catchBody, /resetLogoDraft\(|Object\.assign\(form|profileRevision\.value\s*=/)
 })
 
 test('ProjectInfoTab restricts logo uploads to bitmap formats', () => {
@@ -59,7 +69,7 @@ test('ProjectInfoTab restricts logo uploads to bitmap formats', () => {
 
 test('ProjectInfoTab editing unit text after preset selection degrades logo draft to keep', () => {
   assert.match(source, /function onUnitInput\(\) \{/)
-  assert.match(source, /if \(!matched\) \{\s*logoDraft\.presetId = null\s*logoDraft\.source = 'keep'\s*\}/)
+  assert.match(source, /if \(!matched\) \{\s*logoGeneration \+= 1\s*logoDraft\.presetId = null\s*logoDraft\.source = 'keep'\s*\}/)
 })
 
 test('ProjectInfoTab pickLogo resets the file input for repeat selection', () => {

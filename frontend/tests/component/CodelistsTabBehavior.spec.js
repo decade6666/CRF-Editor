@@ -9,6 +9,7 @@ import CodelistsTab from '../../src/components/CodelistsTab.vue';
 import FieldsTab from '../../src/components/FieldsTab.vue';
 import { stageDesignServer } from './designServerFixture.js';
 import { api } from '../../src/composables/useApi.js';
+import { installDesignMetadataFixture } from './designMetadataFixture.js';
 import { OID_ERROR } from '../../src/composables/oidValidation.js';
 
 // happy-dom 无可拖拽布局，Sortable.create 返回的实例需要 destroy / option 两个能力
@@ -43,6 +44,7 @@ function cloneCodelists() {
 }
 
 async function mountCodelists({ editModeValue = true } = {}) {
+  installDesignMetadataFixture(vi, api);
   vi.spyOn(api, 'cachedGet').mockImplementation(() => Promise.resolve(cloneCodelists()));
   vi.spyOn(api, 'get').mockResolvedValue([]);
   vi.spyOn(api, 'post').mockResolvedValue({ deleted: 1 });
@@ -819,6 +821,7 @@ describe('CodelistsTab · 编辑守卫补充（OID / 校验 / 失败反馈 / 选
 // 需要由宿主转发的 active 可见性触发一次本地重读（而不是全局 refreshKey 广播）。
 describe('CodelistsTab · 重激活刷新（active 可见性）', () => {
   async function mountWithActive({ active = true, holdInitialRead = false } = {}) {
+    installDesignMetadataFixture(vi, api);
     vi.spyOn(api, 'cachedGet').mockImplementation(() => Promise.resolve(cloneCodelists()));
     vi.spyOn(api, 'get').mockResolvedValue([]);
     vi.spyOn(api, 'post').mockResolvedValue({ deleted: 1 });

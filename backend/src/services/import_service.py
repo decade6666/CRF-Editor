@@ -653,6 +653,9 @@ class ImportService:
     ) -> dict:
         """實際導入邏輯"""
         s = self.session  # 主庫 session
+        connection = s.connection()
+        if not connection.connection.driver_connection.in_transaction:
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
         summary = {
             "imported_form_count": 0,
             "renamed_forms": [],

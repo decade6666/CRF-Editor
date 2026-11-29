@@ -7,6 +7,9 @@ import { nextTick, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import VisitsTab from '../../src/components/VisitsTab.vue';
 import { api } from '../../src/composables/useApi.js';
+import { installDesignMetadataFixture } from './designMetadataFixture.js';
+
+beforeEach(() => installDesignMetadataFixture(vi, api));
 
 vi.mock('sortablejs', () => ({
   default: { create: () => ({ destroy() {}, option() {} }) },

@@ -13,6 +13,7 @@ import {
   upgradeOwnBaseline,
 } from '../composables/designRevision.js';
 import { isDesignCancellation } from '../composables/designConflictDialog.js';
+import { designSeedRevision, seedDesignData } from '../composables/designWriteSeed.js';
 import { useDesignEditorSession } from '../composables/useDesignEditorSession.js';
 import { useSortableTable } from '../composables/useSortableTable'
 import { useOrdinalQuickEdit } from '../composables/useOrdinalQuickEdit'
@@ -106,8 +107,8 @@ async function load({ isCurrent = () => true, throwOnReadError = false } = {}) {
     );
     if (!operationCurrent()) return false;
     fields.value = snapshot.data[0];
-    codelists.value = snapshot.data[1];
-    units.value = snapshot.data[2];
+    codelists.value = seedDesignData(snapshot.data[1], snapshot.revision);
+    units.value = seedDesignData(snapshot.data[2], snapshot.revision);
     loadedDesign = cloneDesignState({
       revision: snapshot.revision,
       data: {
@@ -314,6 +315,7 @@ const {
 const showQuickAddCodelist = ref(false)
 const showQuickEditCodelist = ref(false)
 const quickEditCodelistId = ref(null)
+const quickEditCodelistRevision = ref(null)
 
 function openQuickAddCodelist() {
   codelistDialogEditGeneration = editGeneration;
@@ -325,6 +327,7 @@ function openQuickEditCodelist() {
   if (!editProp.codelist_id) return
   if (!codelists.value.some((c) => c.id === editProp.codelist_id)) return
   quickEditCodelistId.value = editProp.codelist_id
+  quickEditCodelistRevision.value = designSeedRevision(codelists.value)
   showQuickEditCodelist.value = true
 }
 
@@ -368,8 +371,8 @@ async function adoptAddTransition(transition, { isCurrent = () => true, deferNot
       return { installed: false, foreign: true };
     }
     fields.value = snapshot.data[0];
-    codelists.value = snapshot.data[1];
-    units.value = snapshot.data[2];
+    codelists.value = seedDesignData(snapshot.data[1], snapshot.revision);
+    units.value = seedDesignData(snapshot.data[2], snapshot.revision);
     loadedDesign = cloneDesignState({
       revision: snapshot.revision,
       data: {
@@ -423,9 +426,9 @@ async function afterCodelistDialogChange(kind, { codelist, transition, isCurrent
       const pendingForeignNotice = adoption.foreign;
       try {
         api.invalidateCache(`/api/projects/${pid}/codelists`);
-        const freshCodelists = await api.cachedGet(`/api/projects/${pid}/codelists`);
+        const freshCodelists = await api.cachedGetWithMetadata(`/api/projects/${pid}/codelists`);
         if (!isOperationCurrent()) return { status: 'cancelled' };
-        codelists.value = freshCodelists;
+        codelists.value = seedDesignData(freshCodelists.data, freshCodelists.revision);
       } catch (error) {
         if (!isOperationCurrent()) return { status: 'cancelled' };
         throw error;
@@ -583,6 +586,7 @@ async function afterCodelistDialogChange(kind, { codelist, transition, isCurrent
       v-model="showQuickEditCodelist"
       mode="edit"
       :codelist-id="quickEditCodelistId"
+      :revision="quickEditCodelistRevision"
       :project-id="projectId"
       :codelists="codelists"
       :show-code-column="editMode"

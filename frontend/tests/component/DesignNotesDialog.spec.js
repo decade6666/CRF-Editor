@@ -6,7 +6,7 @@ import { ElMessage } from 'element-plus';
 import DesignNotesDialog from '../../src/components/DesignNotesDialog.vue';
 import { api } from '../../src/composables/useApi.js';
 import { installDesignMetadataFixture } from './designMetadataFixture.js';
-beforeEach(() => installDesignMetadataFixture(vi, api));
+beforeEach(() => installDesignMetadataFixture(vi, api, { revision: '"fixture-design-state"' }));
 
 // 与 FormDesignerTab 的挂载方式一致：初始 modelValue=false，打开后 watcher 才复制备注。
 // el-dialog 使用 append-to-body（真实 teleport 到 document.body，不 stub——VTU 2.5 的 teleport-stub

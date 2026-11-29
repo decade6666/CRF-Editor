@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Coroutine, Iterator
+from json import JSONDecodeError
+from types import MappingProxyType
 from typing import Any
 
 from fastapi import Depends, HTTPException, Request, Response
@@ -21,10 +23,12 @@ from src.dependencies import (
 from src.models.form import Form
 from src.models.project import Project
 from src.models.user import User
+from src.services.design_identity_scope import read_identity_members, resolve_identity_project
 from src.services.design_revision_service import (
     BEFORE_REVISION_HEADER,
     REVISION_HEADER,
     DesignStateError,
+    assert_design_identity,
     assert_design_revision,
     read_design_revision,
 )
@@ -52,8 +56,43 @@ CORE_MUTATIONS = frozenset(
         ("POST", "/forms/{form_id}/fields/batch-delete"),
     }
 )
+# Behavioral registry: profile owns its only Session; do not inject a second writer.
+IDENTITY_MUTATIONS = MappingProxyType(
+    {
+        ("PUT", "/projects/{project_id}/profile"): "profile",
+        ("PUT", "/projects/{project_id}/visits/{visit_id}"): "generic",
+        ("DELETE", "/visits/{visit_id}"): "generic",
+        ("POST", "/projects/{project_id}/visits/batch-delete"): "generic",
+        ("POST", "/projects/{project_id}/visits/reorder"): "generic",
+        ("POST", "/visits/{visit_id}/copy"): "generic",
+        ("POST", "/visits/{visit_id}/forms/{form_id:int}"): "generic",
+        ("PUT", "/visits/{visit_id}/forms/{form_id:int}"): "generic",
+        ("POST", "/visits/{visit_id}/forms/reorder"): "generic",
+        ("DELETE", "/visits/{visit_id}/forms/{form_id:int}"): "generic",
+        ("POST", "/projects/{project_id}/codelists/{cl_id}/copy"): "generic",
+        ("PUT", "/projects/{project_id}/codelists/{cl_id}"): "generic",
+        ("PUT", "/projects/{project_id}/codelists/{cl_id}/snapshot"): "generic",
+        ("DELETE", "/projects/{project_id}/codelists/{cl_id}"): "generic",
+        ("POST", "/projects/{project_id}/codelists/batch-delete"): "generic",
+        ("POST", "/projects/{project_id}/codelists/{cl_id}/options"): "generic",
+        ("PUT", "/projects/{project_id}/codelists/{cl_id}/options/{opt_id}"): "generic",
+        ("DELETE", "/projects/{project_id}/codelists/{cl_id}/options/{opt_id}"): "generic",
+        ("POST", "/projects/{project_id}/codelists/{cl_id}/options/batch-delete"): "generic",
+        ("POST", "/projects/{project_id}/codelists/{cl_id}/options/reorder"): "generic",
+        ("POST", "/projects/{project_id}/codelists/reorder"): "generic",
+        ("PUT", "/units/{unit_id}"): "generic",
+        ("DELETE", "/units/{unit_id}"): "generic",
+        ("POST", "/projects/{project_id}/units/batch-delete"): "generic",
+        ("POST", "/projects/{project_id}/units/reorder"): "generic",
+        ("POST", "/forms/{form_id}/copy"): "generic",
+    }
+)
+_GENERIC_IDENTITY_MUTATIONS = frozenset(key for key, owner in IDENTITY_MUTATIONS.items() if owner == "generic")
 COHERENT_READS = frozenset(
     {
+        ("GET", "/projects/{project_id}"),
+        ("GET", "/projects/{project_id}/visits"),
+        ("GET", "/projects/{project_id}/visit-form-matrix"),
         ("GET", "/projects/{project_id}/forms"),
         ("GET", "/forms/{form_id}/references"),
         ("POST", "/projects/{project_id}/forms/batch-references"),
@@ -95,6 +134,8 @@ def get_design_session(request: Request, session: Session = Depends(get_session)
 def _project_for_request(request: Request, user: User, session: Session) -> Project:
     params = request.path_params
     try:
+        if getattr(request.state, "design_identity_gated", False):
+            return resolve_identity_project(request, user, session)
         if "project_id" in params:
             project_id = int(params["project_id"])
         elif "form_id" in params:
@@ -109,10 +150,34 @@ def _project_for_request(request: Request, user: User, session: Session) -> Proj
     return verify_project_owner(project_id, user, session)
 
 
+def identity_precondition(request: Request) -> str | None:
+    """Repeated header lines are an HTTP list too, never an accepted single tag.
+
+    Return a bounded invalid sentinel for duplicate lines so current authorization
+    and resource precedence still run before the identity parser refuses it.
+    """
+    values = request.headers.getlist("If-Match")
+    return "," if len(values) > 1 else (values[0] if values else None)
+
+
+async def identity_payload(request: Request) -> Any:
+    """Reuse the framework-cached JSON body; no file reads or mutation retries."""
+    if not getattr(request.state, "design_identity_gated", False) or not request.url.path.endswith(
+        ("/batch-delete", "/reorder", "/snapshot")
+    ):
+        return None
+    try:
+        return await request.json()
+    except JSONDecodeError:
+        # Empty/non-JSON bodies remain the endpoint schema's 422, not a new 400.
+        return None
+
+
 def design_scope(
     request: Request,
     session: Session = Depends(get_design_session),
     user: User = Depends(get_current_user),
+    payload: Any = Depends(identity_payload),
 ) -> None:
     project = _project_for_request(request, user, session)
     request.state.design_project_id = project.id
@@ -123,6 +188,9 @@ def design_scope(
         if project.deleted_at is not None:
             raise HTTPException(404, "项目不存在")
         assert_design_revision(session, project.id, request.headers.get("If-Match"))
+    elif request.state.design_identity_gated:
+        read_identity_members(request, project, payload, session)
+        assert_design_identity(session, project.id, identity_precondition(request))
 
 
 class DesignRoute(APIRoute):
@@ -132,7 +200,9 @@ class DesignRoute(APIRoute):
         normalized = path.removeprefix("/api")
         methods = kwargs.get("methods") or {"GET"}
         covered = any(
-            (method, normalized) in CORE_MUTATIONS | COHERENT_READS | INVALIDATION_METADATA for method in methods
+            (method, normalized)
+            in CORE_MUTATIONS | COHERENT_READS | INVALIDATION_METADATA | _GENERIC_IDENTITY_MUTATIONS
+            for method in methods
         )
         if covered:
             dependencies = list(kwargs.get("dependencies") or [])
@@ -147,10 +217,11 @@ class DesignRoute(APIRoute):
 
         async def guarded(request: Request) -> Response:
             key = (request.method, path)
-            if key not in CORE_MUTATIONS | COHERENT_READS | INVALIDATION_METADATA:
+            if key not in CORE_MUTATIONS | COHERENT_READS | INVALIDATION_METADATA | IDENTITY_MUTATIONS.keys():
                 return await original(request)
             request.state.design_read = key in COHERENT_READS
             request.state.design_gated = key in CORE_MUTATIONS
+            request.state.design_identity_gated = key in _GENERIC_IDENTITY_MUTATIONS
             request.state.design_wants_before_revision = key in INVALIDATION_METADATA
             try:
                 response = await original(request)

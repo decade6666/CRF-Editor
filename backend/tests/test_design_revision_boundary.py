@@ -127,7 +127,6 @@ def test_should_return_committed_revision_on_all_four_no_content_endpoints(desig
         ("/projects/{project_id}/codelists", {"name": "独立字典"}),
         ("/projects/{project_id}/units", {"symbol": "kg"}),
         ("/projects/{project_id}/visits", {"name": "独立访视", "sequence": 1}),
-        ("/forms/{form_id}/copy", {}),
     ],
 )
 def test_should_allow_invalidation_only_writers_without_header_and_stale_old_core_edit(design_context, path, payload):

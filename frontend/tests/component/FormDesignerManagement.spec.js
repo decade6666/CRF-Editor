@@ -7,7 +7,7 @@ import { nextTick, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import FormDesignerTab from '../../src/components/FormDesignerTab.vue';
 import { api } from '../../src/composables/useApi.js';
-import { installDesignMetadataFixture } from './designMetadataFixture.js';
+import { FIXTURE_DESIGN_REVISION, installDesignMetadataFixture } from './designMetadataFixture.js';
 beforeEach(() => installDesignMetadataFixture(vi, api));
 import { OID_ERROR } from '../../src/composables/oidValidation.js';
 
@@ -172,7 +172,12 @@ describe('FormDesigner 管理 · 复制表单', () => {
 
     await clickRowAction(wrapper, '知情同意', '复制');
 
-    expect(api.post).toHaveBeenCalledWith('/api/forms/7/copy', {}, { withTransitionMetadata: true });
+    expect(api.post).toHaveBeenCalledWith('/api/forms/7/copy', {}, {
+      revision: FIXTURE_DESIGN_REVISION,
+      headers: { 'If-Match': FIXTURE_DESIGN_REVISION },
+      withMetadata: false,
+      withTransitionMetadata: true,
+    });
     expect(ElMessage.success).toHaveBeenCalledWith('复制成功');
   });
 

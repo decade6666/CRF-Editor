@@ -1,6 +1,7 @@
 import { nextTick, ref, unref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { api } from './useApi.js'
+import { designOrderFailureMessage } from './designWriteSeed.js'
 
 export function clampOrdinal(value, min, max) {
   if (!Number.isFinite(value)) return min
@@ -53,6 +54,7 @@ export function useOrdinalQuickEdit(sourceList, reorderUrl, {
   renderList,
   isFiltered,
   orderKey = 'order_index',
+  captureContext,
   saveOrder = async (ids) => api.post(unref(reorderUrl), ids),
   notifyRestore = (message) => ElMessage.warning(message),
   notifyReloadError = (message) => ElMessage.error(message),
@@ -62,10 +64,12 @@ export function useOrdinalQuickEdit(sourceList, reorderUrl, {
   const editingId = ref(null)
   const editingValue = ref(1)
   const inputRef = ref(null)
+  let editingContext
 
   function cancelEdit() {
     editingId.value = null
     editingValue.value = 1
+    editingContext = undefined
   }
 
   function applyNextList(nextList) {
@@ -83,6 +87,7 @@ export function useOrdinalQuickEdit(sourceList, reorderUrl, {
     const sourceIndex = sourceItems.findIndex((item) => item?.id === row.id)
     const renderedIndex = renderedItems.findIndex((item) => item?.id === row.id)
     if (sourceIndex === -1) return false
+    editingContext = captureContext?.()
     editingId.value = row.id
     editingValue.value = renderedIndex === -1
       ? resolveRowOrdinal(row, sourceIndex, orderKey)
@@ -95,7 +100,15 @@ export function useOrdinalQuickEdit(sourceList, reorderUrl, {
 
   async function commitEdit() {
     const currentId = editingId.value
-    if (currentId == null) return false
+    const context = editingContext
+    const current = () => !context?.isCurrent || context.isCurrent()
+    const projectionCurrent = () => !context?.isProjectionCurrent || context.isProjectionCurrent()
+    if (currentId == null || !current()) return false
+    if (!projectionCurrent()) {
+      if (editingContext === context) cancelEdit()
+      notifyRestore('列表已更新，本次排序未保存，请重新打开序号后重试')
+      return false
+    }
 
     const currentItems = Array.isArray(unref(sourceList)) ? [...unref(sourceList)] : []
     const renderedItems = renderList && Array.isArray(unref(renderList)) ? [...unref(renderList)] : currentItems
@@ -132,11 +145,16 @@ export function useOrdinalQuickEdit(sourceList, reorderUrl, {
 
     applyNextList(nextList)
     try {
-      await saveOrder(nextList.map((item) => item.id))
+      const ids = nextList.map((item) => item.id)
+      if (captureContext) await saveOrder(ids, context)
+      else await saveOrder(ids)
     } catch (error) {
-      applyNextList(snapshot)
-      notifyRestore(restoreMessage)
-      cancelEdit()
+      // 失焦不取消在途命令；只向原投影回滚，成功发布则属于项目生命周期。
+      if (!current()) return false
+      const canRestore = projectionCurrent()
+      if (canRestore) applyNextList(snapshot)
+      notifyRestore(designOrderFailureMessage(error, canRestore ? restoreMessage : '排序未保存；列表已更新，请核对当前顺序'))
+      if (!captureContext || editingContext === context) cancelEdit()
       await reloadList(reloadFn, [currentIndex, targetOrdinal - 1], {
         notifyReloadError,
         reloadErrorMessage,
@@ -145,7 +163,8 @@ export function useOrdinalQuickEdit(sourceList, reorderUrl, {
       return false
     }
 
-    cancelEdit()
+    if (!current()) return false
+    if (!captureContext || editingContext === context) cancelEdit()
     await reloadList(reloadFn, [currentIndex, targetOrdinal - 1], {
       notifyReloadError,
       reloadErrorMessage,

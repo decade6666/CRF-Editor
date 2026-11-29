@@ -1,8 +1,10 @@
 <script setup>
 import { reactive, ref, watch, onMounted, onUnmounted } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { UploadFilled, CircleCloseFilled } from '@element-plus/icons-vue'
 import { api, getAuthHeaders, apiUrl } from '../composables/useApi'
+import { cloneDesignState } from '../composables/designRevision.js'
+import { useDesignWriteContext } from '../composables/designWriteSeed.js'
 import { rankFuzzyMatches } from '../composables/searchRanking'
 
 const DEFAULT_SCREENING_NUMBER_FORMAT = 'S|__|__||__|__|__|'
@@ -13,7 +15,14 @@ const emit = defineEmits(['updated'])
 
 const form = reactive({})
 const logoInput = ref(null)
-const skipFormReset = ref(false)
+const loadedProject = ref(null)
+const profileRevision = ref(null)
+const profileLoading = ref(false)
+const saving = ref(false)
+const uncertainSave = ref(false)
+const captureContext = useDesignWriteContext(() => props.project.id)
+let detailGeneration = 0
+let logoGeneration = 0
 const screeningNumberFormatTouched = ref(false)
 
 // 单位预设候选（普通用户只读：id/单位/has_logo，不含机构名称）
@@ -31,6 +40,7 @@ function revokeLogoBlob() {
 }
 
 function resetLogoDraft() {
+  logoGeneration += 1
   logoDraft.source = null
   logoDraft.presetId = null
   logoDraft.file = null
@@ -39,13 +49,19 @@ function resetLogoDraft() {
 
 async function fetchProjectLogo(projectId) {
   if (!projectId) return
+  const context = captureContext()
+  const generation = ++logoGeneration
+  const current = () => context.isCurrent() && generation === logoGeneration
   try {
     const r = await fetch(apiUrl(`/api/projects/${projectId}/logo`), { headers: getAuthHeaders() })
     if (r.ok) {
+      const blob = await r.blob()
+      if (!current()) return
       revokeLogoBlob()
-      logoDraft.blobUrl = URL.createObjectURL(await r.blob())
+      logoDraft.blobUrl = URL.createObjectURL(blob)
     }
   } catch (_error) {
+    if (!current()) return
     revokeLogoBlob()
     logoDraft.blobUrl = null
   }
@@ -61,8 +77,9 @@ async function loadUnitCandidates() {
   }
 }
 
-watch(() => props.project, (p) => {
-  if (skipFormReset.value) { skipFormReset.value = false; return }
+function installProjectDetail(p, revision) {
+  loadedProject.value = cloneDesignState(p)
+  profileRevision.value = revision
   screeningNumberFormatTouched.value = false
   Object.assign(form, {
     name: p.name, version: p.version, db_type: p.db_type || '其他',
@@ -74,10 +91,47 @@ watch(() => props.project, (p) => {
     data_management_unit: p.data_management_unit || '',
   })
   resetLogoDraft()
-  if (p.company_logo_path) {
-    fetchProjectLogo(p.id)
+  if (p.company_logo_path) fetchProjectLogo(p.id)
+}
+
+async function loadProjectDetail() {
+  const context = captureContext()
+  const generation = ++detailGeneration
+  const current = () => context.isCurrent() && generation === detailGeneration
+  profileLoading.value = true
+  try {
+    const result = await api.getWithMetadata(`/api/projects/${context.projectId}`)
+    if (!current()) return
+    installProjectDetail(result.data, result.revision)
+    uncertainSave.value = false
+  } catch (error) {
+    if (current()) ElMessage.error(`项目资料读取失败：${error.message}；当前输入已保留`)
+  } finally {
+    if (context.isOwned() && generation === detailGeneration) profileLoading.value = false
   }
-}, { immediate: true })
+}
+
+async function reloadProfile() {
+  if (profileLoading.value || saving.value) return
+  const context = captureContext()
+  try {
+    await ElMessageBox.confirm('重新载入将替换当前资料和 Logo 草稿，请先复制需要保留的未保存内容。', '重新载入资料', { type: 'warning' })
+    if (context.isCurrent()) await loadProjectDetail()
+  } catch (error) {
+    if (context.isCurrent() && error !== 'cancel' && error !== 'close') ElMessage.error(error.message)
+  }
+}
+
+// App 的多项目列表不提供编辑权限；同 id 的父列表刷新也不能替换旧草稿或其标签。
+watch(() => props.project.id, () => {
+  loadedProject.value = null
+  profileRevision.value = null
+  uncertainSave.value = false
+  saving.value = false
+  Object.keys(form).forEach((key) => delete form[key])
+  resetLogoDraft()
+  loadProjectDetail()
+}, { immediate: true, flush: 'sync' })
 
 onUnmounted(() => {
   revokeLogoBlob()
@@ -95,6 +149,9 @@ function fetchUnitSuggestions(_query, cb) {
 
 async function applyUnitPreset(item) {
   // 点击候选：填单位 + 同步 Logo 草稿（有 Logo 拉取 Blob 预览；无 Logo 置 clear）
+  const context = captureContext()
+  const generation = ++logoGeneration
+  const current = () => context.isCurrent() && generation === logoGeneration
   logoDraft.source = 'preset'
   logoDraft.presetId = item.preset_id
   logoDraft.file = null
@@ -102,10 +159,12 @@ async function applyUnitPreset(item) {
   if (item.has_logo) {
     try {
       const r = await fetch(apiUrl(`/api/organization-presets/${item.preset_id}/logo`), { headers: getAuthHeaders() })
-      if (r.ok) logoDraft.blobUrl = URL.createObjectURL(await r.blob())
+      const blob = r.ok ? await r.blob() : null
+      if (!current()) return
+      if (blob) logoDraft.blobUrl = URL.createObjectURL(blob)
       else logoDraft.source = 'clear'
     } catch (_error) {
-      logoDraft.source = 'clear'
+      if (current()) logoDraft.source = 'clear'
     }
   } else {
     logoDraft.source = 'clear'
@@ -117,6 +176,7 @@ function onUnitInput() {
   if (logoDraft.source === 'preset') {
     const matched = unitCandidates.value.find((c) => c.data_management_unit === form.data_management_unit)
     if (!matched) {
+      logoGeneration += 1
       logoDraft.presetId = null
       logoDraft.source = 'keep'
     }
@@ -126,6 +186,7 @@ function onUnitInput() {
 function pickLogo(e) {
   const file = e.target.files?.[0]
   if (!file) return
+  logoGeneration += 1
   logoDraft.source = 'upload'
   logoDraft.file = file
   logoDraft.presetId = null
@@ -135,46 +196,54 @@ function pickLogo(e) {
 }
 
 function clearLogoDraft() {
+  logoGeneration += 1
   logoDraft.source = 'clear'
   logoDraft.file = null
   logoDraft.presetId = null
   revokeLogoBlob()
 }
 
+function buildProfilePayload() {
+  const metadata = { ...form }
+  if (!metadata.crf_version_date) metadata.crf_version_date = null
+  if (!screeningNumberFormatTouched.value && !loadedProject.value?.screening_number_format && metadata.screening_number_format === DEFAULT_SCREENING_NUMBER_FORMAT) {
+    metadata.screening_number_format = null
+  }
+  const fd = new FormData()
+  fd.append('metadata', JSON.stringify(metadata))
+  fd.append('logo_action', logoDraft.source || 'keep')
+  if (logoDraft.source === 'preset' && logoDraft.presetId != null) fd.append('preset_id', String(logoDraft.presetId))
+  if (logoDraft.source === 'upload' && logoDraft.file) fd.append('file', logoDraft.file)
+  return fd
+}
+
 async function save() {
+  if (profileLoading.value || saving.value || uncertainSave.value) return
+  const context = captureContext()
+  const revision = profileRevision.value
+  const inputAtStart = JSON.stringify(form)
+  const logoAtStart = logoGeneration
+  saving.value = true
   try {
-    const metadata = { ...form }
-    if (!metadata.crf_version_date) metadata.crf_version_date = null
-    if (!screeningNumberFormatTouched.value && !props.project.screening_number_format && metadata.screening_number_format === DEFAULT_SCREENING_NUMBER_FORMAT) {
-      metadata.screening_number_format = null
+    const result = await api.putWithMetadata(`/api/projects/${context.projectId}/profile`, buildProfilePayload(), { revision })
+    api.invalidateCache(`/api/projects/${context.projectId}`)
+    if (!context.isCurrent()) return
+    const updated = result.data
+    loadedProject.value = cloneDesignState(updated)
+    // 新输入/新 Logo 不能被已提交的旧请求收尾清掉，也不能借它换掉冻结标签。
+    if (JSON.stringify(form) === inputAtStart && logoGeneration === logoAtStart) {
+      profileRevision.value = result.revision
+      resetLogoDraft()
+      if (updated.company_logo_path) fetchProjectLogo(updated.id)
     }
-    const fd = new FormData()
-    fd.append('metadata', JSON.stringify(metadata))
-    fd.append('logo_action', logoDraft.source || 'keep')
-    if (logoDraft.source === 'preset' && logoDraft.presetId != null) {
-      fd.append('preset_id', String(logoDraft.presetId))
-    }
-    if (logoDraft.source === 'upload' && logoDraft.file) {
-      fd.append('file', logoDraft.file)
-    }
-    const r = await fetch(apiUrl(`/api/projects/${props.project.id}/profile`), { method: 'PUT', body: fd, headers: getAuthHeaders() })
-    if (!r.ok) {
-      let detail = '未知错误'
-      try {
-        const body = await r.json()
-        if (typeof body?.detail === 'string' && body.detail) detail = body.detail
-      } catch (_error) { /* keep default */ }
-      ElMessage.error('保存失败: ' + detail)
-      return
-    }
-    const updated = await r.json()
-    skipFormReset.value = true
     emit('updated', updated)
-    resetLogoDraft()
-    if (updated.company_logo_path) fetchProjectLogo(updated.id)
     ElMessage.success('保存成功')
-  } catch (e) {
-    ElMessage.error('保存失败: ' + e.message)
+  } catch (error) {
+    if (!context.isCurrent()) return
+    uncertainSave.value = Boolean(error.committed)
+    ElMessage.error(error.committed ? error.message : '保存失败: ' + error.message)
+  } finally {
+    if (context.isOwned()) saving.value = false
   }
 }
 
@@ -184,7 +253,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <el-form :model="form" label-width="120px" style="max-width:600px">
+  <el-form :model="form" :disabled="profileLoading" label-width="120px" style="max-width:600px">
     <el-divider content-position="left">项目信息</el-divider>
     <el-form-item label="项目名称"><el-input v-model="form.name" /></el-form-item>
     <el-form-item label="版本号"><el-input v-model="form.version" /></el-form-item>
@@ -218,16 +287,17 @@ onMounted(() => {
         </div>
         <div style="display:flex;align-items:center;gap:8px">
           <el-button size="small" :icon="UploadFilled" @click="logoInput.click()">上传/替换</el-button>
-          <el-button v-if="logoDraft.blobUrl || project.company_logo_path || logoDraft.source === 'clear'" size="small" :icon="CircleCloseFilled" @click="clearLogoDraft">清除</el-button>
+          <el-button v-if="logoDraft.blobUrl || loadedProject?.company_logo_path || logoDraft.source === 'clear'" size="small" :icon="CircleCloseFilled" @click="clearLogoDraft">清除</el-button>
           <span v-if="logoDraft.source === 'preset'" style="font-size:12px;color:var(--color-primary)">已同步预设 Logo</span>
           <span v-else-if="logoDraft.source === 'clear'" style="font-size:12px;color:var(--color-text-secondary)">保存后清除 Logo</span>
-          <span v-else-if="project.company_logo_path" style="font-size:12px;color:var(--color-success)">✓ 已上传</span>
+          <span v-else-if="loadedProject?.company_logo_path" style="font-size:12px;color:var(--color-success)">✓ 已上传</span>
         </div>
         <input ref="logoInput" aria-label="上传项目 Logo" type="file" :accept="FILE_ACCEPT" style="display:none" @change="pickLogo">
       </div>
     </el-form-item>
     <el-form-item>
-      <el-button type="primary" @click="save">保存</el-button>
+      <el-button type="primary" :loading="saving" :disabled="profileLoading || uncertainSave || !profileRevision" @click="save">保存</el-button>
+      <el-button :disabled="profileLoading || saving" @click="reloadProfile">重新载入资料</el-button>
     </el-form-item>
   </el-form>
 </template>

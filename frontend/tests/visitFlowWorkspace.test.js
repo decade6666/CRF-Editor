@@ -27,17 +27,23 @@ test('list property card replaces visit dialogs and sends only editable visit fi
   assert.match(visitsSource, /const isCreatingVisit = ref\(false\)/)
   assert.match(visitsSource, /const visitEditProp = reactive\(\{ name: '', code: '' \}\)/)
   assert.match(visitsSource, /function selectListVisit\(visit\)/)
-  assert.match(visitsSource, /function openAdd\(\) \{\s*resetVisitEditor\(\{ code: genCode\('VISIT'\) \}\)/)
+  assert.match(visitsSource, /function openAdd\(\) \{\s*editorGeneration \+= 1\s*visitEditorSeed\.value = null\s*resetVisitEditor\(\{ code: genCode\('VISIT'\) \}\)/)
   assert.match(listBranch, /v-model="visitEditProp\.code"/)
   assert.match(listBranch, /v-model="visitEditProp\.name"/)
   assert.doesNotMatch(listBranch, /<el-form-item[^>]*label="序号"/)
   assert.doesNotMatch(visitsSource, /<el-dialog v-model="showAdd"|<el-dialog v-model="showEdit"/)
   assert.doesNotMatch(visitsSource, /const showAdd = ref\(|const showEdit = ref\(|const editForm = reactive\(/)
-  assert.match(saveBody, /await api\.post\(`\/api\/projects\/\$\{props\.projectId\}\/visits`, \{ name: visitEditProp\.name, code: visitEditProp\.code \}\)/)
+  assert.match(saveBody, /const payload = \{ name: visitEditProp\.name, code: visitEditProp\.code \}/)
+  assert.match(saveBody, /await api\.post\(`\/api\/projects\/\$\{context\.projectId\}\/visits`, payload\)/)
   assert.match(saveBody, /const visitId = selectedVisit\.value\?\.id/)
-  assert.match(saveBody, /await api\.put\(`\/api\/projects\/\$\{props\.projectId\}\/visits\/\$\{visitId\}`, \{ name: visitEditProp\.name, code: visitEditProp\.code \}\)/)
-  assert.match(saveBody, /await reloadAndSelectVisit\(created\.id\)/)
-  assert.match(saveBody, /await reloadAndSelectVisit\(visitId\)/)
+  assert.match(saveBody, /const seed = visitEditorSeed\.value/)
+  assert.match(saveBody, /const revision = requireMatchingDesignSeeds\(seed\)/)
+  assert.match(saveBody, /await api\.putWithMetadata\(`\/api\/projects\/\$\{context\.projectId\}\/visits\/\$\{visitId\}`, payload, \{ revision \}\)/)
+  assert.match(saveBody, /const generation = editorGeneration/)
+  assert.match(saveBody, /const editorCurrent = \(\) => context\.isCurrent\(\) && generation === editorGeneration/)
+  assert.match(saveBody, /const unchangedEditor = \{ isCurrent: \(\) => editorCurrent\(\) && visitEditProp\.name === payload\.name && visitEditProp\.code === payload\.code \}/)
+  assert.match(saveBody, /await reloadAndSelectVisit\(created\.id, unchangedEditor\)/)
+  assert.match(saveBody, /await reloadAndSelectVisit\(visitId, unchangedEditor\)/)
   assert.doesNotMatch(saveBody, /sequence|\.\.\.visitEditProp/)
   assert.match(visitsSource, /if \(selectedVisit\.value\?\.id === v\.id\) \{\s*suppressVisitRowSelect = true[\s\S]*clearVisitSelection\(\)/)
   assert.match(visitsSource, /if \(selectedVisit\.value && delIds\.has\(selectedVisit\.value\.id\)\) \{\s*suppressVisitRowSelect = true[\s\S]*clearVisitSelection\(\)/)
@@ -47,16 +53,19 @@ test('deleting the selected visit keeps the card empty instead of re-selecting a
   // 删除选中访视后，el-table 重渲染会触发一次 current-change 自动落到其他行；
   // del / batchDelVisits 必须先置抑制标志再清空选择，避免属性卡被被动切换到其他访视。
   assert.match(visitsSource, /let suppressVisitRowSelect = false/)
-  assert.match(visitsSource, /function selectListVisit\(visit\) \{\s*if \(suppressVisitRowSelect\) return/)
+  assert.match(visitsSource, /function selectListVisit\(visit\) \{\s*if \(suppressVisitRowSelect \|\| installingVisitRows\) return\s*if \(visit\?\.id === selectedVisit\.value\?\.id\) return\s*installVisitSelection\(visit\)/)
   assert.match(visitsSource, /if \(selectedVisit\.value\?\.id === v\.id\) \{\s*suppressVisitRowSelect = true[\s\S]*clearVisitSelection\(\)/)
   assert.match(visitsSource, /if \(selectedVisit\.value && delIds\.has\(selectedVisit\.value\.id\)\) \{\s*suppressVisitRowSelect = true[\s\S]*clearVisitSelection\(\)/)
   // 标志必须在 try/finally 中释放：reload 失败也不能永久吞掉后续行点击
   assert.match(visitsSource, /async function suppressNextVisitRowSelect\(\) \{\s*suppressVisitRowSelect = true\s*try \{[\s\S]*?await reloadVisits\(\)[\s\S]*?\} finally \{[\s\S]*?suppressVisitRowSelect = false[\s\S]*?\n\}/)
   // 用户主动行点击不受抑制窗口影响：onVisitRowClick 取消抑制并立即选中
-  assert.match(visitsSource, /function onVisitRowClick\(visit\) \{\s*suppressVisitRowSelect = false\s*selectListVisit\(visit\)\s*\}/)
-  // 表格 current row 与卡片选择同步：清除/选中都驱动 setCurrentRow
+  assert.match(visitsSource, /function onVisitRowClick\(visit\) \{\s*suppressVisitRowSelect = false\s*installVisitSelection\(visit\)[\s\S]*?visitsTableRef\.value\?\.setCurrentRow\(visit\)/)
+  // 表格 current row 与卡片选择同步：清除/主动选中都驱动 setCurrentRow；被动重关联不重新播种。
   assert.match(visitsSource, /function clearVisitSelection\(\) \{[\s\S]*?visitsTableRef\.value\?\.setCurrentRow\(null\)/)
-  assert.match(visitsSource, /function selectListVisit\(visit\) \{[\s\S]*?visitsTableRef\.value\?\.setCurrentRow\(visit\)/)
+  assert.match(visitsSource, /function installVisitSelection\(visit\) \{[\s\S]*?visitEditorSeed\.value = visit[\s\S]*?resetVisitEditor\(visit\)/)
+  const loadBody = visitsSource.match(/async function load\(\) \{([\s\S]*?)\n\}/)?.[1] || ''
+  assert.match(loadBody, /installingVisitRows \+= 1[\s\S]*finally \{\s*installingVisitRows -= 1/)
+  assert.doesNotMatch(loadBody, /visitEditorSeed\.value\s*=|installVisitSelection\(/)
 })
 
 test('visit flow becomes a top-level tab: no in-page entry button, prop-driven workspace', () => {
@@ -94,7 +103,8 @@ test('matrix renders in-page without a dialog wrapper', () => {
   assert.doesNotMatch(visitsSource, /v-model="showPreview"/)
   assert.match(visitsSource, /flowView === 'matrix'/)
   assert.match(visitsSource, /class="matrix-table"/)
-  assert.match(visitsSource, /toggleCell\(v\.id, f\.id\)/)
+  assert.match(visitsSource, /toggleCell\(v, f\)/)
+  assert.match(visitsSource, /async function toggleCell\(visit, form\)[\s\S]*const revision = requireMatchingDesignSeeds\(visit, form\)/)
 })
 
 test('single-visit left list is read-only: no CRUD, selection column, handle or quick edit', () => {

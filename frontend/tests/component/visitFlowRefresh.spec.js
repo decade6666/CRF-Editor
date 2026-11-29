@@ -18,6 +18,7 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import VisitsTab from '../../src/components/VisitsTab.vue';
 import { createLazyTabState } from '../../src/composables/useLazyTabs.js';
 import { api } from '../../src/composables/useApi.js';
+import { installDesignMetadataFixture } from './designMetadataFixture.js';
 
 // SortableJS 是真实拖拽库，happy-dom 下没有可拖拽的布局（与 F1 集成回归同一处理）。
 vi.mock('sortablejs', () => ({
@@ -138,6 +139,7 @@ function makeServer() {
 
 // API 边界 spy：真实 api 对象 + 伪服务端（quality-guidelines「Component Mount Tests」约定）。
 function stageApi(server) {
+  installDesignMetadataFixture(vi, api);
   vi.spyOn(api, 'cachedGet').mockImplementation((url) => Promise.resolve(server.handle(url)));
   vi.spyOn(api, 'put').mockImplementation((url, body) =>
     Promise.resolve(server.handle(url, { method: 'PUT', body: JSON.stringify(body) })),

@@ -101,7 +101,7 @@ test('composable coordinates project switch with a stale-response guard', () => 
 });
 
 test('agent-access sources route every request through useApi (no bare fetch)', () => {
-  // App 与 ProjectInfoTab 各 3 处 fetch( 是 §9 既有 apiUrl() 边界，迁移入口不得增减
+  // §9：App 保持 3 个原生边界；ProjectInfoTab 的 profile PUT 已迁入 useApi，仅剩 2 个 Logo GET。
   for (const [name, source] of [
     ['AgentAccessDialog', dialogCode],
     ['useAgentAccess', composableSource],
@@ -109,7 +109,8 @@ test('agent-access sources route every request through useApi (no bare fetch)', 
     assert.ok(!/\bfetch\(/.test(source), `${name} 不得绕过 useApi 直接 fetch`);
   }
   assert.equal(countMatches(appSource, /\bfetch\(/), 3, 'App 不得因 agent 入口新增裸 fetch 边界');
-  assert.equal(countMatches(tabSource, /\bfetch\(/), 3, 'ProjectInfoTab 的既有 fetch 边界保持不变');
+  assert.equal(countMatches(tabSource, /\bfetch\(/), 2, 'ProjectInfoTab 只保留两个 Logo GET 原生边界');
+  assert.match(tabSource, /api\.putWithMetadata\(`\/api\/projects\/\$\{context\.projectId\}\/profile`, buildProfilePayload\(\), \{ revision \}\)/);
 });
 
 test('agent-access sources never persist agent state in localStorage', () => {

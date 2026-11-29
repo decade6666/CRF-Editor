@@ -277,10 +277,13 @@ export const api = {
   async delWithMetadata(url, options = {}) {
     return api.del(url, _metadataOptions(options));
   },
-  // F1 过渡写入：仅用于「仅失效」管理写入（快捷新增字典/单位、整表复制）。
-  // 不携带 If-Match、不取标签、不重试；复用既有 POST 鉴权/子路径/状态检查/缓存失效边界。
-  async postWithTransitionMetadata(url, data) {
-    return api.post(url, data, { withTransitionMetadata: true });
+  // F1 过渡元数据仍可缺省；整表复制额外传入其冻结的来源标签，快捷新增保持无前置条件。
+  // 显式传入 revision（包括空值）不能降级为无标签请求；不补读、不重试。
+  async postWithTransitionMetadata(url, data, options = {}) {
+    const supplied = Object.prototype.hasOwnProperty.call(options, 'revision')
+      ? _metadataOptions(options)
+      : options;
+    return api.post(url, data, { ...supplied, withMetadata: false, withTransitionMetadata: true });
   },
 
   invalidateCache,
@@ -297,11 +300,21 @@ export const api = {
     return _readResponse(r, options, { mutation: true });
   },
   async put(url, data, options = {}) {
-    const { sentToken, headers } = _buildRequestAuth({ 'Content-Type': 'application/json', ...options.headers });
+    const multipart = typeof FormData !== 'undefined' && data instanceof FormData;
+    const extraHeaders = multipart
+      ? { ...options.headers }
+      : { 'Content-Type': 'application/json', ...options.headers };
+    // multipart 的 boundary 只能由浏览器按原 FormData 生成，不能沿用 JSON Content-Type。
+    if (multipart) {
+      for (const key of Object.keys(extraHeaders)) {
+        if (key.toLowerCase() === 'content-type') delete extraHeaders[key];
+      }
+    }
+    const { sentToken, headers } = _buildRequestAuth(extraHeaders);
     const r = await fetch(apiUrl(url), {
       method: 'PUT',
       headers,
-      body: JSON.stringify(data),
+      body: multipart ? data : JSON.stringify(data),
     });
     await _checkStatus(r, sentToken);
     _autoInvalidate(url);

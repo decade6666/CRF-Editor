@@ -37,6 +37,7 @@ import {
   upgradeOwnBaseline,
 } from '../composables/designRevision.js';
 import { isDesignCancellation } from '../composables/designConflictDialog.js';
+import { designSeedRevision, seedDesignData } from '../composables/designWriteSeed.js';
 import { readProjectDesign, useDesignEditorSession } from '../composables/useDesignEditorSession.js';
 import { countDistinctForms, formatFieldImpactMessage } from '../composables/fieldReferenceImpact';
 import {
@@ -532,15 +533,15 @@ async function loadFieldDefs(projectId = props.projectId) {
   return true;
 }
 async function loadCodelists(projectId = props.projectId, isCurrent = null) {
-  const loadedCodelists = await api.cachedGet(`/api/projects/${projectId}/codelists`);
+  const loadedCodelists = await api.cachedGetWithMetadata(`/api/projects/${projectId}/codelists`);
   if (projectId !== props.projectId || (isCurrent && !isCurrent())) return false;
-  codelists.value = loadedCodelists;
+  codelists.value = seedDesignData(loadedCodelists.data, loadedCodelists.revision);
   return true;
 }
 async function loadUnits(projectId = props.projectId, isCurrent = null) {
-  const loadedUnits = await api.cachedGet(`/api/projects/${projectId}/units`);
+  const loadedUnits = await api.cachedGetWithMetadata(`/api/projects/${projectId}/units`);
   if (projectId !== props.projectId || (isCurrent && !isCurrent())) return false;
-  units.value = loadedUnits;
+  units.value = seedDesignData(loadedUnits.data, loadedUnits.revision);
   return true;
 }
 
@@ -665,8 +666,8 @@ async function loadFormFields(formId = selectedForm.value?.id ?? null) {
   formFields.value = sortFormFieldsByOrder(snapshot.data.fields);
   if (snapshot.data.definitions) {
     fieldDefs.value = snapshot.data.definitions;
-    codelists.value = snapshot.data.codelists;
-    units.value = snapshot.data.units;
+    codelists.value = seedDesignData(snapshot.data.codelists, snapshot.revision);
+    units.value = seedDesignData(snapshot.data.units, snapshot.revision);
   }
   const savedForm = snapshot.data.forms.find((form) => form.id === formId);
   if (savedForm && selectedForm.value) Object.assign(selectedForm.value, savedForm);
@@ -817,6 +818,7 @@ async function copyForm(f) {
   const projectTicket = designerProjectTicket;
   const formId = selectedForm.value?.id ?? null;
   const selectionSession = formSelectionSession;
+  const sourceRevision = formsDesignSnapshot.value?.revision;
   const authGeneration = getApiSessionGeneration();
   const projectCurrent = () =>
     !designerDisposed &&
@@ -829,7 +831,7 @@ async function copyForm(f) {
     formSelectionSession === selectionSession;
   try {
     // F1 过渡写入：整表复制响应携带服务器证明的前后标签；证明成立才推进本页快照。
-    const result = await api.postWithTransitionMetadata(`/api/forms/${f.id}/copy`, {});
+    const result = await api.postWithTransitionMetadata(`/api/forms/${f.id}/copy`, {}, { revision: sourceRevision });
     // 已提交复制必失效原项目列表缓存——与当前项目/选择上下文无关。
     api.invalidateCache(`/api/projects/${projectId}/forms`);
     if (!projectCurrent()) return;
@@ -1401,8 +1403,8 @@ async function reloadDesignerContext() {
     designSession.acceptLoaded(snapshot);
     formFields.value = sortFormFieldsByOrder(snapshot.data.fields);
     fieldDefs.value = snapshot.data.definitions;
-    codelists.value = snapshot.data.codelists;
-    units.value = snapshot.data.units;
+    codelists.value = seedDesignData(snapshot.data.codelists, snapshot.revision);
+    units.value = seedDesignData(snapshot.data.units, snapshot.revision);
     syncSelectionAfterFormsRefresh();
     resetFieldPropAutoSaveState();
     syncFormPropEditor(selectedForm.value);
@@ -2416,8 +2418,8 @@ async function synchronizeCleanEditorsAfterReviewedNotes(formId) {
     formFields.value = sortFormFieldsByOrder(snapshot.data.fields);
     if (snapshot.data.definitions) {
       fieldDefs.value = snapshot.data.definitions;
-      codelists.value = snapshot.data.codelists;
-      units.value = snapshot.data.units;
+      codelists.value = seedDesignData(snapshot.data.codelists, snapshot.revision);
+      units.value = seedDesignData(snapshot.data.units, snapshot.revision);
     }
     // 只重置干净编辑器的显示与基线；脏缓冲/草稿/打开中的冻结弹窗一律不碰。
     if (!hasDraft.value && !isFieldPropDirty.value) {
@@ -3726,6 +3728,7 @@ async function addLogRow() {
 const showQuickAddCodelist = ref(false);
 const showQuickEditCodelist = ref(false);
 const quickEditCodelistId = ref(null);
+const quickEditCodelistRevision = ref(null);
 // R2：设计器字典/单位在途操作的完整生命周期守卫。designerEditGeneration 在字段编辑身份
 // 每次变更（selectField/关闭编辑器/项目切换）递增，A→B→A 也视为新会话；字典弹窗打开时
 // 快照会话，迟到回调以打开时会话为准。designerDisposed 覆盖卸载后的全部在途回调。
@@ -3744,6 +3747,7 @@ function openQuickEditCodelist() {
   if (!editProp.codelist_id) return;
   if (!codelists.value.some((c) => c.id === editProp.codelist_id)) return;
   quickEditCodelistId.value = editProp.codelist_id;
+  quickEditCodelistRevision.value = designSeedRevision(codelists.value);
   showQuickEditCodelist.value = true;
 }
 // 字典快捷新增回调：弹窗仍在模态等待，但宿主 here 起还有一致重读等多个 await。发起时固定
@@ -3784,7 +3788,7 @@ async function afterCodelistDialogChange(kind, { codelist, transition, isCurrent
     }
     if (!operationCurrent()) return { status: 'cancelled' };
     if (outcome.adopted?.data.codelists) {
-      codelists.value = outcome.adopted.data.codelists;
+      codelists.value = seedDesignData(outcome.adopted.data.codelists, outcome.adopted.revision);
       if (!codelists.value.some((item) => item.id === codelist.id)) return { status: 'not-visible' };
     } else {
       const pendingForeignNotice = outcome.foreign;
@@ -3852,7 +3856,7 @@ async function quickAddUnit() {
     const adopted = await adoptOwnTransition(transition, { formId, selectionSession });
     if (!operationCurrent()) return;
     if (adopted?.data.units) {
-      units.value = adopted.data.units;
+      units.value = seedDesignData(adopted.data.units, adopted.revision);
     } else {
       await loadUnits(projectId, operationCurrent);
     }
@@ -3916,8 +3920,8 @@ async function ensureDesignerAuxiliaryDataLoaded({ refreshFieldDefs = false } = 
     fieldsDesignSnapshot = cloneDesignState(snapshot);
     designSession.acceptLoaded(snapshot);
     fieldDefs.value = snapshot.data.definitions;
-    codelists.value = snapshot.data.codelists;
-    units.value = snapshot.data.units;
+    codelists.value = seedDesignData(snapshot.data.codelists, snapshot.revision);
+    units.value = seedDesignData(snapshot.data.units, snapshot.revision);
     if (!hasDraft.value && !isFieldPropDirty.value) {
       if (formId != null) formFields.value = sortFormFieldsByOrder(snapshot.data.fields);
       const selected = formFields.value.find((field) => field.id === selectedFieldId.value);
@@ -5044,6 +5048,7 @@ function openAddForm() {
       v-model="showQuickEditCodelist"
       mode="edit"
       :codelist-id="quickEditCodelistId"
+      :revision="quickEditCodelistRevision"
       :project-id="projectId"
       :codelists="codelists"
       code-placeholder=""

@@ -203,7 +203,7 @@ test('visits preview dialog shares the same persisted viewMode and reuses the an
   // 项目切换：父组件关弹窗并清 id，弹窗自身取消活动拖拽并冲掉排队 PATCH（快照自带旧 projectId/formId）。
   assert.match(
     visitsTabSource,
-    /watch\(\s*\(\)\s*=>\s*props\.projectId,\s*async \(newProjectId, previousProjectId\) => \{[\s\S]*?showFormPreview\.value = false[\s\S]*?formPreviewFormId\.value = null[\s\S]*?await load\(\)[\s\S]*?\},\s*\)/,
+    /watch\(\s*\(\)\s*=>\s*props\.projectId,\s*\(\) => \{[\s\S]*?showFormPreview\.value = false[\s\S]*?formPreviewFormId\.value = null[\s\S]*?loadForDisplay\(true\)[\s\S]*?\},\s*\{ flush: 'sync' \}\)/,
   );
   assert.match(
     visitPreviewDialogSource,

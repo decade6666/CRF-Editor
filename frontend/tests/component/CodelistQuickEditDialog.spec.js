@@ -2,12 +2,15 @@
 // 验证 design.md §2.2 流程契约：缓存失效在弹窗内统一完成（codelists + field-definitions），
 // 宿主通过 awaitable afterChange 承接刷新/绑定；新增成功提示仅在宿主传入 addSuccessMessage
 // 时由弹窗在关闭后发出（保持 FieldsTab 原 close→toast 顺序），设计器不传则静默。
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import CodelistQuickEditDialog from '../../src/components/CodelistQuickEditDialog.vue';
 import { api } from '../../src/composables/useApi.js';
+import { FIXTURE_DESIGN_REVISION, installDesignMetadataFixture } from './designMetadataFixture.js';
+
+beforeEach(() => installDesignMetadataFixture(vi, api));
 
 // el-dialog 未启用 append-to-body：内容留在组件子树内，直接通过 wrapper 查询。
 // 与 DesignNotesDialog.spec 相同的打开方式：初始 modelValue=false，挂载后再 setProps 打开
@@ -18,6 +21,7 @@ function mountDialog(props = {}) {
       modelValue: false,
       projectId: 1,
       mode: 'add',
+      revision: FIXTURE_DESIGN_REVISION,
       codelistId: null,
       codelists: [],
       afterChange: vi.fn().mockResolvedValue(undefined),
@@ -489,6 +493,8 @@ describe('CodelistQuickEditDialog', () => {
     await openDialog(wrapper);
 
     const confirming = clickConfirm(wrapper);
+    await flushPromises();
+    expect(putSpy, '切换前已发出原目标 PUT').toHaveBeenCalledTimes(1);
     await wrapper.setProps({ projectId: 2, codelistId: 7 });
     resolvePut(null);
     await confirming;
@@ -526,6 +532,8 @@ describe('CodelistQuickEditDialog', () => {
     await openDialog(wrapper);
 
     const confirming = clickConfirm(wrapper);
+    await flushPromises();
+    expect(putSpy, '切换前已发出原目标 PUT').toHaveBeenCalledTimes(1);
     await wrapper.setProps({ projectId: 2, codelistId: 7 });
     rejectPut(new Error('网络错误'));
     await confirming;
@@ -1227,10 +1235,10 @@ describe('CodelistQuickEditDialog', () => {
         setup() {
           const visible = ref(false);
           const mode = ref('edit');
-          return { visible, mode };
+          return { visible, mode, revision: FIXTURE_DESIGN_REVISION };
         },
         template:
-          '<div><CodelistQuickEditDialog v-model="visible" :project-id="1" :mode="mode" :codelist-id="12" ' +
+          '<div><CodelistQuickEditDialog v-model="visible" :project-id="1" :mode="mode" :codelist-id="12" :revision="revision" ' +
           ':codelists="[{ id: 12, name: \'旧字典\', description: \'\', options: [] }]" :after-change="afterChange" /></div>',
       };
       const wrapper = mount(Host, { props: { afterChange } });
@@ -1447,10 +1455,10 @@ describe('CodelistQuickEditDialog', () => {
         props: { afterChange: { type: Function, required: true } },
         setup() {
           const visible = ref(false);
-          return { visible };
+          return { visible, revision: FIXTURE_DESIGN_REVISION };
         },
         template:
-          '<div><CodelistQuickEditDialog v-model="visible" :project-id="1" mode="edit" :codelist-id="12" ' +
+          '<div><CodelistQuickEditDialog v-model="visible" :project-id="1" mode="edit" :codelist-id="12" :revision="revision" ' +
           ':codelists="[{ id: 12, name: \'旧名称\', description: \'旧描述\', options: [{ id: 121, code: \'C.1\', decode: \'旧选项\' }] }]" ' +
           ':after-change="afterChange" /></div>',
       };

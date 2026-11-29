@@ -1,14 +1,8 @@
-"""F1: additive pre/post transition metadata on exactly three invalidation-only writers.
+"""F1 before/after metadata remains orthogonal to the restore identity gate.
 
-边界（prd F1-R1/R2、design §2.1–§2.2）：只有字典创建、单位创建、整表复制三个路由新增
-`X-CRF-Design-Before-Revision` 响应元数据；十九个核心写入注册表不变；不新增管理端
-If-Match 门；鉴权/资源解析先于体校验（403/404 优先于 422 的明确误差）；任何失败
-（鉴权、体校验、业务、存储、提交）不泄露任何标签。R6：成功/失败/安全矩阵按三条路由
-参数化覆盖，物理 BEGIN IMMEDIATE 先于鉴权 SELECT 在三条路由上一一证明；失败矩阵按
-真实故障边界分层——字典/单位创建的外来/缺失作用域携带真正无效的请求体（作用域先于
-体校验），整表复制无请求体 schema（仅作用域先行）；INSERT 触发器证明存储故障回滚，
-serialize_response 注入证明提交前的输出校验失败，Session before_commit 注入证明提交
-失败回滚；两类迟到失败同样不发布任何标签。
+Dictionary/unit creation stays precondition-free; whole-form copy now supplies
+its frozen source identity while retaining the same actual transition evidence.
+The nineteen full-revision core writers and failure publication rules remain.
 """
 
 from sqlalchemy import event
@@ -44,11 +38,17 @@ STORAGE_FAILURE_CASES = [
 ]
 
 
+def _transition_headers(path: str, context: dict, loaded_revision: str) -> dict:
+    return write_headers(context, loaded_revision) if path == "/forms/{form_id}/copy" else context["headers"]
+
+
 @pytest.mark.parametrize("path,payload", TRANSITION_CASES)
 def test_should_publish_before_and_after_tags_on_each_transition_route(design_context, path, payload):
     client, _, context = design_context
     before = load_state(client, context).headers[HEADER]
-    response = client.post("/api" + path.format(**context), json=payload, headers=context["headers"])
+    response = client.post(
+        "/api" + path.format(**context), json=payload, headers=_transition_headers(path, context, before)
+    )
     assert response.status_code == 201, response.text
     # 既有成功体保持不变：仍是 201 业务响应（CodeListResponse/UnitResponse/FormResponse）。
     if "codelists" in path:
@@ -68,6 +68,7 @@ def test_should_begin_physical_write_transaction_before_user_select_on_each_crea
     design_context, path, payload
 ):
     client, engine, context = design_context
+    before = load_state(client, context).headers[HEADER]
     statements = []
 
     def record(conn, cursor, statement, parameters, execution_context, executemany):
@@ -75,7 +76,9 @@ def test_should_begin_physical_write_transaction_before_user_select_on_each_crea
 
     event.listen(engine, "before_cursor_execute", record)
     try:
-        response = client.post("/api" + path.format(**context), json=payload, headers=context["headers"])
+        response = client.post(
+            "/api" + path.format(**context), json=payload, headers=_transition_headers(path, context, before)
+        )
     finally:
         event.remove(engine, "before_cursor_execute", record)
     assert response.status_code == 201, response.text
@@ -232,8 +235,11 @@ def test_should_publish_no_metadata_when_storage_failure_rolls_back(design_conte
         conn.exec_driver_sql(
             f"CREATE TRIGGER {trigger} BEFORE INSERT ON {table} BEGIN SELECT RAISE(ABORT,'injected fault'); END"
         )
-    response = client.post("/api" + path.format(**context), json=payload, headers=context["headers"])
+    response = client.post(
+        "/api" + path.format(**context), json=payload, headers=_transition_headers(path, context, before)
+    )
     assert response.status_code >= 400
+    assert response.json().get("code") not in {"PRECONDITION_REQUIRED", "STALE_STATE"}
     assert HEADER not in response.headers
     assert BEFORE_HEADER not in response.headers
     assert load_state(client, context).headers[HEADER] == before
@@ -266,10 +272,12 @@ def test_should_roll_back_and_publish_no_metadata_when_output_validation_fails(
     forms_before = load_state(client, context).json()
     injection["active"] = True
     try:
-        response = client.post("/api" + path.format(**context), json=payload, headers=context["headers"])
+        response = client.post(
+            "/api" + path.format(**context), json=payload, headers=_transition_headers(path, context, before)
+        )
     finally:
         injection["active"] = False
-    assert response.status_code >= 400, response.text
+    assert response.status_code == 500, response.text
     assert HEADER not in response.headers
     assert BEFORE_HEADER not in response.headers
     # 回滚证明：修订不变、业务行不落库。
@@ -306,11 +314,13 @@ def test_should_roll_back_and_publish_no_metadata_when_commit_fails(design_conte
         before = load_state(client, context).headers[HEADER]
         forms_before = load_state(client, context).json()
         injection["active"] = True
-        response = client.post("/api" + path.format(**context), json=payload, headers=context["headers"])
+        response = client.post(
+            "/api" + path.format(**context), json=payload, headers=_transition_headers(path, context, before)
+        )
     finally:
         injection["active"] = False
         event.remove(OrmSession, "before_commit", fail_commit)
-    assert response.status_code >= 400, response.text
+    assert response.status_code == 500, response.text
     assert HEADER not in response.headers
     assert BEFORE_HEADER not in response.headers
     assert load_state(client, context).headers[HEADER] == before
@@ -334,7 +344,9 @@ def test_should_keep_recycled_project_creation_owner_scoped_with_metadata(design
     before = load_state(client, context).headers[HEADER]
     with engine.begin() as conn:
         conn.exec_driver_sql(f"UPDATE project SET deleted_at=datetime('now') WHERE id={context['project_id']}")
-    response = client.post("/api" + path.format(**context), json=payload, headers=context["headers"])
+    response = client.post(
+        "/api" + path.format(**context), json=payload, headers=_transition_headers(path, context, before)
+    )
     assert response.status_code == 201, response.text
     assert response.headers[BEFORE_HEADER] == before
     assert response.headers["Cache-Control"] == "no-store"

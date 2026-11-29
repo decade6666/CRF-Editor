@@ -2,6 +2,7 @@
 import { ref, reactive, computed, watch, onMounted, nextTick, inject } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, genCode, truncRefs } from '../composables/useApi'
+import { designSeedRevision, requireMatchingDesignSeeds, seedDesignData, useDesignWriteContext } from '../composables/designWriteSeed.js'
 import { buildPartialDeleteMessage, confirmReferenceAwareBatchDelete, formatFieldReference, showReferenceBlockedAlert } from '../composables/referenceDeleteGuard'
 import { toUpperAsciiOid } from '../composables/oidValidation.js';
 import { useSortableTable } from '../composables/useSortableTable'
@@ -18,6 +19,11 @@ const searchUnit = ref('')
 const selectedUnitId = ref(null)
 const isCreatingUnit = ref(false)
 const unitEditProp = reactive({ code: '', symbol: '' })
+const unitEditorSeed = ref(null)
+const captureContext = useDesignWriteContext(() => props.projectId)
+let editorGeneration = 0
+let loadGeneration = 0
+let projectionGeneration = 0
 
 function unitSearchTexts(unit) {
   return [unit.code, unit.symbol, `${unit.code ?? ''}${unit.symbol ?? ''}`]
@@ -44,6 +50,8 @@ function resetUnitEditor(unit) {
 }
 
 function clearUnitSelection() {
+  editorGeneration += 1
+  unitEditorSeed.value = null
   selectedUnitId.value = null
   isCreatingUnit.value = false
   resetUnitEditor()
@@ -51,76 +59,105 @@ function clearUnitSelection() {
 
 function selectUnit(unit) {
   if (!unit) return clearUnitSelection()
+  editorGeneration += 1
+  unitEditorSeed.value = unit
   selectedUnitId.value = unit.id
   isCreatingUnit.value = false
   resetUnitEditor(unit)
 }
 
 async function load() {
-  units.value = await api.cachedGet(`/api/projects/${props.projectId}/units`)
-  if (selectedUnitId.value && !units.value.some((unit) => unit.id === selectedUnitId.value)) {
-    clearUnitSelection()
+  const context = captureContext()
+  const generation = ++loadGeneration
+  const result = await api.cachedGetWithMetadata(`/api/projects/${context.projectId}/units`)
+  if (!context.isCurrent() || generation !== loadGeneration) return false
+  units.value = seedDesignData(result.data, result.revision)
+  projectionGeneration += 1
+  const seed = unitEditorSeed.value
+  const dirty = seed && (unitEditProp.code !== (seed.code || '') || unitEditProp.symbol !== (seed.symbol || ''))
+  if (selectedUnitId.value && !units.value.some((unit) => unit.id === selectedUnitId.value) && !dirty) clearUnitSelection()
+  return true
+}
+
+async function loadForDisplay(initialize = false) {
+  const context = captureContext()
+  try {
+    if (await load() && initialize) nextTick(() => { if (context.isCurrent()) initSortable() })
+  } catch (error) {
+    if (context.isCurrent()) ElMessage.error(`单位列表刷新失败：${error.message}`)
   }
 }
 
 async function reloadUnits() {
   api.invalidateCache(`/api/projects/${props.projectId}/units`)
-  await load()
+  return load()
 }
 
-async function reloadAndSelectUnit(unitId) {
-  await reloadUnits()
+async function reloadAndSelectUnit(unitId, context) {
+  const installed = await reloadUnits()
+  if (!installed || (context && !context.isCurrent())) return
   const latest = units.value.find((unit) => unit.id === unitId)
   if (latest) selectUnit(latest)
   else clearUnitSelection()
 }
 
-onMounted(async () => { await load(); nextTick(() => initSortable()) })
+onMounted(() => loadForDisplay(true))
 watch(() => props.projectId, () => {
   clearUnitSelection()
-  load()
-  nextTick(() => initSortable())
-})
-watch(refreshKey, load)
+  cancelUnitOrdinalEdit()
+  selUnits.value = []
+  loadForDisplay(true)
+}, { flush: 'sync' })
+watch(refreshKey, () => loadForDisplay())
 
 async function saveUnit() {
   const unitId = selectedUnitId.value
-  if (!isCreatingUnit.value && !unitId) return
+  const creating = isCreatingUnit.value
+  if (!creating && !unitId) return
+  const generation = editorGeneration
+  const context = captureContext()
+  const editorCurrent = () => context.isCurrent() && generation === editorGeneration
+  const payload = { symbol: unitEditProp.symbol, code: unitEditProp.code }
+  const unchangedEditor = { isCurrent: () => editorCurrent() && unitEditProp.symbol === payload.symbol && unitEditProp.code === payload.code }
   try {
-    if (isCreatingUnit.value) {
-      const created = await api.post(`/api/projects/${props.projectId}/units`, {
-        symbol: unitEditProp.symbol,
-        code: unitEditProp.code,
-      })
-      await reloadAndSelectUnit(created.id)
+    if (creating) {
+      const created = await api.post(`/api/projects/${context.projectId}/units`, payload)
+      if (context.isCurrent()) await reloadAndSelectUnit(created.id, unchangedEditor)
       return
     }
-
+    const revision = requireMatchingDesignSeeds(unitEditorSeed.value)
     const refs = await api.get(`/api/units/${unitId}/references`)
+    if (!editorCurrent()) return
     if (refs.length) {
       const msg = truncRefs(refs.map(r => `${r.form_name}(${r.form_code})-${r.field_label}(${r.field_var})`))
       await ElMessageBox.confirm(`修改将影响以下字段：\n${msg}\n确认修改？`, '影响提醒', { type: 'warning' })
     }
-    await api.put(`/api/units/${unitId}`, {
-      symbol: unitEditProp.symbol,
-      code: unitEditProp.code,
-    })
-    await reloadAndSelectUnit(unitId)
-  } catch (e) { if (e !== 'cancel') ElMessage.error(e.message) }
+    if (!editorCurrent()) return
+    await api.putWithMetadata(`/api/units/${unitId}`, payload, { revision })
+    api.invalidateCache(`/api/projects/${context.projectId}/units`)
+    if (context.isCurrent()) await reloadAndSelectUnit(unitId, unchangedEditor)
+  } catch (e) { if (context.isCurrent() && e !== 'cancel' && e !== 'close') ElMessage.error(e.message) }
 }
 
 async function del(u) {
+  const context = captureContext()
+  const unitId = u.id
   try {
-    const refs = await api.get(`/api/units/${u.id}/references?include_unplaced=true`)
+    const revision = requireMatchingDesignSeeds(u)
+    const refs = await api.get(`/api/units/${unitId}/references?include_unplaced=true`)
+    if (!context.isCurrent()) return
     if (refs.length) {
       const msg = truncRefs(refs.map(formatFieldReference))
       return await showReferenceBlockedAlert(ElMessageBox, `该单位被以下字段引用，需先解除相关字段的引用：\n${msg}`)
     }
     await ElMessageBox.confirm(`确认删除单位 "${u.symbol}"？`, '删除确认', { type: 'warning' })
-    await api.del(`/api/units/${u.id}`)
-    if (selectedUnitId.value === u.id) clearUnitSelection()
+    if (!context.isCurrent()) return
+    await api.delWithMetadata(`/api/units/${unitId}`, { revision })
+    api.invalidateCache(`/api/projects/${context.projectId}/units`)
+    if (!context.isCurrent()) return
+    if (selectedUnitId.value === unitId) clearUnitSelection()
     await reloadUnits()
-  } catch (e) { if (e !== 'cancel') ElMessage.error(e.message) }
+  } catch (e) { if (context.isCurrent() && e !== 'cancel' && e !== 'close') ElMessage.error(e.message) }
 }
 
 const selUnits = ref([])
@@ -132,11 +169,14 @@ function unitsRowClassName({ row }) {
 }
 
 async function batchDelUnits() {
+  const context = captureContext()
   try {
-    const ids = selUnits.value.map(r => r.id)
-    if (!ids.length) return ElMessage.warning('请先选择要删除的单位')
     const items = [...selUnits.value]
-    const refsMap = await api.post(`/api/projects/${props.projectId}/units/batch-references?include_unplaced=true`, { ids })
+    const ids = items.map(r => r.id)
+    if (!ids.length) return ElMessage.warning('请先选择要删除的单位')
+    const revision = requireMatchingDesignSeeds(...items)
+    const refsMap = await api.post(`/api/projects/${context.projectId}/units/batch-references?include_unplaced=true`, { ids })
+    if (!context.isCurrent()) return
     const toDelete = await confirmReferenceAwareBatchDelete(ElMessageBox, {
       items,
       refsMap,
@@ -144,17 +184,21 @@ async function batchDelUnits() {
       nameOf: (u) => u.symbol,
       describeRefs: (refs) => truncRefs(refs.map(formatFieldReference), 3, '、'),
     })
-    if (!toDelete.length) return
+    if (!context.isCurrent() || !toDelete.length) return
     const deleteIds = toDelete.map((x) => x.id)
-    const { deleted } = await api.post(`/api/projects/${props.projectId}/units/batch-delete`, { ids: deleteIds })
+    const { deleted } = (await api.postWithMetadata(`/api/projects/${context.projectId}/units/batch-delete`, { ids: deleteIds }, { revision })).data
+    api.invalidateCache(`/api/projects/${context.projectId}/units`)
+    if (!context.isCurrent()) return
     if (deleteIds.includes(selectedUnitId.value)) clearUnitSelection()
     selUnits.value = []
     await reloadUnits()
-    if (toDelete.length < items.length) ElMessage.success(buildPartialDeleteMessage('单位', deleted, items.length - toDelete.length))
-  } catch (e) { if (e !== 'cancel') ElMessage.error(e.message) }
+    if (context.isCurrent() && toDelete.length < items.length) ElMessage.success(buildPartialDeleteMessage('单位', deleted, items.length - toDelete.length))
+  } catch (e) { if (context.isCurrent() && e !== 'cancel' && e !== 'close') ElMessage.error(e.message) }
 }
 
 function openAdd() {
+  editorGeneration += 1
+  unitEditorSeed.value = null
   resetUnitEditor({ code: genCode('UNIT') })
   selectedUnitId.value = null
   isCreatingUnit.value = true
@@ -163,13 +207,26 @@ function openAdd() {
 const unitsTableRef = ref(null)
 const isFiltered = computed(() => searchUnit.value.trim().length > 0)
 const reorderUrl = computed(() => `/api/projects/${props.projectId}/units/reorder`)
-const { initSortable } = useSortableTable(unitsTableRef, units, reorderUrl, {
+function captureUnitOrder() {
+  const context = captureContext()
+  const projection = projectionGeneration
+  return { ...context, seed: units.value, url: reorderUrl.value,
+    isProjectionCurrent: () => context.isCurrent() && projection === projectionGeneration }
+}
+async function saveUnitOrder(ids, context) {
+  const revision = requireMatchingDesignSeeds(context?.seed)
+  await api.postWithMetadata(context.url, ids, { revision })
+  api.invalidateCache(`/api/projects/${context.projectId}/units`)
+}
+const { initSortable, tableKey: unitsTableKey } = useSortableTable(unitsTableRef, units, reorderUrl, {
   reloadFn: reloadUnits,
   isFiltered,
   renderList: visibleUnits,
+  captureContext: captureUnitOrder,
+  saveOrder: saveUnitOrder,
 })
 function applyUnits(nextUnits) {
-  units.value = nextUnits
+  units.value = seedDesignData(nextUnits, designSeedRevision(units.value))
 }
 const {
   editingId: editingUnitId,
@@ -183,6 +240,8 @@ const {
   isFiltered,
   reloadFn: reloadUnits,
   renderList: visibleUnits,
+  captureContext: captureUnitOrder,
+  saveOrder: saveUnitOrder,
 })
 </script>
 
@@ -205,7 +264,7 @@ const {
         />
       </div>
 
-      <el-table ref="unitsTableRef" :data="visibleUnits" size="small" border height="100%" row-key="id"
+      <el-table ref="unitsTableRef" :data="visibleUnits" size="small" border height="100%" row-key="id" :key="unitsTableKey"
         :row-class-name="unitsRowClassName"
         :row-style="{ cursor: 'pointer' }"
         @row-click="selectUnit"

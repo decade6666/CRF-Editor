@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session, selectinload
 
 
 from src.database import get_session
+from src.design_dependencies import DesignRoute
 
 from src.dependencies import get_current_user, verify_form_owner, verify_project_owner
 
@@ -29,7 +30,7 @@ from src.services.unique_name import first_free_name
 from src.models.visit_form import VisitForm
 
 
-router = APIRouter(tags=["visits"])
+router = APIRouter(tags=["visits"], route_class=DesignRoute)
 
 
 @router.get("/projects/{project_id}/visits", response_model=List[VisitResponse])

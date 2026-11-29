@@ -72,9 +72,17 @@ export function scriptApi({
     if (override !== undefined) return Promise.resolve(override);
     if (url === '/api/auth/me') return Promise.resolve({ username, is_admin: admin });
     if (url === '/api/projects') return Promise.resolve(projects.map((project) => ({ ...project })));
+    const detailId = /^\/api\/projects\/(\d+)$/.exec(url)?.[1];
+    const detail = projects.find((project) => String(project.id) === detailId);
+    if (detail) return Promise.resolve({ ...detail });
     if (url === '/api/organization-presets') return Promise.resolve([]);
     if (url === '/api/settings') return Promise.resolve({});
     return Promise.reject(new Error(`未脚本化 GET: ${url}`));
+  });
+  vi.spyOn(api, 'getWithMetadata').mockImplementation(async (url) => {
+    const id = /^\/api\/projects\/(\d+)$/.exec(url)?.[1];
+    if (!id) throw new Error(`未脚本化带标签 GET: ${url}`);
+    return { data: await api.get(url), revision: `"crf-design-v1:p${id}:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:r1"` };
   });
   vi.spyOn(api, 'post').mockImplementation((url, payload) => Promise.resolve(post?.(url, payload)));
   vi.spyOn(api, 'put').mockImplementation((url, payload) => Promise.resolve(put?.(url, payload)));

@@ -13,29 +13,53 @@
  *                 当提供时，使用 ID 映射将 DOM 索引转换为 sourceList 索引
  *   - isFiltered: 是否处于过滤状态（禁用拖拽）
  */
-import { onBeforeUnmount, watch, unref } from 'vue'
+import { nextTick, onBeforeUnmount, ref, watch, unref } from 'vue'
 import Sortable from 'sortablejs'
 import { ElMessage } from 'element-plus'
 import { api } from './useApi.js'
+import { designOrderFailureMessage } from './designWriteSeed.js'
 
 export function useSortableTable(
   tableRef,
   sourceList,
   reorderUrl,
-  { reloadFn, isFiltered, renderList, saveOrder = (ids) => api.post(unref(reorderUrl), ids) } = {},
+  { reloadFn, isFiltered, renderList, captureContext, saveOrder = (ids) => api.post(unref(reorderUrl), ids) } = {},
 ) {
   let instance = null
+  const tableKey = ref(0)
+
+  async function restoreRenderedProjection(current) {
+    // 先让 Sortable 的当前 drop 调用栈结束，再在旧 tbody 尚在时销毁它。
+    await nextTick()
+    if (!current()) return
+    if (instance) instance.destroy()
+    instance = null
+    tableKey.value += 1
+    await nextTick()
+    if (current()) initSortable()
+  }
 
   function initSortable() {
     if (instance) instance.destroy()
     const el = unref(tableRef)?.$el?.querySelector('.el-table__body-wrapper tbody')
     if (!el) return
+    let dragContext
     instance = Sortable.create(el, {
       animation: 150,
       handle: '.drag-handle',
       disabled: unref(isFiltered) || false,
+      onStart: () => { dragContext = captureContext?.() },
       onEnd: async ({ oldIndex, newIndex }) => {
-        if (oldIndex === newIndex) return
+        const context = dragContext
+        dragContext = undefined
+        const current = () => !context?.isCurrent || context.isCurrent()
+        const projectionCurrent = () => !context?.isProjectionCurrent || context.isProjectionCurrent()
+        if (!current() || oldIndex === newIndex) return
+        if (!projectionCurrent()) {
+          ElMessage.warning('列表已更新，本次排序未保存，请重新载入后重试')
+          await restoreRenderedProjection(current)
+          return
+        }
         const arr = unref(sourceList)
         const rendered = renderList ? unref(renderList) : arr
 
@@ -54,12 +78,15 @@ export function useSortableTable(
         // 重新分配连续序号
         arr.forEach((it, i) => { it.order_index = i + 1 })
         try {
-          await saveOrder(arr.map((i) => i.id));
+          const ids = arr.map((i) => i.id)
+          if (captureContext) await saveOrder(ids, context)
+          else await saveOrder(ids)
         } catch (e) {
+          if (!current()) return
           // 提示用户并通过 reload 恢复正确顺序
-          ElMessage.warning('排序保存失败，已恢复')
+          ElMessage.warning(designOrderFailureMessage(e, projectionCurrent() ? '排序保存失败，已恢复' : '排序未保存；列表已更新，请核对当前顺序'))
         }
-        if (reloadFn) await reloadFn(sourceOldIndex, sourceNewIndex)
+        if (current() && reloadFn) await reloadFn(sourceOldIndex, sourceNewIndex)
       },
     })
   }
@@ -72,5 +99,5 @@ export function useSortableTable(
 
   onBeforeUnmount(() => { if (instance) instance.destroy() })
 
-  return { initSortable }
+  return { initSortable, tableKey }
 }

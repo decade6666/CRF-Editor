@@ -4,6 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, genCode } from '../composables/useApi'
 import { useSortableTable } from '../composables/useSortableTable'
 import { useOrdinalQuickEdit } from '../composables/useOrdinalQuickEdit'
+import { designSeedRevision, requireMatchingDesignSeeds, seedDesignData, useDesignWriteContext } from '../composables/designWriteSeed.js'
 import { rankFuzzyMatches } from '../composables/searchRanking'
 import { toUpperAsciiOid } from '../composables/oidValidation.js';
 import { CircleClose, Delete, DocumentCopy, Plus, View } from '@element-plus/icons-vue'
@@ -34,6 +35,17 @@ const formPreviewFormId = ref(null)
 
 // 当前选中的访视（右侧面板）
 const selectedVisit = ref(null)
+// 标题跟随最新显示列表；编辑种子仍独立冻结，展示刷新不授予旧卡片新的写权限。
+const selectedVisitTitle = computed(() => visits.value.find((visit) => visit.id === selectedVisit.value?.id)?.name ?? selectedVisit.value?.name)
+const visitEditorSeed = ref(null)
+const captureContext = useDesignWriteContext(() => props.projectId)
+let loadGeneration = 0
+let projectionGeneration = 0
+let matrixGeneration = 0
+let matrixProjectionGeneration = 0
+let selectionGeneration = 0
+let editorGeneration = 0
+let installingVisitRows = 0
 const isCreatingVisit = ref(false)
 const visitEditProp = reactive({ name: '', code: '' })
 // 删除当前选中访视后，表格重新渲染会触发一次 current-change 自动落到其他行；
@@ -51,25 +63,33 @@ function resetVisitEditor(visit) {
 }
 
 function clearVisitSelection() {
+  editorGeneration += 1
+  visitEditorSeed.value = null
   selectedVisit.value = null
   isCreatingVisit.value = false
   resetVisitEditor()
   visitsTableRef.value?.setCurrentRow(null)
 }
 
-function selectListVisit(visit) {
-  if (suppressVisitRowSelect) return
+function installVisitSelection(visit) {
   if (!visit) return clearVisitSelection()
+  editorGeneration += 1
   selectedVisit.value = visit
+  visitEditorSeed.value = visit
   isCreatingVisit.value = false
   resetVisitEditor(visit)
-  visitsTableRef.value?.setCurrentRow(visit)
+}
+function selectListVisit(visit) {
+  if (suppressVisitRowSelect || installingVisitRows) return
+  if (visit?.id === selectedVisit.value?.id) return
+  installVisitSelection(visit)
 }
 
-// 用户主动点击行不受删除抑制窗口影响：取消抑制并立即选中
+// 只有真实行点击才能为旧卡片显式重新播种；列表替换触发的 current-change 不授权旧输入。
 function onVisitRowClick(visit) {
   suppressVisitRowSelect = false
-  selectListVisit(visit)
+  installVisitSelection(visit)
+  visitsTableRef.value?.setCurrentRow(visit)
 }
 
 async function suppressNextVisitRowSelect() {
@@ -85,67 +105,103 @@ async function suppressNextVisitRowSelect() {
 }
 
 function selectFlowVisit(visit) {
-  if (visit) selectedVisit.value = visit
+  if (!installingVisitRows && visit && visit.id !== selectedVisit.value?.id) installVisitSelection(visit)
+}
+function onFlowVisitRowClick(visit) {
+  if (visit) installVisitSelection(visit)
 }
 
 async function load() {
-  visits.value = await api.cachedGet(`/api/projects/${props.projectId}/visits`)
-  matrixData.value = await api.cachedGet(`/api/projects/${props.projectId}/visit-form-matrix`)
-  allForms.value = await api.cachedGet(`/api/projects/${props.projectId}/forms`)
-  // 刷新后按 id 重建选中引用，避免旧对象引用失配
-  if (selectedVisit.value) {
-    const refreshedSelectedVisit = visits.value.find(v => v.id === selectedVisit.value.id)
-    if (refreshedSelectedVisit) selectedVisit.value = refreshedSelectedVisit
-    else clearVisitSelection()
+  const context = captureContext()
+  const generation = ++loadGeneration
+  const matrixReadGeneration = ++matrixGeneration
+  const prefix = `/api/projects/${context.projectId}`
+  const [visitRead, matrixRead, formRead] = await Promise.all([
+    api.cachedGetWithMetadata(`${prefix}/visits`),
+    api.cachedGetWithMetadata(`${prefix}/visit-form-matrix`),
+    api.cachedGetWithMetadata(`${prefix}/forms`),
+  ])
+  if (!context.isCurrent() || generation !== loadGeneration) return false
+  projectionGeneration += 1
+  installingVisitRows += 1
+  try {
+    visits.value = seedDesignData(visitRead.data, visitRead.revision)
+    if (matrixReadGeneration === matrixGeneration) {
+      matrixData.value = seedDesignData(matrixRead.data, matrixRead.revision)
+      matrixProjectionGeneration += 1
+    }
+    allForms.value = seedDesignData(formRead.data, formRead.revision)
+    // selectedVisit/visitEditorSeed/addFormChoice 是独立旧种子，绝不由此后台读取升级。
+    syncVisitForms()
+    await nextTick()
+  } finally {
+    installingVisitRows -= 1
   }
-  syncVisitForms()
+  return context.isCurrent() && generation === loadGeneration
 }
-onMounted(async () => { await load(); nextTick(() => initVisitsSortable()) })
-watch(
-  () => props.projectId,
-  async (newProjectId, previousProjectId) => {
-    if (newProjectId === previousProjectId) return
-    workspaceMode.value = props.workspace
-    flowView.value = 'matrix'
-    clearVisitSelection()
-    showFormPreview.value = false
-    formPreviewFormId.value = null
-    await load()
-  },
-)
-watch(refreshKey, load)
+async function loadForDisplay(initialize = false) {
+  const context = captureContext()
+  try {
+    if (await load() && initialize) nextTick(() => { if (context.isCurrent()) initVisitsSortable() })
+  } catch (error) {
+    if (context.isCurrent()) ElMessage.error(`访视列表刷新失败：${error.message}`)
+  }
+}
+onMounted(() => loadForDisplay(true))
+watch(() => props.projectId, () => {
+  workspaceMode.value = props.workspace
+  flowView.value = 'matrix'
+  clearVisitSelection()
+  addFormChoice.value = null
+  selVisits.value = []
+  cancelVisitOrdinalEdit()
+  cancelVisitFormOrdinalEdit()
+  showFormPreview.value = false
+  formPreviewFormId.value = null
+  loadForDisplay(true)
+}, { flush: 'sync' })
+watch(refreshKey, () => loadForDisplay())
 watch(selectedVisit, syncVisitForms)
+watch(() => selectedVisit.value?.id, () => { selectionGeneration += 1 }, { flush: 'sync' })
 
 // 拖拽排序
 const visitsTableRef = ref(null)
 const isFiltered = computed(() => searchVisit.value.trim().length > 0)
 const reorderUrl = computed(() => `/api/projects/${props.projectId}/visits/reorder`)
 async function reloadVisits() {
-  api.invalidateCache(`/api/projects/${props.projectId}/visits`)
-  await load()
-  // 写操作完成权威本地重载后广播刷新信号：另一个保留实例（访视列表 / 访视流程）监听
-  // 同一 refreshKey 并重载，修改访视信息后无需重进页面即可看到最新值（契约见
-  // .trellis/spec/frontend/state-management.md「refreshKey Global Bump」）。读路径不广播。
-  refreshKey.value++
+  const context = captureContext()
+  api.invalidateCache(`/api/projects/${context.projectId}`)
+  const installed = await load()
+  // 本地成对安装后才广播；离开的请求不触发新项目的后续读取。
+  if (installed && context.isCurrent()) refreshKey.value++
+  return installed
 }
 
-async function reloadAndSelectVisit(visitId) {
-  await reloadVisits()
+async function reloadAndSelectVisit(visitId, context) {
+  if (!await reloadVisits() || (context && !context.isCurrent())) return
   const latest = visits.value.find((visit) => visit.id === visitId)
-  if (latest) selectListVisit(latest)
+  if (latest) installVisitSelection(latest)
   else clearVisitSelection()
 }
-
-const { initSortable: initVisitsSortable } = useSortableTable(visitsTableRef, visits, reorderUrl, {
+function captureVisitOrder() {
+  const context = captureContext()
+  const generation = projectionGeneration
+  return { ...context, seeds: [visits.value], url: reorderUrl.value,
+    isProjectionCurrent: () => context.isCurrent() && generation === projectionGeneration }
+}
+async function saveVisitOrder(ids, context) {
+  const revision = requireMatchingDesignSeeds(...(context?.seeds || []))
+  await api.postWithMetadata(context.url, ids, { revision })
+  api.invalidateCache(`/api/projects/${context.projectId}`)
+}
+const { initSortable: initVisitsSortable, tableKey: visitsTableKey } = useSortableTable(visitsTableRef, visits, reorderUrl, {
   reloadFn: reloadVisits,
   isFiltered,
+  captureContext: captureVisitOrder,
+  saveOrder: saveVisitOrder,
 })
 function applyVisits(nextVisits) {
-  const selectedVisitId = selectedVisit.value?.id ?? null
-  visits.value = nextVisits
-  if (selectedVisitId != null) {
-    selectedVisit.value = nextVisits.find((item) => item.id === selectedVisitId) || null
-  }
+  visits.value = seedDesignData(nextVisits, designSeedRevision(visits.value))
 }
 const {
   editingId: editingVisitId,
@@ -160,6 +216,8 @@ const {
   orderKey: 'sequence',
   reloadFn: reloadVisits,
   renderList: filteredVisits,
+  captureContext: captureVisitOrder,
+  saveOrder: saveVisitOrder,
 })
 
 // 当前访视已关联的表单列表（带 sequence）
@@ -172,10 +230,10 @@ function syncVisitForms() {
     return
   }
   const m = matrixData.value.matrix[selectedVisit.value.id] || {}
-  visitForms.value = matrixData.value.forms
+  visitForms.value = seedDesignData(matrixData.value.forms
     .filter(f => m[f.id] != null)
     .map(f => ({ ...f, sequence: m[f.id] }))
-    .sort((a, b) => a.sequence - b.sequence)
+    .sort((a, b) => a.sequence - b.sequence), designSeedRevision(matrixData.value))
 }
 
 // 当前访视未关联的表单列表（供添加用）
@@ -186,89 +244,128 @@ const availableForms = computed(() => {
 })
 
 async function reloadVisitForms() {
-  matrixData.value = await api.get(`/api/projects/${props.projectId}/visit-form-matrix`)
+  const context = captureContext()
+  const generation = ++matrixGeneration
+  const result = await api.getWithMetadata(`/api/projects/${context.projectId}/visit-form-matrix`)
+  if (!context.isCurrent() || generation !== matrixGeneration) return false
+  matrixData.value = seedDesignData(result.data, result.revision)
+  matrixProjectionGeneration += 1
   syncVisitForms()
+  return true
 }
 
 async function saveVisit() {
   const visitId = selectedVisit.value?.id
-  if (!isCreatingVisit.value && !visitId) return
+  const creating = isCreatingVisit.value
+  if (!creating && !visitId) return
+  const context = captureContext()
+  const seed = visitEditorSeed.value
+  const generation = editorGeneration
+  const payload = { name: visitEditProp.name, code: visitEditProp.code }
+  const editorCurrent = () => context.isCurrent() && generation === editorGeneration
+  const unchangedEditor = { isCurrent: () => editorCurrent() && visitEditProp.name === payload.name && visitEditProp.code === payload.code }
   try {
-    if (isCreatingVisit.value) {
-      const created = await api.post(`/api/projects/${props.projectId}/visits`, { name: visitEditProp.name, code: visitEditProp.code })
-      await reloadAndSelectVisit(created.id)
+    if (creating) {
+      const created = await api.post(`/api/projects/${context.projectId}/visits`, payload)
+      if (context.isCurrent()) await reloadAndSelectVisit(created.id, unchangedEditor)
       return
     }
-    await api.put(`/api/projects/${props.projectId}/visits/${visitId}`, { name: visitEditProp.name, code: visitEditProp.code })
-    await reloadAndSelectVisit(visitId)
-  } catch (e) { ElMessage.error(e.message) }
+    const revision = requireMatchingDesignSeeds(seed)
+    await api.putWithMetadata(`/api/projects/${context.projectId}/visits/${visitId}`, payload, { revision })
+    api.invalidateCache(`/api/projects/${context.projectId}`)
+    if (context.isCurrent()) await reloadAndSelectVisit(visitId, unchangedEditor)
+  } catch (e) { if (context.isCurrent()) ElMessage.error(e.message) }
 }
 
 async function del(v) {
+  const context = captureContext()
   try {
+    const revision = requireMatchingDesignSeeds(v)
     await ElMessageBox.confirm(`删除访视 "${v.name}"？`, '确认', { type: 'warning' })
-    await api.del(`/api/visits/${v.id}`)
-    api.invalidateCache(`/api/projects/${props.projectId}`)
+    if (!context.isCurrent()) return
+    await api.delWithMetadata(`/api/visits/${v.id}`, { revision })
+    api.invalidateCache(`/api/projects/${context.projectId}`)
+    if (!context.isCurrent()) return
     if (selectedVisit.value?.id === v.id) {
       suppressVisitRowSelect = true
       clearVisitSelection()
       await suppressNextVisitRowSelect()
-    } else {
-      await reloadVisits()
-    }
-  } catch (e) { if (e !== 'cancel') ElMessage.error(e.message) }
+    } else await reloadVisits()
+  } catch (e) { if (context.isCurrent() && e !== 'cancel' && e !== 'close') ElMessage.error(e.message) }
 }
 
 const selVisits = ref([])
 async function batchDelVisits() {
+  const context = captureContext()
+  const items = [...selVisits.value]
   try {
-    await ElMessageBox.confirm(`确认删除选中的 ${selVisits.value.length} 个访视？`, '批量删除', { type: 'warning' })
-    const delIds = new Set(selVisits.value.map(v => v.id))
-    await api.post(`/api/projects/${props.projectId}/visits/batch-delete`, { ids: [...delIds] })
+    if (!items.length) return
+    const revision = requireMatchingDesignSeeds(...items)
+    const delIds = new Set(items.map(v => v.id))
+    await ElMessageBox.confirm(`确认删除选中的 ${items.length} 个访视？`, '批量删除', { type: 'warning' })
+    if (!context.isCurrent()) return
+    await api.postWithMetadata(`/api/projects/${context.projectId}/visits/batch-delete`, { ids: [...delIds] }, { revision })
+    api.invalidateCache(`/api/projects/${context.projectId}`)
+    if (!context.isCurrent()) return
     if (selectedVisit.value && delIds.has(selectedVisit.value.id)) {
       suppressVisitRowSelect = true
       clearVisitSelection()
       await suppressNextVisitRowSelect()
-    } else {
-      await reloadVisits()
-    }
-    selVisits.value = []
-  } catch (e) { if (e !== 'cancel') ElMessage.error(e.message) }
+    } else await reloadVisits()
+    if (context.isCurrent()) selVisits.value = []
+  } catch (e) { if (context.isCurrent() && e !== 'cancel' && e !== 'close') ElMessage.error(e.message) }
 }
 
 async function copyVisit(v) {
+  const context = captureContext()
   try {
-    await api.post(`/api/visits/${v.id}/copy`, {})
-    api.invalidateCache(`/api/projects/${props.projectId}`)
-    await reloadVisits(); ElMessage.success('复制成功')
-  }
-  catch (e) { ElMessage.error(e.message) }
+    const revision = requireMatchingDesignSeeds(v)
+    await api.postWithMetadata(`/api/visits/${v.id}/copy`, {}, { revision })
+    api.invalidateCache(`/api/projects/${context.projectId}`)
+    if (!context.isCurrent()) return
+    await reloadVisits()
+    if (context.isCurrent()) ElMessage.success('复制成功')
+  } catch (e) { if (context.isCurrent()) ElMessage.error(e.message) }
 }
 
 function openAdd() {
+  editorGeneration += 1
+  visitEditorSeed.value = null
   resetVisitEditor({ code: genCode('VISIT') })
   selectedVisit.value = null
   isCreatingVisit.value = true
 }
 
-// 添加表单到访视
-const addFormId = ref(null)
+// 下拉值本身就是读取时的表单对象；不按旧 id 在新列表中重新寻找并借用新标签。
+const addFormChoice = ref(null)
 async function addFormToVisit() {
-  if (!addFormId.value || !selectedVisit.value) return
+  const visit = selectedVisit.value
+  const form = addFormChoice.value
+  if (!form || !visit) return
+  const context = captureContext()
+  const selection = selectionGeneration
   try {
-    await api.post(`/api/visits/${selectedVisit.value.id}/forms/${addFormId.value}`, {})
-    addFormId.value = null
+    const revision = requireMatchingDesignSeeds(visit, form)
+    if (!context.isCurrent() || selection !== selectionGeneration) return
+    await api.postWithMetadata(`/api/visits/${visit.id}/forms/${form.id}`, {}, { revision })
+    api.invalidateCache(`/api/projects/${context.projectId}`)
+    if (!context.isCurrent()) return
+    if (selection === selectionGeneration && addFormChoice.value === form) addFormChoice.value = null
     await reloadVisitForms()
-  } catch (e) { ElMessage.error(e.message || '添加失败') }
+  } catch (e) { if (context.isCurrent()) ElMessage.error(e.message || '添加失败') }
 }
 
 // 从访视移除表单（访视流程页内移除不二次确认，2.5）
-async function removeFormFromVisit(formId) {
-  if (!selectedVisit.value) return
+async function removeFormFromVisit(form) {
+  const visit = selectedVisit.value
+  if (!visit) return
+  const context = captureContext()
   try {
-    await api.del(`/api/visits/${selectedVisit.value.id}/forms/${formId}`)
-    await reloadVisitForms()
-  } catch (e) { if (e !== 'cancel') ElMessage.error(e.message) }
+    const revision = requireMatchingDesignSeeds(visit, form)
+    await api.delWithMetadata(`/api/visits/${visit.id}/forms/${form.id}`, { revision })
+    api.invalidateCache(`/api/projects/${context.projectId}`)
+    if (context.isCurrent()) await reloadVisitForms()
+  } catch (e) { if (context.isCurrent() && e !== 'cancel' && e !== 'close') ElMessage.error(e.message) }
 }
 
 // 打开表单预览：先备好表单 id 上下文，再打开弹窗（弹窗打开时按 id 重新解析权威数据）
@@ -279,11 +376,20 @@ function openFormPreview(form) {
 
 // 更新访视中表单的 sequence
 const visitFormReorderUrl = computed(() => selectedVisit.value ? `/api/visits/${selectedVisit.value.id}/forms/reorder` : '')
-const { initSortable: initVisitFormsSortable } = useSortableTable(visitFormsTableRef, visitForms, visitFormReorderUrl, {
+function captureVisitFormOrder() {
+  const context = captureContext()
+  const matrix = matrixProjectionGeneration
+  const selection = selectionGeneration
+  return { ...context, seeds: [selectedVisit.value, visitForms.value], url: visitFormReorderUrl.value,
+    isProjectionCurrent: () => context.isCurrent() && matrix === matrixProjectionGeneration && selection === selectionGeneration }
+}
+const { initSortable: initVisitFormsSortable, tableKey: visitFormsTableKey } = useSortableTable(visitFormsTableRef, visitForms, visitFormReorderUrl, {
   reloadFn: reloadVisitForms,
+  captureContext: captureVisitFormOrder,
+  saveOrder: saveVisitOrder,
 })
 function applyVisitForms(nextVisitForms) {
-  visitForms.value = nextVisitForms
+  visitForms.value = seedDesignData(nextVisitForms, designSeedRevision(visitForms.value))
 }
 const {
   editingId: editingVisitFormId,
@@ -296,6 +402,8 @@ const {
   applyList: applyVisitForms,
   orderKey: 'sequence',
   reloadFn: reloadVisitForms,
+  captureContext: captureVisitFormOrder,
+  saveOrder: saveVisitOrder,
 })
 watch([selectedVisit, visitForms, flowView, workspaceMode], () => {
   nextTick(() => initVisitFormsSortable())
@@ -311,16 +419,18 @@ watch(flowView, (view) => {
 })
 
 // 预览弹窗中切换关联（矩阵单元格点击）
-async function toggleCell(visitId, formId) {
+async function toggleCell(visit, form) {
   const m = matrixData.value?.matrix
   if (!m) return
-  const has = m[visitId] && m[visitId][formId] != null
+  const context = captureContext()
+  const has = m[visit.id] && m[visit.id][form.id] != null
   try {
-    if (has) {
-      await api.del(`/api/visits/${visitId}/forms/${formId}`)
-    } else await api.post(`/api/visits/${visitId}/forms/${formId}`, {})
-    await reloadVisitForms()
-  } catch (e) { if (e !== 'cancel') ElMessage.error(e.message || '操作失败') }
+    const revision = requireMatchingDesignSeeds(visit, form)
+    if (has) await api.delWithMetadata(`/api/visits/${visit.id}/forms/${form.id}`, { revision })
+    else await api.postWithMetadata(`/api/visits/${visit.id}/forms/${form.id}`, {}, { revision })
+    api.invalidateCache(`/api/projects/${context.projectId}`)
+    if (context.isCurrent()) await reloadVisitForms()
+  } catch (e) { if (context.isCurrent() && e !== 'cancel' && e !== 'close') ElMessage.error(e.message || '操作失败') }
 }
 </script>
 
@@ -345,7 +455,7 @@ async function toggleCell(visitId, formId) {
               style="width:180px"
             />
           </div>
-          <el-table ref="visitsTableRef" :data="filteredVisits" size="small" border highlight-current-row row-key="id"
+          <el-table :key="visitsTableKey" ref="visitsTableRef" :data="filteredVisits" size="small" border highlight-current-row row-key="id"
             :row-style="{ cursor: 'pointer' }"
             @row-click="onVisitRowClick"
             @current-change="selectListVisit"
@@ -453,7 +563,7 @@ async function toggleCell(visitId, formId) {
                 <td v-for="v in matrixData.visits" :key="v.id"
                   class="matrix-cell"
                   :class="{ checked: matrixData.matrix[v.id] && matrixData.matrix[v.id][f.id] != null }"
-                  @click="toggleCell(v.id, f.id)">
+                  @click="toggleCell(v, f)">
                   {{ matrixData.matrix[v.id] && matrixData.matrix[v.id][f.id] != null ? matrixData.matrix[v.id][f.id] : '' }}
                 </td>
               </tr>
@@ -468,8 +578,8 @@ async function toggleCell(visitId, formId) {
       <div v-if="flowView === 'single'" style="flex:1;min-height:0;display:flex;gap:16px">
         <!-- 单访视：左列表只读选择 -->
         <div style="width:50%;min-width:0;display:flex;flex-direction:column">
-          <el-table ref="visitsTableRef" :data="filteredVisits" size="small" border highlight-current-row row-key="id"
-            @current-change="selectFlowVisit" style="width:100%" height="100%">
+          <el-table :key="visitsTableKey" ref="visitsTableRef" :data="filteredVisits" size="small" border highlight-current-row row-key="id"
+            @current-change="selectFlowVisit" @row-click="onFlowVisitRowClick" style="width:100%" height="100%">
             <el-table-column label="序号" width="100">
               <template #default="{ row }"><span class="ordinal-cell">{{ row.sequence }}</span></template>
             </el-table-column>
@@ -480,17 +590,18 @@ async function toggleCell(visitId, formId) {
         <!-- 单访视：右侧表单关系维护 -->
         <div v-if="selectedVisit" style="width:50%;min-width:0;display:flex;flex-direction:column">
           <div class="pane-tool-slot">
-            <b>{{ selectedVisit.name }}</b>
+            <b>{{ selectedVisitTitle }}</b>
             <span style="color:var(--color-text-muted);font-size:12px">关联表单 {{ visitForms.length }} 个</span>
           </div>
           <div class="list-toolbar">
-            <el-select v-model="addFormId" filterable clearable placeholder="选择要添加的表单" size="small" style="flex:1">
-              <el-option v-for="f in availableForms" :key="f.id" :label="f.name + ' (' + f.code + ')'" :value="f.id" />
+            <el-select v-model="addFormChoice" value-key="id" filterable clearable placeholder="选择要添加的表单" size="small" style="flex:1">
+              <el-option v-for="f in availableForms" :key="f.id" :label="f.name + ' (' + f.code + ')'" :value="f" />
             </el-select>
-            <el-button type="primary" size="small" :disabled="!addFormId" @click="addFormToVisit">添加</el-button>
+            <el-button type="primary" size="small" :disabled="!addFormChoice" @click="addFormToVisit">添加</el-button>
           </div>
           <div style="flex:1;min-height:0">
             <el-table
+              :key="visitFormsTableKey"
               ref="visitFormsTableRef"
               :data="visitForms"
               size="small"
@@ -537,7 +648,7 @@ async function toggleCell(visitId, formId) {
                     <el-button type="primary" size="small" link :icon="View" aria-label="预览" @click.stop="openFormPreview(row)" />
                   </el-tooltip>
                   <el-tooltip content="移除" placement="top">
-                    <el-button type="danger" size="small" link :icon="CircleClose" aria-label="移除" @click.stop="removeFormFromVisit(row.id)" />
+                    <el-button type="danger" size="small" link :icon="CircleClose" aria-label="移除" @click.stop="removeFormFromVisit(row)" />
                   </el-tooltip>
                 </template>
               </el-table-column>

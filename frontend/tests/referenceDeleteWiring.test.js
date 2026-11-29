@@ -1,4 +1,5 @@
-import test from 'node:test'
+import test, { afterEach, beforeEach } from 'node:test'
+import { effectScope, reactive } from 'vue'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
@@ -7,6 +8,7 @@ import { truncRefs } from '../src/composables/useApi.js'
 import { formatFieldImpactMessage } from '../src/composables/fieldReferenceImpact.js'
 // 删除处理函数用它区分「用户取消/关闭/界面已切换」与真实失败（C4）；注入真实实现而非假桩
 import { isDesignCancellation } from '../src/composables/designConflictDialog.js'
+import { requireMatchingDesignSeeds, seedDesignData, useDesignWriteContext } from '../src/composables/designWriteSeed.js'
 import {
   buildPartialDeleteMessage,
   confirmReferenceAwareBatchDelete,
@@ -21,6 +23,23 @@ const fieldsSource = readFileSync(path.resolve(currentDir, '../src/components/Fi
 const designerSource = readFileSync(path.resolve(currentDir, '../src/components/FormDesignerTab.vue'), 'utf8')
 const codelistDialogSource = readFileSync(path.resolve(currentDir, '../src/components/CodelistQuickEditDialog.vue'), 'utf8')
 const mainCss = readFileSync(path.resolve(currentDir, '../src/styles/main.css'), 'utf8')
+const LOADED_REVISION = `"crf-design-v1:p1:${'1'.repeat(32)}:r0"`
+const writeScopes = new Set()
+const originalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+beforeEach(() => {
+  const values = new Map()
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, String(value)),
+    removeItem: (key) => values.delete(key),
+  } })
+})
+afterEach(() => {
+  for (const scope of writeScopes) scope.stop()
+  writeScopes.clear()
+  if (originalStorage) Object.defineProperty(globalThis, 'localStorage', originalStorage)
+  else delete globalThis.localStorage
+})
 
 function getFunctionBody(source, functionName) {
   const marker = `async function ${functionName}`
@@ -33,10 +52,10 @@ function getFunctionBody(source, functionName) {
   return source.slice(start, end)
 }
 
-// 提取单个顶层 async 函数的完整源码（以首个行首 "}" 为结束边界），供运行时 harness 求值
+// 提取单个顶层函数的完整源码（以首个行首 "}" 为结束边界），供运行时 harness 求值。
 function extractFunctionSource(source, functionName) {
-  const marker = `async function ${functionName}(`
-  const start = source.indexOf(marker)
+  const asyncStart = source.indexOf(`async function ${functionName}(`)
+  const start = asyncStart === -1 ? source.indexOf(`function ${functionName}(`) : asyncStart
   assert.notEqual(start, -1, `${functionName} should exist`)
   const end = source.indexOf('\n}', start)
   assert.notEqual(end, -1, `${functionName} should have a top-level closing brace`)
@@ -50,9 +69,24 @@ function buildHandler(fnSource, functionName, sandbox) {
   return factory(...keys.map((key) => sandbox[key]))
 }
 
+function createWriteContextSandbox() {
+  const scope = effectScope()
+  const props = reactive({ projectId: 1, active: true, contextVersion: 0 })
+  const captureContext = scope.run(() => useDesignWriteContext(() => props.projectId))
+  writeScopes.add(scope)
+  const dependencies = { props, captureContext, requireMatchingDesignSeeds, readTicket: 0 }
+  dependencies.captureManagementContext = buildHandler(
+    extractFunctionSource(codelistsSource, 'captureManagementContext'),
+    'captureManagementContext',
+    dependencies,
+  )
+  return dependencies
+}
+
 function createSingleDeleteSandbox({ alertImpl, refs, confirmImpl } = {}) {
   const state = { errorToasts: [], delCalls: 0, delUrls: [], confirmCalls: 0, alertCalls: 0 }
   const sandbox = {
+    ...createWriteContextSandbox(),
     api: {
       get: async () =>
         refs === undefined ? [{ form_name: '筛选表', form_code: 'SCR', field_label: '体重', field_var: 'WT' }] : refs,
@@ -60,6 +94,11 @@ function createSingleDeleteSandbox({ alertImpl, refs, confirmImpl } = {}) {
         state.delCalls += 1
         state.delUrls.push(url)
       },
+      delWithMetadata: async (url, { revision }) => {
+        assert.equal(revision, LOADED_REVISION, '单项删除必须携带原行固定种子的标签')
+        return { data: await sandbox.api.del(url), revision }
+      },
+      invalidateCache: () => {},
       post: async () => {
         throw new Error('batch API should not be called from single delete')
       },
@@ -81,7 +120,6 @@ function createSingleDeleteSandbox({ alertImpl, refs, confirmImpl } = {}) {
       success: () => {},
       warning: () => {},
     },
-    props: { projectId: 1 },
     selected: { value: null },
     selectedUnitId: { value: null },
     selectedFieldId: { value: null },
@@ -133,6 +171,7 @@ function createBatchDeleteSandbox({
     refsMap[id] = [{ form_name: '筛选表', form_code: 'SCR', field_label: '体重', field_var: 'WT', visit_name: '访视一' }]
   }
   const sandbox = {
+    ...createWriteContextSandbox(),
     api: {
       post: async (url, body) => {
         state.postCalls.push({ url, body })
@@ -143,6 +182,11 @@ function createBatchDeleteSandbox({
         }
         throw new Error(`unexpected POST ${url}`)
       },
+      postWithMetadata: async (url, body, { revision }) => {
+        assert.equal(revision, LOADED_REVISION, '批量删除必须携带原选择固定种子的标签')
+        return { data: await sandbox.api.post(url, body), revision }
+      },
+      invalidateCache: () => {},
     },
     ElMessageBox: {
       confirm: async () => {
@@ -158,7 +202,6 @@ function createBatchDeleteSandbox({
       error: (message) => state.errorToasts.push(message),
       warning: () => {},
     },
-    props: { projectId: 1 },
     [selectionName]: selection,
     selected,
     selectedUnitId,
@@ -196,13 +239,13 @@ const singleDeleteCases = [
   ['UnitsTab', unitsSource, 'del', { id: 12, symbol: 'kg' }, '/api/units/12'],
   ['FieldsTab', fieldsSource, 'del', { id: 13, label: '体重' }, '/api/field-definitions/13'],
   ['FormDesignerTab', designerSource, 'delForm', { id: 14, name: '筛选表' }, '/api/forms/14'],
-]
+].map(([name, source, handlerName, item, url]) => [name, source, handlerName, seedDesignData(item, LOADED_REVISION), url])
 
-const batchDeleteItems = [
+const batchDeleteItems = seedDesignData([
   { id: 1, name: '已引用字典', symbol: '已引用单位', label: '已引用字段' },
   { id: 2, name: '字典A', symbol: 'kg', label: '体重' },
   { id: 3, name: '字典B', symbol: 'cm', label: '身高' },
-]
+], LOADED_REVISION)
 const batchDeleteCases = [
   ['CodelistsTab', codelistsSource, 'batchDelCl', 'selCls', '字典'],
   ['UnitsTab', unitsSource, 'batchDelUnits', 'selUnits', '单位'],
@@ -232,7 +275,7 @@ test('codelist single delete checks unplaced-aware references before confirming'
 
 test('unit single delete checks unplaced-aware references before confirming', () => {
   const body = getFunctionBody(unitsSource, 'del')
-  assert.match(body, /\/api\/units\/\$\{u\.id\}\/references\?include_unplaced=true/)
+  assert.match(body, /\/api\/units\/\$\{unitId\}\/references\?include_unplaced=true/)
   assert.match(body, /该单位被以下字段引用，需先解除相关字段的引用：/)
   assert.match(body, /truncRefs\(refs\.map\(formatFieldReference\)\)/)
   assert.ok(body.indexOf('showReferenceBlockedAlert(ElMessageBox') < body.indexOf('ElMessageBox.confirm('))
@@ -269,7 +312,8 @@ test('codelist batch delete groups items through the shared helper before batch-
   assert.match(body, /nameOf: \(c\) => c\.name/)
   assert.match(body, /truncRefs\(refs\.map\(formatFieldReference\), 3, '、'\)/)
   assert.match(body, /ids: deleteIds/)
-  assert.match(body, /const \{ deleted \} = await api\.post/)
+  assert.match(body, /const revision = requireMatchingDesignSeeds\(\.\.\.items\)/)
+  assert.match(body, /const \{ deleted \} = \(await api\.postWithMetadata\([^\n]+, \{ revision \}\)\)\.data/)
   assert.match(body, /buildPartialDeleteMessage\('字典', deleted, items\.length - toDelete\.length\)/)
   assert.ok(body.indexOf('confirmReferenceAwareBatchDelete(ElMessageBox') < body.indexOf('batch-delete'))
 })
@@ -282,7 +326,8 @@ test('unit batch delete groups items through the shared helper before batch-dele
   assert.match(body, /nameOf: \(u\) => u\.symbol/)
   assert.match(body, /truncRefs\(refs\.map\(formatFieldReference\), 3, '、'\)/)
   assert.match(body, /ids: deleteIds/)
-  assert.match(body, /const \{ deleted \} = await api\.post/)
+  assert.match(body, /const revision = requireMatchingDesignSeeds\(\.\.\.items\)/)
+  assert.match(body, /const \{ deleted \} = \(await api\.postWithMetadata\([^\n]+, \{ revision \}\)\)\.data/)
   assert.match(body, /buildPartialDeleteMessage\('单位', deleted, items\.length - toDelete\.length\)/)
   assert.ok(body.indexOf('confirmReferenceAwareBatchDelete(ElMessageBox') < body.indexOf('batch-delete'))
 })

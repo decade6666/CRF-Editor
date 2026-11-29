@@ -77,7 +77,7 @@ test('VisitsTab wires visit form drag sorting through useSortableTable', () => {
   );
   assert.match(
     visitsSource,
-    /const \{ initSortable: initVisitFormsSortable \} = useSortableTable\(visitFormsTableRef, visitForms, visitFormReorderUrl,/,
+    /const \{ initSortable: initVisitFormsSortable, tableKey: visitFormsTableKey \} = useSortableTable\(visitFormsTableRef, visitForms, visitFormReorderUrl,/,
   );
   assert.match(
     visitsSource,
@@ -386,7 +386,11 @@ test('useSortableTable watches isFiltered to toggle disabled state', () => {
 test('useSortableTable onEnd posts to reorder API', () => {
   // 拖拽结束提交 reorder
   assert.match(sortableSource, /saveOrder = \(ids\) => api\.post\(unref\(reorderUrl\), ids\)/);
-  assert.match(sortableSource, /await saveOrder\(arr\.map\(\(i\) => i\.id\)\)/);
+  assert.match(sortableSource, /onStart: \(\) => \{ dragContext = captureContext\?\.\(\) \}/);
+  assert.match(sortableSource, /const context = dragContext[\s\S]*dragContext = undefined/);
+  assert.match(sortableSource, /const ids = arr\.map\(\(i\) => i\.id\)/);
+  assert.match(sortableSource, /if \(captureContext\) await saveOrder\(ids, context\)/);
+  assert.match(sortableSource, /else await saveOrder\(ids\)/);
 });
 
 test('useSortableTable recalculates order_index after drag', () => {
@@ -396,7 +400,10 @@ test('useSortableTable recalculates order_index after drag', () => {
 
 test('useSortableTable reloads after reorder to align with backend truth', () => {
   // reorder 后 reload 对齐后端真值
-  assert.match(sortableSource, /if \(reloadFn\) await reloadFn/);
+  assert.match(sortableSource, /if \(current\(\) && reloadFn\) await reloadFn\(sourceOldIndex, sourceNewIndex\)/);
+  assert.match(sortableSource, /catch \(e\) \{\s*if \(!current\(\)\) return[\s\S]*ElMessage\.warning\(designOrderFailureMessage\(e, projectionCurrent\(\)/);
+  assert.match(sortableSource, /if \(!projectionCurrent\(\)\) \{[\s\S]*?await restoreRenderedProjection\(current\)[\s\S]*?return/);
+  assert.match(visitsSource, /:key="visitFormsTableKey"\s*ref="visitFormsTableRef"/);
 });
 
 test('FormDesignerTab keeps main preview and designer preview resizers scoped separately', () => {

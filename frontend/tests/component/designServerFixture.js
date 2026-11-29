@@ -2,9 +2,9 @@ import { vi } from 'vitest';
 import { api } from '../../src/composables/useApi.js';
 
 const copy = (value) => JSON.parse(JSON.stringify(value));
-// 今天的后端里三个“仅失效”写入本就不要求 If-Match：字典/单位快捷新增无任何设计标签，
-// 整表复制仅携带提交后标签。transitionMetadata=true 模拟 F1 之后的新后端：三者随成功
-// 响应一体发布 前标签+后标签。门禁先如实放行这三条，再谈模式，避免 RED 证明出假 409。
+// 快捷新增字典/单位仍不要求 If-Match；RWG 的整表复制必须携带来源标签，
+// 只比较当前项目/incarnation，不因普通 revision 漂移额外冲突。
+// transitionMetadata=true 时三者仍随成功响应一体发布实际前后标签，缺省兼容只影响证据而非身份门禁。
 const INVALIDATION_ONLY_ROUTES = new Set([
   'POST /api/projects/1/codelists',
   'POST /api/projects/1/units',
@@ -203,7 +203,15 @@ export function stageDesignServer({ transitionMetadata: initialTransitionMetadat
     const beforeTag = revision();
     const isFormCopy = method === 'POST' && FORM_COPY_URL.test(url);
     const invalidationOnly = INVALIDATION_ONLY_ROUTES.has(`${method} ${url}`) || isFormCopy;
-    if (!invalidationOnly && call.revision !== beforeTag) return respond({ detail: '设计已更新，请核对', code: 'STALE_STATE' }, 409, null);
+    if (isFormCopy) {
+      if (!call.revision) return respond({ detail: '缺少已加载的来源状态', code: 'PRECONDITION_REQUIRED' }, 428, null);
+      const match = /^"crf-design-v1:p1:([0-9a-f]{32}):r[0-9]+"$/.exec(call.revision);
+      if (call.revision.length > 160 || match?.[1] !== incarnation) {
+        return respond({ detail: '项目已恢复或替换，当前输入已保留', code: 'STALE_STATE' }, 409, null);
+      }
+    } else if (!invalidationOnly && call.revision !== beforeTag) {
+      return respond({ detail: '设计已更新，请核对', code: 'STALE_STATE' }, 409, null);
+    }
     call.accepted = true;
     sequence++;
     const response = mutate(url, method, body);

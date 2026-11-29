@@ -1265,6 +1265,12 @@ class DocxImportService:
             return {"imported_form_count": 0, "detail": []}
 
         s = self.session
+        connection = s.connection()
+        if not connection.connection.driver_connection.in_transaction:
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+        current_db_type = s.scalar(select(Project.db_type).where(Project.id == target_project_id))
+        if current_db_type is None or allows_multiselect(current_db_type) != allow_multi:
+            raise ValueError("目标项目设置已变化，本次未导入任何内容；请重新上传并预览后再导入")
 
         summary = {"imported_form_count": 0, "detail": []}
 

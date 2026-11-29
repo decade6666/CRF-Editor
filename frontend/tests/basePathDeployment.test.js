@@ -13,6 +13,7 @@ const loginSource = readFileSync(path.resolve(currentDir, '../src/components/Log
 const projectInfoSource = readFileSync(path.resolve(currentDir, '../src/components/ProjectInfoTab.vue'), 'utf8');
 const screenshotSource = readFileSync(path.resolve(currentDir, '../src/components/DocxScreenshotPanel.vue'), 'utf8');
 const wordImportDialogSource = readFileSync(path.resolve(currentDir, '../src/components/WordImportDialog.vue'), 'utf8');
+const organizationSource = readFileSync(path.resolve(currentDir, '../src/components/OrganizationManagementView.vue'), 'utf8');
 const nginxSource = readFileSync(path.resolve(currentDir, '../../deploy/nginx/crf-editor.conf.example'), 'utf8');
 
 test('apiUrl is identity at root deployment (node env without import.meta.env)', () => {
@@ -104,9 +105,16 @@ test('bypass fetch sites in components are wrapped with apiUrl', () => {
   assert.match(wordImportDialogSource, /:action="apiUrl\('/);
   assert.doesNotMatch(appSource, /:action="apiUrl\('/);
   assert.match(projectInfoSource, /fetch\(apiUrl\(`\/api\/projects\/\$\{projectId\}\/logo`\)/);
-  assert.match(projectInfoSource, /fetch\(apiUrl\(`\/api\/projects\/\$\{props\.project\.id\}\/profile`\), \{ method: 'PUT', body: fd, headers: getAuthHeaders\(\) \}\)/);
+  assert.match(projectInfoSource, /api\.putWithMetadata\(`\/api\/projects\/\$\{context\.projectId\}\/profile`, buildProfilePayload\(\), \{ revision \}\)/);
+  assert.doesNotMatch(projectInfoSource, /fetch\(apiUrl\(`[^`]*\/profile`\)/, 'profile PUT 必须复用 useApi，而非另开原生传输');
   assert.match(projectInfoSource, /fetch\(apiUrl\(`\/api\/organization-presets\/\$\{item\.preset_id\}\/logo`\)/);
   assert.match(screenshotSource, /return apiUrl\(`\/api\/projects\/\$\{props\.projectId\}\/import-docx/);
+  assert.match(organizationSource, /fetch\(apiUrl\(`\/api\/organization-presets\/\$\{id\}\/logo`\)/);
+  assert.match(organizationSource, /fetch\(apiUrl\(url\), \{ method, body: fd, headers: getAuthHeaders\(\) \}\)/);
+  const bypassCounts = [appSource, projectInfoSource, organizationSource, loginSource, wordImportDialogSource, screenshotSource]
+    .map((source) => (source.match(/\bapiUrl\(/g) || []).length);
+  assert.deepEqual(bypassCounts, [3, 2, 2, 1, 1, 1]);
+  assert.equal(bypassCounts.reduce((sum, count) => sum + count, 0), 10, '§9 仍只有十个原生绕过调用点');
 });
 
 function listSrcFiles(dir) {

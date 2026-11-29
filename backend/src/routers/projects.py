@@ -4,14 +4,16 @@ import logging
 from typing import List, Optional
 
 logger = logging.getLogger("src.projects")
-from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File, Form
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, UploadFile, File, Form
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import update
 from sqlalchemy.orm import Session
 from pathlib import Path
 
 from src.database import get_plain_session, get_session
-from src.dependencies import get_current_user, require_admin
+from src.design_dependencies import DesignRoute, identity_precondition
+from src.dependencies import _oauth2_scheme, _REFRESHED_TOKEN_HEADER, get_current_user, require_admin
+from src.services.design_revision_service import DesignStateError, REVISION_HEADER
 from src.rate_limit import limit_import_action
 from src.models.project import Project
 from src.models.user import User
@@ -19,7 +21,6 @@ from src.repositories.project_repository import ProjectRepository
 from src.schemas.project import (
     ProjectBatchDeleteRequest,
     ProjectCreate,
-    ProjectProfileMetadata,
     ProjectResponse,
 )
 from src.services.await_drain import await_with_drain
@@ -32,32 +33,12 @@ from src.services.project_import_service import (
     ProjectDbImportService,
 )
 
-router = APIRouter(prefix="/projects", tags=["projects"])
+router = APIRouter(prefix="/projects", tags=["projects"], route_class=DesignRoute)
 
 
 _MAX_IMPORT_SIZE = 200 * 1024 * 1024  # 200 MB
 # SQLite 魔数 15 字节（规范头 16 字节含结尾 NUL；原 content[:16].startswith 从未要求 NUL，保持兼容）。
 _MAGIC = b"SQLite format 3"
-_PROFILE_LOGO_ACTIONS = {"keep", "preset", "upload", "clear"}
-
-
-def _parse_profile_metadata(metadata_raw: str) -> ProjectProfileMetadata:
-    import json as _json
-
-    from pydantic import ValidationError
-
-    try:
-        data = _json.loads(metadata_raw)
-    except (_json.JSONDecodeError, TypeError) as exc:
-        raise HTTPException(400, "metadata 必须是合法 JSON") from exc
-    try:
-        return ProjectProfileMetadata.model_validate(data)
-    except ValidationError as exc:
-        messages = []
-        for err in exc.errors():
-            loc = ".".join(str(part) for part in err["loc"]) or "metadata"
-            messages.append(f"{loc}: {err['msg']}")
-        raise HTTPException(422, "; ".join(messages)) from exc
 
 
 # Task 4.4: 项目导入自定义异常（确保事务回滚 + 稳定 JSON 响应）
@@ -245,32 +226,30 @@ def get_project(
 @router.put("/{project_id}/profile", response_model=ProjectResponse)
 def update_project_profile(
     project_id: int,
+    request: Request,
     metadata: str = Form(...),
     logo_action: str = Form(...),
     preset_id: Optional[int] = Form(None),
     file: Optional[UploadFile] = File(None),
     session: Session = Depends(get_plain_session),
-    current_user: User = Depends(get_current_user),
-):
+    token: str = Depends(_oauth2_scheme),
+) -> Response:
     from src.services.project_profile_service import update_project_profile as _apply_profile
 
-    repo = ProjectRepository(session)
-    project = repo.get_by_id(project_id)
-    if not project:
-        raise HTTPException(404, "项目不存在")
-    if project.owner_id != current_user.id:
-        raise HTTPException(403, "无权访问此项目")
-
-    upsert = _parse_profile_metadata(metadata)
-    if logo_action not in _PROFILE_LOGO_ACTIONS:
-        raise HTTPException(422, "logo_action 必须是 keep/preset/upload/clear")
-    if logo_action == "upload" and file is None:
-        raise HTTPException(422, "logo_action=upload 需要 file")
-    if logo_action == "preset" and preset_id is None:
-        raise HTTPException(422, "logo_action=preset 需要 preset_id")
     try:
-        return _apply_profile(project, upsert, logo_action, preset_id, file, session)
-    except HTTPException:
+        result = _apply_profile(
+            project_id, token, identity_precondition(request), metadata, logo_action, preset_id, file, session
+        )
+        return Response(
+            content=result.body,
+            media_type="application/json",
+            headers={
+                REVISION_HEADER: result.revision,
+                _REFRESHED_TOKEN_HEADER: result.refreshed_token,
+                "Cache-Control": "no-store",
+            },
+        )
+    except (HTTPException, DesignStateError):
         raise
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
