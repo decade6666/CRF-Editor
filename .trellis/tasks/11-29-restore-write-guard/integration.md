@@ -12,8 +12,8 @@ RWG remains `in_progress` because this Trellis workflow changes it to completed 
 - [x] Revalidate accepted backend236 full hashes, frontend11 frozen product prefixes and C6 plan integrity/path/size checks; reuse the already-completed real test evidence rather than repeat unchanged full suites.
 - [x] Inspect actual protocol/import/test/document diffs and stage the exact65-file code/test/product-doc inventory, with no `.trellis/` or ignored artifacts. Index matches current file bytes.
 - [x] Code commit `dcad024` — `feat(design): 补齐恢复前旧页面写入保护`. Pre-commit passed: gitleaks no leaks, cached diff check, Python syntax and Ruff0.16.10 for19 staged Python files. No hooks/configuration bypass.
-- [ ] Commit normative spec and task/planning/evidence artifacts separately from project code; validate curated manifests and review exact staged paths/diff.
-- [ ] Reconcile main tip/clean status again, then merge locally only; preserve old worktree/branch and do not push or rebuild served artifacts.
+- [x] Commit normative spec and task/planning/evidence artifacts separately from project code: `433fb43` (spec) and `d306e43` (tasks). All enabled pre-commit gates passed; curated manifests RWG5/5 and C6 6/6 passed. A trailing blank line in the non-core C6 evidence record was caught by cached diff check and removed before the task commit; the seven reviewed core hashes were unchanged.
+- [x] Reconcile main tip/clean status again, then merge locally only: fast-forward `dcccf4f`→`d306e43` succeeded and all three commits are ancestors. Both worktrees were clean; old worktree/branch retained, no push or served-artifact build.
 - [ ] Create a fresh C6 worktree/branch from the resulting verified main, record the authorized S1a scope and N2 status split, start the existing task, then use RED-first implementation. Carry N1 into S3a/S3b; do not implement it prematurely.
 
 ## Evidence / Acceptance Limits
@@ -24,4 +24,4 @@ Before commit, main reran `/tmp/crf-c6-plan-convergence-7XHr6L/validate_plan.py`
 
 ## Local Integration Result
 
-Pending the standalone Trellis commit and authorized local merge. Record actual hashes/results only after success; no inferred push, archive, removal, deployment or C6 runtime acceptance.
+Local main integration of code/spec/task commits completed at `d306e43`; `git merge-base --is-ancestor` verifies `dcad024`, `433fb43` and `d306e43`. This follow-up records those observed outcomes only and is merged separately before C6 isolation. No inferred push, archive, removal, deployment or C6 runtime acceptance. C6 activation and its S1a progress belong to the fresh C6 worktree, not this completed RWG code slice.
