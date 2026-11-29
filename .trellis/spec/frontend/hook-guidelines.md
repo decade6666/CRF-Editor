@@ -144,6 +144,8 @@ function useOrdinalQuickEdit(sourceList, reorderUrl, options): {
 - `options.orderKey`: defaults to `order_index`; pass `sequence` for visits and visit-form relations.
 - `options.applyList(nextList)`: writes the optimistic reordered array back to component state; needed when the source is nested or computed-backed.
 - `options.reloadFn(oldIndex, newIndex)`: optional refresh hook after save or rollback.
+- Optional `options.captureContext()` freezes the opening seed and provides `isCurrent()` for project/auth/component lifetime, plus optional `isProjectionCurrent()` for the installed projection/nested selection. `saveOrder(ids, context)` receives that same context; legacy consumers keep one argument. Cross-stack §17 owns management tag/lifetime semantics.
+- `useSortableTable(...) -> { initSortable, tableKey }`: opt-in management hosts bind `tableKey` to the relevant `el-table :key` so a rejected stale drop can declaratively repaint the current model. Destroy Sortable while its old tbody still exists before advancing the key; do not hand-move rows or fetch a new write tag.
 
 #### 3. Contracts
 
@@ -155,10 +157,10 @@ function useOrdinalQuickEdit(sourceList, reorderUrl, options): {
 | Use `sourceList` for the actual move and POST payload | The backend reorder APIs still expect the full persistent order, not only the visible subset. |
 | Clamp only for validation, not for implicit reorder | Out-of-range input must cancel without posting a clamped reorder the user did not request. |
 | No-op when target ordinal equals the current rendered ordinal | Prevents unnecessary optimistic writes and reorder requests. |
-| Roll back optimistic state on save failure | Reuses the existing `排序保存失败，已恢复` UX and keeps frontend state aligned with backend truth. |
+| Roll back optimistic state on save failure only while its installed projection survives | Never overwrite a newer list/selection. An already-sent command still reports and refreshes while its project/auth/component lifetime survives; use a truthful not-saved/current-list warning if no rollback was allowed. |
 | Clear edit state before awaiting `reloadFn` | A refresh failure must not leave the inline input stuck open or turn a handled reorder into an uncaught error. |
 | Component-owned nested lists must provide a custom `applyList` | Computed or nested state like codelist options and visit-form relations cannot be assigned directly. |
-| Selected row references must be re-linked after array replacement | Components that replace arrays (`selectedVisit`, `selected`, `selectedForm`) must keep their selected object references pointing at the new collection. |
+| Selected display rows must be re-linked after array replacement | Keep current display references in the new collection where applicable, without reseeding a frozen management editor/card; §17 owns the distinction. |
 
 #### 4. Validation & Error Matrix
 
@@ -168,8 +170,9 @@ function useOrdinalQuickEdit(sourceList, reorderUrl, options): {
 | Rendered ordinal differs from persisted source order because of hidden rows | Input opens with the rendered ordinal, and committing the same visible ordinal becomes a no-op. |
 | Requested ordinal is `NaN`, `< 1`, or `> renderedItems.length` | Edit cancels without POST. |
 | Requested ordinal equals the current rendered ordinal | Edit cancels without POST or reload. |
-| Save succeeds and `reloadFn` succeeds | Edit closes, optimistic order remains, and backend truth is refreshed. |
-| Save fails | Snapshot is restored, warning toast appears, optional reload realigns local state, and edit state stays cleared. |
+| Save succeeds and `reloadFn` succeeds, even after another projection is installed | Close only this command's owned input and refresh backend truth; project-current publication does not require the original projection/selection. |
+| Projection changes between opening/start and submission | Send no write; visibly refuse and close the owned ordinal input / repaint stale drag DOM from the current model using the bound table key. |
+| Save fails | Restore only the original surviving projection; otherwise preserve the newer display. Warn truthfully, refresh while the command lifetime survives and close only its owned input. |
 | Save succeeds but `reloadFn` fails | Reorder still reports success, edit state stays cleared, and a dedicated reload error message can be shown. |
 | Consumer uses `orderKey: 'sequence'` | Re-sequenced items become `1..N` on `sequence`, not `order_index`. |
 
@@ -188,7 +191,12 @@ function useOrdinalQuickEdit(sourceList, reorderUrl, options): {
 | `frontend/tests/useOrdinalQuickEdit.test.js` | Covers clamp/no-op/out-of-range behavior, hidden-row rendered ordinals, rollback on save failure, and success semantics when reload fails. |
 | `frontend/tests/ordinalQuickEditWiring.test.js` | Each consumer imports the helper, wires double-click / Enter / Esc / blur handlers to the correct list, and keeps ordinal quick-edit inputs on `:controls="false"`. |
 | `frontend/tests/orderingStructure.test.js` | Fields and designer forms keep the expected wiring shape and exclude the canvas field-instance double-click path. |
+| `frontend/tests/component/ManagementRestoreGuard.spec.js`, `VisitAndDictionaryRestoreGuard.spec.js` | Real hosts: success after another list installation, nested selection changes, no old rollback over a replacement, visible pre-submit refusal, declarative stale-drop repaint and both matrix response orders. |
 | `node --test tests/*.test.js` | Full frontend source-level regression suite remains green. |
+
+#### 7. Wrong vs Correct
+
+Wrong: make `isCurrent()` require the original list generation, silently losing an already-committed sort's refresh; or remove all generation checks and roll a newer graph back. Correct: keep project-current publication separate from `isProjectionCurrent()` submission/rollback, preserve the frozen tag and close only the owned ordinal editor. A stale drop repaints through the opt-in table key, not manual DOM moves.
 
 ---
 
