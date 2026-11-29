@@ -18,9 +18,11 @@
   "commit": null,
   "pr_url": null,
   "subtasks": [],
-  "children": [],
+  "children": [
+    "11-29-restore-write-guard"
+  ],
   "parent": "11-15-crf-versioned-delivery",
   "relatedFiles": [],
-  "notes": "",
+  "notes": "Current C6 authority is planning-document convergence only: on2026-11-29 the human asked to continue with judgments delegated to Fable. C4/C2/C3 are integrated; RWG code/API/component/synthetic-WAL verification passed (backend2944,91.1163%,Ruff240,hashes236/236), but RWG remains uncommitted/unmerged and C6 runtime acceptance is unrun. Main owns C6 document writes; Fable decides routine F1–F9 details and reviews the frozen delta read-only. Prior planning-ready GO A1–A6/B1–B4/C is historical evidence, not current implementation/start authority. Human choices: stale-write protection before C6 restoration and strict existing-tag/old-client428 compatibility for26 additional identity-sensitive management writers. Child 11-29-restore-write-guard is the hard restore prerequisite, supplying atomic fresh incarnation+counter and frozen seeds; preserves additive exemptions. Planning provenance: docs/crf-c6-safety-plan. Current artifact-only edits stay in /home/decade/crf-editor-c6-safety-plan on task/restore-write-guard; no branch switch, task creation or start. Before C6 implementation, separately authorize RWG integration/lifecycle and a fresh C6 worktree/branch from the resulting verified baseline. On2026-11-29 the human separately authorized implementing/starting ONLY child11-29-restore-write-guard on task/restore-write-guard; C6 itself remains planning and unstarted. No C6 engine/scheduling/restore, deployment/8888/real-data/config/credentials, separately provisioned browser runtime, cleanup or Git lifecycle approval. Original C4 acceptance gaps remain unchanged. F1–F9 routine plan decisions and corrections are consolidated in research/plan-convergence.md; seven core C6 artifacts will receive one frozen-delta Fable review. S1a is storage/codec/sequence/exchange/tests/scale evidence only, with no routes/job/restore/frontend. Any measured stop or new scope decision returns to the human, never automatic code or lifecycle work.",
   "meta": {}
 }

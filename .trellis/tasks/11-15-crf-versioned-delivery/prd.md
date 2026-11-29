@@ -2,7 +2,7 @@
 
 ## Status / Goal
 
-Planning only: one parent and eight children, all `planning`, in `.claude/worktrees/crf-versioned-delivery-plan` on `docs/crf-versioned-delivery-plan` (base `acdff49`). No task start, source implementation, dependency/build/deploy change, real-data/secret inspection, service/browser launch, backup/render/cleanup/restore, commit/merge/push or removal is authorized.
+Parent remains `planning`; C1, C4 (with its separately integrated follow-up), C2 and C3 are archived and integrated into `main=dcccf4f`, while C5–C8 remain planning. Original C4 acceptance limitations are not retroactively closed. This session's authorized continuation is planning only in `/home/decade/crf-editor-c6-safety-plan` on `docs/crf-c6-safety-plan`: the human selected an independent stale-page write prerequisite before C6 restoration. No new task start, source implementation, dependency/build/deploy change, real-data/secret inspection, service/browser launch, backup/render/cleanup/restore, commit/merge/push or removal is authorized. Original `acdff49` planning provenance remains in `research/evidence.md`; current integration/gate evidence is in the C6 `research/current-handoff.md`.
 
 Provide usable design history, formal Word originals, revision explanation, mistake recovery and whole-system backup/recovery, without changing the CRF design tool into a subject-data platform. D8a–D8g supersedes conflicting D2/D7 owner-operated backup, fixed 100-record/100-MB and no-system-recovery boundaries. Administrator-only applies to backup/archive/history management, not normal users' existing project design/edit/export permissions.
 
@@ -47,27 +47,28 @@ Source paths abbreviated after their first backend/frontend directory remain rel
 | R16 | D8: all archive/history/full-backup operations, comparisons/downloads, schedule/retention settings, cleanup and restore are current-administrator-only. Background work follows configured policy, not a browser session; ordinary users cannot access these APIs/controls. Admin may manage projects they do not own through dedicated scoped routes, not modified global owner helpers. | C2, C3, C6, C7, C8, C5 |
 | R17 | D8g: daily enabled schedule, configurable wall-clock time default 02:00 in SERVER OS LOCAL timezone. Show actual zone/next run; test timezone change, DST/clock rollback, restart, due identity and no overlap/duplicate jobs. Global background disable still isolates tests. | C7 |
 | R18 | D8b: admin may select a verified full backup for WHOLE-SYSTEM data/files recovery only, with maintenance warning/window, safe pre-restore protection, compatibility/integrity/space/admin-access preflight, coordinated quiescence, recoverable DB+file switch and durable outcome. No full-package per-project extraction. Old browser/Agent credentials must not regain authorization; restore audit/control survives outside restored data. | C8 |
+| R19 | Current human safety/compatibility choice: before C6 restoration, accept an independent complete writer classification,26 additional identity-sensitive management gates and frozen frontend seeds. Reuse the tag, rotate incarnation+advance counter atomically on restoration, keep core nineteen full gates and justified additive exemptions. Missing-tag428/old-client adaptation and paired frontend/backend rollout are accepted boundaries, not current implementation/deploy authority. A warning or cross-browser draft reset is not a substitute; original C4 acceptance is unchanged. | `11-29-restore-write-guard` (classification,26 gates,seeds,rotation primitive) + C6 (same-transaction integration and actual restore→old-page journey) |
 
 ## Child Map / Dependencies
 
 | Key | Task directory | Deliverable |
 | --- | --- | --- |
-| C1 | `../11-15-form-domain-authoring/` | Existing domain authoring. |
-| C2 | `../11-15-design-baselines/` | Admin formal capture/originals, shared frozen serializer/render contract and private-history rules. |
-| C3 | `../11-15-baseline-diff-report/` | Admin same-project capability-aware diff/Word summary, reusable pure diff. |
-| C4 | `../11-15-edit-conflict-guard/` | Normal core-editor state/conflict/undo safety. |
+| C1 | `../archive/2026-11/11-15-form-domain-authoring/` | Existing domain authoring (archived). |
+| C2 | `../archive/2026-11/11-15-design-baselines/` | Admin formal capture/originals, shared frozen serializer/render contract and private-history rules (archived). |
+| C3 | `../archive/2026-11/11-15-baseline-diff-report/` | Admin same-project capability-aware diff/Word summary, reusable pure diff (archived). |
+| C4 | `../archive/2026-11/11-15-edit-conflict-guard/` | Normal core-editor state/conflict/undo safety (archived; original acceptance limits retained). |
 | C5 | `../11-15-browser-delivery-regression/` | Admin/user negative cases and integrated DevTools evidence. |
 | C6 | `../11-15-periodic-design-snapshots/` | Five-minute data history, 7-day/configurable cleanup and admin atomic project-data restore. |
 | C7 | `../11-15-system-full-backups/` | Daily/manual full system sets + fresh project formal pairs; admin catalog/settings and 30-day group retention. |
 | C8 | `../11-15-system-backup-recovery/` | Admin maintenance-mode whole-system recovery and crash/auth/audit safety. |
 
-Execution: C1 → C4 → C2 → C3 → C6 → C7 → C8 → C5. C3 uses synthetic auto/full-group inputs before their producers exist. Parent-child links are not dependencies; overlapping DB/admin/history/job files have one sequential writer. C5 checklist can be drafted earlier, integrated execution is last.
+Execution remains C1 → C4 → C2 → C3 → C6 → C7 → C8 → C5. Within C6, independently implement/accept `../11-29-restore-write-guard/` before enabling project restoration; its parent link is structural and it depends on integrated C4/C2/C3, not the unimplemented restore engine. Snapshot-only planning can proceed. C3 uses synthetic auto/full-group inputs before their producers exist. Parent-child links are not dependencies; overlapping DB/admin/history/job files have one sequential writer. C5 checklist can be drafted earlier, integrated execution is last.
 
 ## Acceptance Criteria
 
 | ID | Testable result | Mapping |
 | --- | --- | --- |
-| P-AC1 | Every requirement has independent owning ACs, explicit dependencies and validated context. | R1–R18 |
+| P-AC1 | Every requirement has independent owning ACs, explicit dependencies and validated context. | R1–R19 |
 | P-AC2 | Formal snapshots are complete/coherent, editable live design unchanged, private-safe and identifier/legacy-compatible. | R1, R7 |
 | P-AC3 | Both originals match frozen state and retain checksums across later edits/downloads; failures never become completed pairs. | R3 |
 | P-AC4 | Admin UI/Word agree on pair/counts/direction/filters and disclose weak identity/uncaptured layout, including quick/formal/group inputs. | R2, R12 |
@@ -82,6 +83,7 @@ Execution: C1 → C4 → C2 → C3 → C6 → C7 → C8 → C5. C3 uses syntheti
 | P-AC13 | Non-admin archive/backup/read/download/compare/policy/restore routes all reject without disclosure/write; admin handles other-owned projects only through the new dedicated boundary. | R16 |
 | P-AC14 | Server-local daily timing, no duplicate/overlap, failures/restarts/DST and independent age/space group cleanup follow policy; manual/latest-good/active sources remain protected. | R10, R17 |
 | P-AC15 | Verified full-set restore switches matching DB/files with crash rollback, external audit/control and safe current/archived session invalidation. Wrong/partial/corrupt/unsupported/insufficient-space/replayed cases do not damage the running system. | R18 |
+| P-AC16 | Accepted writer classification and26 identity-sensitive management gates reject old/in-flight overwrite and old-ID commands without design/current-file damage; input remains, core TARGET_CHANGED cannot overwrite/replay, additive exemptions stay justified and restoration remains blocked until all relevant paths pass. | R19 |
 
 ## Exclusions / Review Boundary
 
