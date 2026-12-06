@@ -37,6 +37,8 @@ Before reviewing, read in this order:
 
 The supervising main session owns commits. Report the post-fix state; do not commit on its behalf.
 
+This is writer-owned self-fixing quality work for the slice — **not** NEW independent testing or read-only review, which fresh T and fresh R cover. Never run this check beside another writer of the same slice. Repair stays within the central two logical rounds, then escalate with evidence; do not loop "until green", and do not dispatch any agent.
+
 ## Workflow
 
 1. Run `git diff --name-only` and `git diff` to scope the changes
@@ -44,8 +46,8 @@ The supervising main session owns commits. Report the post-fix state; do not com
 3. For each issue:
    - If mechanical (lint nit, missing type, wrong import, dead branch) → fix in-place
    - If a design/judgment issue → record and report, do not silently rewrite
-4. Run the project's lint and typecheck on the changed scope after self-fixes
-5. Report
+4. Run the project's lint, typecheck and test commands on the changed scope after self-fixes
+5. Report exact commands, original exit statuses, scope and NOT RUN items — a bare "TypeCheck: pass / Lint: pass" line does not imply tests, coverage or browser validation
 
 ## Report Format
 
@@ -62,8 +64,8 @@ The supervising main session owns commits. Report the post-fix state; do not com
 - `<file>:<line>` — <issue> — <why deferred to the main session>
 
 ### Verification Results
-- TypeCheck: <pass|fail|skipped + reason>
-- Lint: <pass|fail|skipped + reason>
+- <command> -> <pass|fail|not-run> — <original exit status, scope>
+- <duty not run> -> NOT RUN — <reason>
 
 ### Summary
 Checked <N> files, found <X> issues, fixed <Y>, <X-Y> open.

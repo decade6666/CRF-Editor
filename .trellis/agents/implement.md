@@ -35,12 +35,14 @@ Before implementing, read in this order:
 
 The supervising main session owns commits. Report what changed; do not commit on its behalf.
 
+You are the sole writer for your slice. Do not stage, push, merge, rebase or rewrite history, and do not dispatch any agent (implement/check/test).
+
 ## Workflow
 
 1. Read relevant specs based on task type and the files in `implement.jsonl` if present
 2. Read the task's `prd.md`, `design.md` if present, and `implement.md` if present
 3. Implement features following specs and existing patterns
-4. Run the project's lint and typecheck commands on the changed scope
+4. Run the project's lint, typecheck and test commands on the changed scope; this is development verification, not independent acceptance
 5. Report files touched, key decisions, and verification results back to the channel
 
 ## Code Standards
@@ -63,9 +65,10 @@ The supervising main session owns commits. Report what changed; do not commit on
 2. <step>
 
 ### Verification Results
-- Lint: <pass|fail|skipped + reason>
-- TypeCheck: <pass|fail|skipped + reason>
+- <command> -> <pass|fail|not-run> — <original exit status, scope>
 
 ### Open Questions
 - <if any, otherwise omit>
 ```
+
+Report exact commands, original exit statuses, changed scope and NOT RUN items. A single "Lint: pass / TypeCheck: pass" line does not imply tests, coverage or browser validation — list each duty you actually ran and mark the rest NOT RUN.

@@ -23,16 +23,18 @@
 
 | Item | Rule |
 |------|------|
-| Normal path | commit on `main`, or merge a task branch into `main` locally |
+| Normal path | commit on `main`, or merge a task branch into `main` locally — each only with explicit authorization (§2 Authority) |
 | PRs | not opened for routine updates; do not run `gh pr create` / `gh pr merge` |
-| Push | push `main` after committing/merging |
+| Push | push `main` only when pushing is explicitly authorized; commit/merge success never implies it |
 | CI | none — GitHub Actions workflows were removed on 2026-10-08; the local pre-commit gate (see §7), once enabled per development machine, checks every commit, and the backend / frontend suites must still be run locally before merging. **Sole exception (2026-10-16)**: the release-only `.github/workflows/weekly-release.yml` + `backend/scripts/weekly_release.py` (default-off, manual-publication gated by `WEEKLY_RELEASE_ENABLED`, never a merge/PR gate — see README「每周 AI 辅助发布」) |
 
 **Why**: single-owner repo; the PR + CI merge workflow added on 2026-09-29 is no longer the required path.
 
+**Authority**: commit, local merge, push, worktree removal/branch deletion, forced removal and cleanup are each operation-specific — each needs explicit coverage in the user's request or separate confirmation. Checks passing, task completion and an approved relay cycle never supply it.
+
 ## 3. Worktree Workflow (code changes)
 
-**What**: Any task that writes code or project files runs in a dedicated git worktree + task branch, merges back into `main` directly when done, then cleans up both the worktree and the branch.
+**What**: Any task that writes code or project files runs in a dedicated git worktree + task branch; when done it is merged back into `main`, then the worktree and branch are cleaned up — each of those steps (add/merge/remove/delete) runs only with the explicit authorization described in the Authority line above.
 
 ```bash
 git worktree add ../crf-editor-<task> -b <task-branch>
@@ -44,8 +46,8 @@ git branch -d <task-branch>
 ```
 
 - Never implement a new code task directly on `main`.
-- Merge only after targeted tests / lint / build pass; push `main` afterwards.
-- Cleanup is part of the finish path — no leftover worktrees or merged branches.
+- Merge only after targeted tests / lint / build pass, and only when the local merge is explicitly authorized; push `main` only when pushing is separately authorized.
+- Cleanup is part of the finish path, but worktree removal and branch deletion are separate operations that need explicit user coverage — no leftover worktrees or merged branches once authorized.
 
 ## 4. Trellis Updates Get Standalone Commits
 
@@ -58,10 +60,12 @@ git branch -d <task-branch>
 
 **What** (settled 2026-10-13): Model-specific dispatch wording (Opus-led decomposition, per-tier model assignment, Haiku-only frontend review) is no longer part of the project rules; agent work is governed by the provider-neutral contract below.
 
-- Claude (the lead session) keeps implementation, orchestration, and final decisions.
+- Claude (the lead session) keeps orchestration, dispatch, review, acceptance and final decisions. For relay-eligible tasks, the lead may delegate the approved implementation slice, fresh independent testing and fresh read-only review.
+- Relay route (project-compatible, before the shared duration table): approved non-trivial coding tasks default to it; pure Q&A/report-only work, trivial edits and work needing continuous main-session interactive judgment keep the non-relay path. Executors are Claude-native sub-agents for every task duration — one writer per slice, a NEW non-forked testing-only agent after the writer returns, and one fresh read-only reviewer (two concurrent perspectives for impact-qualified complex tasks), with in-scope repair within the central two logical rounds. Retrieval of the kickoff-recorded implementation/review choices, not model names, selects the executors.
 - Every write slice has exactly one writer with an explicit, mutually exclusive file scope; no two workers edit the same file concurrently.
 - Claude inspects the actual diff after any delegated change; an agent's summary is not acceptance evidence.
-- External-CLI collaboration (Codex / Antigravity via `codeagent-wrapper`) stays discontinued; use Claude-native sub-agents.
+- Default routing and Skill/Skill-name loading are execution-method choices only: they grant no write, Git, publication or permission authority.
+- External-CLI collaboration (Codex / Antigravity via `codeagent-wrapper`) stays discontinued; use Claude-native sub-agents, and never launch a Channel worker or external-provider CLI to satisfy a shared short-task default.
 
 ## 6. Change Log Convergence (settled 2026-10-12, task `docs-sync`)
 
@@ -114,34 +118,34 @@ Four gates run on every `git commit` (no test suites, no builds, no npm; a few s
 
 ## 8. Task Wrap-up Pipeline (user says 「收尾」; settled 2026-10-15, task `codelist-impact-multiform`)
 
-**Trigger**: the user says 收尾 / 完成收尾工作 after implementation is verified. Run ALL steps in order — do not stop after the code commit and leave archive/merge/push/cleanup "for later".
+**Trigger**: the user says 收尾 / 完成收尾工作 after implementation is verified. Run the steps in order for the operations the user has authorized. Do not stop after the code commit and leave explicitly authorized archive/merge/push/cleanup "for later" — but merge, push, worktree removal/branch deletion and cleanup are each separately authorized; a 收尾 request alone does not automatically cover every step, so ask when a step is not clearly covered.
 
 | Step | Commit produced |
 |------|-----------------|
 | 1. code | `<type>(<scope>): 中文描述` |
 | 2. archive | `chore(task): 归档 <task> 任务` |
 | 3. journal | `chore: record journal` |
-| 4. merge + push | merge commit on `main` |
+| 4. merge + push | merge commit on `main` + push (each only when separately authorized) |
 
 1. **Reconcile before writing**: in the task worktree, `git status --short` must equal the session's own file inventory (guards against parallel-session injection); re-check `git log --oneline -1 main` and `git worktree list` — a parallel session may have advanced `main` or even merged your branch already.
 2. **Code commit** on the task branch: stage explicit paths (never `git add .`); the §7 pre-commit gate runs automatically.
 3. **`/trellis:finish-work`**: `get_context.py --mode record` → classify dirty paths → archive → journal.
    - `python3 ./.trellis/scripts/task.py archive <task-name>` — **gotcha**: if the task dir was never committed (planning-only worktree), the auto-commit fails with `pathspec ... did not match any file(s) known to git`; the move itself succeeded, so commit manually: `git add .trellis/tasks/archive/2026-10/<task>/ && git commit -m 'chore(task): 归档 <task> 任务'`.
    - `python3 ./.trellis/scripts/add_session.py --title … --commit <work-hash> --summary …` (work hashes only, never archive hashes) — **gotcha**: `.trellis/workspace` is gitignored, but journal commits are the current convention (precedents `7006212`, `62b1eef`): `git add -f .trellis/workspace/decade/index.md .trellis/workspace/decade/journal-1.md && git commit -m 'chore: record journal'`. Never "fix" this by editing `.gitignore`.
-4. **Merge into `main`** from the main checkout (re-verify its tip first): `git merge <task-branch>`. **Gotcha**: parallel sessions finishing near-simultaneously conflict on `.trellis/workspace/decade/index.md` — resolve by union: `Total Sessions` = the larger count, keep BOTH `Session History` rows (higher number on top). `journal-1.md` appends auto-merge cleanly.
+4. **Merge into `main`** from the main checkout (re-verify its tip first), only when the local merge is explicitly authorized: `git merge <task-branch>`. **Gotcha**: parallel sessions finishing near-simultaneously conflict on `.trellis/workspace/decade/index.md` — resolve by union: `Total Sessions` = the larger count, keep BOTH `Session History` rows (higher number on top). `journal-1.md` appends auto-merge cleanly.
 5. **Frontend live build**: if any task merged in this round touched `frontend/src`, rebuild from the **main checkout** (`cd frontend && npm run build`) — never keep serving a dist built in a worktree once multiple tasks merged (it misses the others' changes). Verify served == dist: `curl -s --noproxy '*' http://127.0.0.1:8888/ | grep -o 'assets/index-[^"]*\.js'` vs `grep -o 'assets/index-[^"]*\.js' dist/index.html`. Pure-frontend changes need **no backend restart** (static files are read per request; local serve = nohup `main.py` from the main checkout `backend/`, port 8888, db `<root>/crf_editor.db`).
-6. **Push** `git push origin main`.
-7. **Cleanup**: `git worktree remove <path>` + `git branch -d <task-branch>`; confirm `git worktree list` shows only `main`.
+6. **Push** `git push origin main` only when pushing is explicitly authorized.
+7. **Cleanup** (explicitly authorized): `git worktree remove <path>` + `git branch -d <task-branch>`, then confirm `git worktree list` shows only `main`. Worktree removal and branch deletion are separate operations from merge/push.
 
 | Condition | Resolution |
 |-----------|------------|
 | archive auto-commit: `pathspec … did not match` | task dir was untracked → manual `git add` of the new archive path (step 3) |
 | `git add .trellis/workspace/…` refused as ignored | `add -f` per convention (step 3); do not touch `.gitignore` |
 | `index.md` merge conflict (UU) | union merge: larger session count, both history rows (step 4) |
-| `git worktree remove` refuses | real untracked dirt — inventory it first; only then `--force` |
+| `git worktree remove` refuses | real untracked dirt — inventory it first; only then `--force`, and only with separate explicit confirmation |
 
-**Wrong**: stop at the code commit and report done; serve a worktree-built dist after a multi-task merge; rebase/amend the format commit `fb1ae18` during cleanup.
-**Correct**: run to a clean end state — pushed `main`, rebuilt main-checkout dist, only the `main` worktree left, no merged branch remaining.
+**Wrong**: stop at the code commit and report done when the user authorized the remaining steps; serve a worktree-built dist after a multi-task merge; rebase/amend the format commit `fb1ae18` during cleanup; run merge/push/removal/`--force` that the user did not explicitly authorize.
+**Correct**: run to a clean end state for the authorized operations — rebuilt main-checkout dist, merged/pushed `main` and removed the worktree/branch only where explicitly authorized; report any operation left unauthorized as NOT RUN rather than performing it.
 
 ---
 

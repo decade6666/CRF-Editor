@@ -147,16 +147,19 @@ python3 ./.trellis/scripts/get_context.py --mode phase --step <X.Y>  # detailed 
 ## Phase Index
 
 ```
-Phase 1: Plan    → classify, get task-creation consent, then write planning artifacts
-Phase 2: Execute → implement only after task status is in_progress
-Phase 3: Finish  → verify, update spec, commit, and wrap up
+Phase 1: Plan    → classify, get task-creation consent, write planning artifacts; the final plan review is the single initial implementation approval
+Phase 2: Execute → only after that approval: default relay route = implementation -> fresh testing -> fresh review -> in-scope repair within the two-round cap
+Phase 3: Finish  → final full-scope check, update spec, commit through the 3.4 confirmation, then wrap up
 ```
+
+Default relay route (this project, native-only): approved non-trivial coding tasks run implementation (one writer) → NEW non-forked testing-only agent → one fresh read-only reviewer (two concurrent perspectives for impact-qualified complex tasks) → in-scope repair through the sole writer within the central two logical rounds. Pure Q&A/report-only work, trivial edits, and work needing continuous main-session interactive judgment keep the non-relay path. Relay executors are Claude-native sub-agents; no Channel worker or external-provider CLI is launched. Routing or Skill loading is never implementation, write, Git or publication consent.
 
 ### Request Triage
 
 - Simple conversation or small task: ask only whether this turn should create a Trellis task. If the user says no, skip Trellis for this session.
 - Complex task: ask whether you may create a Trellis task and enter planning. If the user says no, do not do broad inline implementation; explain, clarify scope, or suggest a smaller split.
 - User approval to create a task is not approval to start implementation. Planning still happens first.
+- Approved non-trivial coding tasks default to the relay route below. Pure Q&A/report-only work, trivial edits, and work needing continuous main-session interactive judgment keep the non-relay path; routing is an execution-method choice, not implementation, write, Git or publication consent.
 
 ### Planning Artifacts
 
@@ -180,6 +183,7 @@ Create new children with `task.py create "<title>" --slug <name> --parent <paren
 No active task. First classify the current turn and ask for task-creation consent before creating any Trellis task.
 Simple conversation / small task: ask only whether this turn should create a Trellis task. If the user says no, skip Trellis for this session.
 Complex task: ask the user if you can create a Trellis task and enter the planning phase. If the user says no, explain, clarify scope, or suggest a smaller split.
+Pure Q&A or report-only turns, and trivial edits, skip the relay/model kickoff question; answer or do them inline. Task-creation consent (above) still applies when this turn needs a Trellis task.
 [/workflow-state:no_task]
 
 <!-- Per-turn breadcrumb: shown when the active task record cannot be read. -->
@@ -202,9 +206,12 @@ Preserve existing task fields and artifacts. If the correct status cannot be det
 
 [workflow-state:planning]
 Load `trellis-brainstorm`; stay in planning.
-Lightweight: `prd.md` can be enough. Complex: finish `prd.md`, `design.md`, and `implement.md`; ask for review before `task.py start`.
+Lightweight: `prd.md` can be enough. Complex: finish `prd.md`, `design.md`, and `implement.md`; ask for the final plan review once before `task.py start`.
+For approved non-trivial coding, record at kickoff the implementation and primary-review choices, any approved second reviewer for complex tasks, and the operational reviewer fallback; reuse them across stages and resumes. Ask only for choices that remain unresolved.
 Multi-deliverable scope: consider a parent task plus independently verifiable child tasks; dependencies must be written in child artifacts, not implied by tree position.
 Sub-agent mode: curate `implement.jsonl` and `check.jsonl` as spec/research manifests before start.
+Impact-qualified complex tasks run two concurrent read-only initial-analysis perspectives during planning.
+The user's single approval of the final initial plan, activated by `task.py start` (step 1.4), authorizes the bounded implementation/testing/review/repair cycle; until then the task is planning-only.
 [/workflow-state:planning]
 
 <!-- Per-turn breadcrumb: shown throughout Phase 1 when codex.dispatch_mode=inline.
@@ -215,9 +222,10 @@ Sub-agent mode: curate `implement.jsonl` and `check.jsonl` as spec/research mani
 
 [workflow-state:planning-inline]
 Load `trellis-brainstorm`; stay in planning.
-Lightweight: `prd.md` can be enough. Complex: finish `prd.md`, `design.md`, and `implement.md`; ask for review before `task.py start`.
+Lightweight: `prd.md` can be enough. Complex: finish `prd.md`, `design.md`, and `implement.md`; ask for the final plan review once before `task.py start`.
+For approved non-trivial coding, record at kickoff the implementation and primary-review choices, any approved second reviewer for complex tasks, and the operational reviewer fallback; reuse them across stages and resumes.
 Multi-deliverable scope: consider a parent task plus independently verifiable child tasks; dependencies must be written in child artifacts, not implied by tree position.
-Inline mode: skip jsonl curation; Phase 2 reads artifacts/specs via `trellis-before-dev`.
+Inline mode: skip jsonl curation; Phase 2 reads artifacts/specs via `trellis-before-dev`. The final plan approval at step 1.4 authorizes the bounded implementation/testing/review/repair cycle.
 [/workflow-state:planning-inline]
 
 ### Phase 2: Execute
@@ -234,9 +242,13 @@ Inline mode: skip jsonl curation; Phase 2 reads artifacts/specs via `trellis-bef
 Sub-agent dispatch protocol applies to all platforms and all sub-agents, including native Codex `SubagentStart` context injection with child-side pull fallback, class-2 Gemini/Qoder/Copilot/Reasonix/Trae/Grok/Kimi Code, hook-backed ZCode/Snow, and `trellis-research`: every dispatch prompt starts with `Active task: <task path from task.py current>` before role-specific instructions. On Grok Build, use `spawn_subagent` with `subagent_type` set to the Trellis agent name (e.g. `trellis-implement`). On Kimi Code, dispatch the built-in `coder` / `explore` sub-agent with the matching `.kimi-code/skills/trellis-<role>/SKILL.md` instructions.
 
 [workflow-state:in_progress]
-Tools: `trellis-implement` / `trellis-research` are sub-agent types only (Task/Agent tool, NOT Skill; there is no skill by these names). `trellis-update-spec` is a skill. `trellis-check` exists as both; prefer the Agent form when verifying after code changes.
-Flow: implement -> check -> `trellis-update-spec` -> commit (Phase 3.4) -> `/trellis:finish-work`.
-Main-session ownership: the main session may implement, check, and commit directly; dispatch `trellis-implement` / `trellis-check` when the user asks for delegation or when an independent slice or review clearly benefits. Never duplicate in a sub-agent work the main session already did. Sub-agent self-exemption: if already running as `trellis-implement`, do NOT spawn another `trellis-implement` or `trellis-check`; if already running as `trellis-check`, do NOT spawn another `trellis-check` or `trellis-implement`. Dispatch is main session only.
+Tools: `trellis-implement` / `trellis-research` are sub-agent types only (Task/Agent, not Skill). `trellis-update-spec` is a skill. `trellis-check` is self-fixing and non-relay only; on a relay task every 2.2 check, including the final full-scope one, is read-only checklist validation, never a self-fixing spawn.
+Flow: implementation (one writer) -> fresh testing -> fresh review -> in-scope repair within the two-round cap -> final full-scope 2.2 (read-only checklist validation) -> `trellis-update-spec` (3.3) -> commit only through the one-shot 3.4 confirmation -> `/trellis:finish-work`.
+Continuation: the approved final plan authorizes this bounded cycle; routine stage completion is a progress notice, not a wait request. Executors are Claude-native sub-agents (no Channel worker or external-provider CLI). Standalone report-only requests still stop after their report.
+Relay route: one writer implements the approved slice; when it returns and writes are quiescent, snapshot in-scope state (untracked files included) and dispatch a NEW non-forked testing-only agent on the kickoff-recorded implementation selection (no edit/self-fix/install/agent dispatch). Then one fresh read-only reviewer, or two concurrent non-duplicative ones for impact-qualified complex tasks, on that same frozen state; any tester/reviewer write is blocking. Record requested vs exposed identities; unexposed or identical resolution means unverified/degraded diversity, never verified multi-model coverage. Findings return to the sole writer as one consolidated in-scope repair; later writes invalidate evidence. After two logical rounds, stop and escalate — never pick a more agreeable verdict. Nonblocking findings are reported, not fixed.
+Final full-scope 2.2 is read-only checklist validation (details in step 2.2), never a self-fixing spawn, and its findings take the same counted-repair-or-stop path; any write after testing/review forces a new freeze and fresh T/R. Then `trellis-update-spec` (3.3).
+Ownership: only when the relay does not apply may the main session implement/check directly or dispatch `trellis-implement` / the self-fixing `trellis-check` for delegation or a slice review (never on a relay slice or beside its writer); commit only through the 3.4 confirmation. Never duplicate work already done. Self-exemption: a `trellis-implement` must not spawn another `trellis-implement` / `trellis-check`, nor a `trellis-check` another `trellis-check` / `trellis-implement`. Dispatch is main session only; one writer per slice.
+Commit boundary: in-scope repair and checks never authorize Git. Commit only through step 3.4's one-shot confirmation; local merge, push, worktree removal/branch deletion, forced removal and cleanup each need separate explicit coverage in the user's request or confirmation.
 Dispatch prompt starts with `Active task: <task path from task.py current>`. Read context: jsonl entries -> `prd.md` -> `design.md if present` -> `implement.md if present`.
 [/workflow-state:in_progress]
 
@@ -246,8 +258,10 @@ Dispatch prompt starts with `Active task: <task path from task.py current>`. Rea
      instead of dispatching sub-agents. -->
 
 [workflow-state:in_progress-inline]
-Flow: `trellis-before-dev` -> edit -> `trellis-check` -> validation -> `trellis-update-spec` -> commit (Phase 3.4) -> `/trellis:finish-work`.
+Flow: `trellis-before-dev` -> edit -> self-fixing `trellis-check` (non-relay only) -> validation -> final full-scope 2.2 as read-only checklist validation (no self-fixing spawn) -> `trellis-update-spec` (3.3) -> commit only through the one-shot 3.4 confirmation -> `/trellis:finish-work`.
+The approved final initial plan authorizes this bounded cycle; routine stages are progress notices. A self-fixing `trellis-check` is writer-owned quality work for the slice, non-relay only — not NEW independent testing or read-only review, and never a relay final validator. Repair within the central two-round cap, then escalate; do not loop "until green". Any write after testing/review forces a new freeze and fresh verification.
 Do not dispatch implement/check sub-agents in inline mode.
+Git: in-scope repair and checks never authorize commit, local merge, push, worktree removal/branch deletion or cleanup; each needs separate explicit user coverage.
 Read context: `prd.md` -> `design.md if present` -> `implement.md if present`, plus relevant spec/research loaded by skills.
 [/workflow-state:in_progress-inline]
 
@@ -278,6 +292,7 @@ Code committed. Run `/trellis:finish-work`; if dirty, return to Phase 3.4 first.
 3. Phases can roll back (e.g., Execute reveals a prd defect → return to Plan to fix, then re-enter Execute)
 4. Steps tagged `[once]` are skipped if the output already exists; don't re-run
 5. Artifact presence informs the next step; missing `design.md` / `implement.md` is valid for lightweight tasks and incomplete planning for complex tasks.
+6. After the final initial plan approval, routine stages are progress notices; material scope/acceptance changes, denied operations, destructive or outward-facing actions, ownership uncertainty and exhausted repair rounds remain stop conditions.
 
 ### Active Task Routing
 
@@ -286,7 +301,7 @@ When a user request matches one of these intents inside an active task, route fi
 [Claude Code, Cursor, OpenCode, codex-sub-agent, Kiro, Gemini, Qoder, CodeBuddy, Copilot, Droid, Pi, Oh My Pi, ZCode, Snow, Reasonix, Trae, Grok, Kimi Code]
 
 - Planning or unclear requirements -> `trellis-brainstorm`.
-- `in_progress` implementation/check -> implement directly, or dispatch `trellis-implement` / `trellis-check` when delegating.
+- `in_progress` implementation/check -> run the default relay route: dispatch the relay writer for the slice, then fresh testing and fresh read-only review; only where the relay does not apply, implement directly and conditionally dispatch `trellis-implement` / the self-fixing `trellis-check`.
 - Repeated debugging -> `trellis-break-loop`; spec updates -> `trellis-update-spec`.
 
 [/Claude Code, Cursor, OpenCode, codex-sub-agent, Kiro, Gemini, Qoder, CodeBuddy, Copilot, Droid, Pi, Oh My Pi, ZCode, Snow, Reasonix, Trae, Grok, Kimi Code]
@@ -301,9 +316,12 @@ When a user request matches one of these intents inside an active task, route fi
 
 ### Guardrails
 
-- Task creation approval is not implementation approval; implementation waits for `task.py start` after artifact review.
+- Task creation approval is not implementation approval; implementation waits for `task.py start` after the final plan review.
+- The final initial plan approval authorizes the bounded relay cycle; routine stage completion is a progress notice. Default routing and Skill loading are execution-method choices, never write, Git or publication authority.
 - PRD-only is valid for lightweight tasks; complex tasks need `design.md` + `implement.md`.
 - Planning must be persisted to task artifacts; checks must run before reporting completion.
+- One writer per slice; T and R are fresh and read-only; in-scope repair stays within the central two-round cap, then escalation.
+- Commit, local merge, push, worktree removal/branch deletion and cleanup each need explicit user coverage; check success and task completion never supply it.
 
 ### Loading Step Detail
 
@@ -446,13 +464,15 @@ Skip this step. Context is loaded directly by the `trellis-before-dev` skill in 
 
 #### 1.4 Activate task `[required · once]`
 
-After artifact review, flip the task status to `in_progress`:
+This step is the single initial implementation approval for the bounded relay cycle. After artifact review, confirm the user's approval of the final initial plan, then flip the task status to `in_progress`:
 
 ```bash
 python3 ./.trellis/scripts/task.py start <task-dir>
 ```
 
 For lightweight tasks, `prd.md` can be enough. For complex tasks, `prd.md`, `design.md`, and `implement.md` must exist and be reviewed before start. On sub-agent-dispatch platforms, `implement.jsonl` and `check.jsonl` must both have real curated entries before start. Runtime consumers tolerate missing or seed-only manifests for compatibility, but that tolerance is not a planning-ready state.
+
+The approved plan states scope, acceptance criteria, write boundaries, the kickoff-recorded implementation/primary-review choices (plus any approved second reviewer and operational reviewer fallback), and the repair/stop rules. That one approval authorizes implementation → fresh testing → fresh review → in-scope repair within the two-round cap. Do not re-ask at each routine stage.
 
 After this command succeeds, the breadcrumb auto-switches to `[workflow-state:in_progress]`, and the rest of Phase 2 / 3 follows.
 
@@ -463,7 +483,7 @@ If `task.py start` errors with a session-identity message (no context key from h
 | Condition | Required |
 |------|:---:|
 | `prd.md` exists | ✅ |
-| User confirms task should enter implementation | ✅ |
+| User approves the final initial plan, including the kickoff-recorded implementation/review policy and repair/stop rules | ✅ |
 | `task.py start` has been run (status = in_progress) | ✅ |
 | `research/` has artifacts (complex tasks) | recommended |
 | `design.md` exists (complex tasks) | ✅ |
@@ -483,15 +503,17 @@ Goal: turn reviewed planning artifacts into code that passes quality checks.
 
 #### 2.1 Implement `[required · repeatable]`
 
-The main session implements by default and may also commit the result. Dispatch the implement sub-agent when the user asks for delegation, or when an independent, bounded slice clearly benefits from a separate writer — never to duplicate work the main session already did.
+Approved non-trivial coding tasks default to the relay route: one writer implements the approved slice, and the main session owns orchestration, review, acceptance and final decisions. Pure Q&A/report-only work, trivial edits, and work needing continuous main-session interactive judgment keep the non-relay path. The main session may also implement directly when the relay does not apply. Implementers must not commit. Do not duplicate in a sub-agent work the main session already did.
+
+This project's relay executors are Claude-native sub-agents for every task duration; no Channel worker or external-provider CLI is launched. One writer owns each slice; dispatch is main session only.
 
 [Claude Code, Cursor, OpenCode, codex-sub-agent, CodeBuddy, Droid, Pi, ZCode, Snow, Oh My Pi]
 
 Spawn the implement sub-agent:
 
 - **Agent type**: `trellis-implement`
-- **Task description**: Implement the reviewed task artifacts, consulting materials under `{TASK_DIR}/research/`; finish by running project lint and type-check
-- **Dispatch prompt guard**: The prompt MUST start with `Active task: <task path>`, then tell the spawned agent it is already the `trellis-implement` sub-agent and must implement directly, not spawn another `trellis-implement` / `trellis-check`.
+- **Task description**: Implement the reviewed task artifacts, consulting materials under `{TASK_DIR}/research/`; run the planned validations (project lint, type-check, tests). Report exact commands, original exit statuses, scope and NOT RUN items — a bare lint/type-check PASS does not imply tests, coverage or browser validation.
+- **Dispatch prompt guard**: The prompt MUST start with `Active task: <task path>`, then tell the spawned agent it is already the `trellis-implement` sub-agent and must implement directly, not spawn another `trellis-implement` / `trellis-check`, and must not commit.
 
 The platform hook/plugin auto-handles:
 - Reads `implement.jsonl` and injects referenced spec/research files into the agent prompt
@@ -505,8 +527,8 @@ The platform hook/plugin auto-handles:
 Spawn the implement sub-agent:
 
 - **Agent type**: `trellis-implement`
-- **Task description**: Implement the reviewed task artifacts, consulting materials under `{TASK_DIR}/research/`; finish by running project lint and type-check
-- **Dispatch prompt guard**: The prompt MUST start with `Active task: <task path>`, then explicitly say the spawned agent is already `trellis-implement` and must implement directly without spawning another `trellis-implement` / `trellis-check`.
+- **Task description**: Implement the reviewed task artifacts, consulting materials under `{TASK_DIR}/research/`; run the planned validations and report exact commands, original exit statuses, scope and NOT RUN items
+- **Dispatch prompt guard**: The prompt MUST start with `Active task: <task path>`, then explicitly say the spawned agent is already `trellis-implement` and must implement directly without spawning another `trellis-implement` / `trellis-check`, and must not commit.
 
 The pull-based sub-agent definition auto-handles the context load requirement:
 - Resolves the active task with `task.py current --source`, then reads `prd.md`, `design.md` if present, and `implement.md` if present
@@ -519,8 +541,8 @@ The pull-based sub-agent definition auto-handles the context load requirement:
 Spawn the implement sub-agent:
 
 - **Agent type**: `trellis-implement`
-- **Task description**: Implement the reviewed task artifacts, consulting materials under `{TASK_DIR}/research/`; finish by running project lint and type-check
-- **Dispatch prompt guard**: Tell the spawned agent it is already the `trellis-implement` sub-agent and must implement directly, not spawn another `trellis-implement` / `trellis-check`.
+- **Task description**: Implement the reviewed task artifacts, consulting materials under `{TASK_DIR}/research/`; run the planned validations and report exact commands, original exit statuses, scope and NOT RUN items
+- **Dispatch prompt guard**: Tell the spawned agent it is already the `trellis-implement` sub-agent and must implement directly, not spawn another `trellis-implement` / `trellis-check`, and must not commit.
 
 The platform prelude auto-handles the context load requirement:
 - Reads `implement.jsonl` and injects referenced spec/research files into the agent prompt
@@ -534,27 +556,38 @@ The platform prelude auto-handles the context load requirement:
 2. Read `{TASK_DIR}/prd.md`, then `design.md` if present, then `implement.md` if present
 3. Consult materials under `{TASK_DIR}/research/`
 4. Implement the code per reviewed artifacts
-5. Run project lint and type-check
+5. Run the planned validations (project lint, type-check, tests)
 
 [/codex-inline, Kilo, Antigravity, Devin, DeepSeek Harness]
 
 #### 2.2 Quality check `[required · repeatable]`
 
-The main session runs the check directly (project checks + spec/artifact review); dispatch the check sub-agent when delegated or when an independent review of a slice is worth it.
+Quality duties are distinct: implementer self-checks, fresh independent testing, fresh read-only review, and main-session acceptance are not interchangeable. A self-fixing `trellis-check` is writer-owned quality work for its slice and belongs to the non-relay path only — never relabeled as NEW independent testing or read-only review, never spawned on a relay task (including the final full-scope 2.2), and never run beside another writer of the same slice.
+
+On the relay route, every 2.2 — including the final full-scope one before 3.4 — is read-only checklist validation by the main session, not a self-fixing spawn. After the writer returns and writes are quiescent:
+
+- Dispatch a NEW non-forked testing-only agent (generic read-capable agent, testing-only brief) using the kickoff-recorded implementation selection where the host supports it; it must not edit code/tests/expectations, self-fix, install or dispatch agents.
+- Freeze one quiescent, identifiable state first: a plain `git diff` omits untracked in-scope files, so snapshot the in-scope files and git state outside the repository, and run testing and review against that same state. Afterwards confirm the state is unchanged; any tester or reviewer write is blocking and is not silently restored.
+- Record requested and exposed identity for the writer, tester and reviewers (`not exposed` when hidden). When identities are unexposed or resolve identically, report independent sessions with unverified/degraded model diversity; never claim verified multi-model coverage.
+- Every eligible relay task then gets one fresh read-only reviewer; impact-qualified complex tasks get two concurrent non-duplicative perspectives (max two). If the selected reviewer invocation is known to be unsupported/unavailable and its lifecycle is settled (ended or never started), start the recorded operational reviewer fallback, record its identity and the degraded diversity, and do not re-ask the compatibility question. The fallback is never used for a real FAIL verdict, a denial, or exhausted rounds.
 
 [Claude Code, Cursor, OpenCode, codex-sub-agent, Kiro, Gemini, Qoder, CodeBuddy, Copilot, Droid, Pi, Oh My Pi, ZCode, Snow, Reasonix, Trae, Grok, Kimi Code]
 
-Spawn the check sub-agent:
+**On the relay route, none of this block spawns the self-fixing `trellis-check`** — not as testing, not as review, not as the final full-scope validator. Every 2.2 run on a relay task, including the last full-scope one before 3.4, is the main session running the read-only checklist against the frozen state; fresh non-forked T and fresh read-only R are the only verification agents, and blocking findings go back to the sole writer as one counted consolidated repair. After any later write: quiesce, freeze the new identifiable state (untracked in-scope files included), rerun NEW T and the applicable fresh R, and only then proceed.
+
+For non-relay tasks, the main session runs the check directly and **conditionally** dispatches the self-fixing `trellis-check` only when the user asks for delegation or an independent slice review benefits — never beside another writer of the same slice, and within the applicable repair authority:
 
 - **Agent type**: `trellis-check`
-- **Task description**: Review all code changes against specs and task artifacts; fix any findings directly; ensure lint and type-check pass
-- **Dispatch prompt guard**: The prompt MUST start with `Active task: <task path>`, then tell the spawned agent it is already the `trellis-check` sub-agent and must review/fix directly, not spawn another `trellis-check` / `trellis-implement`.
+- **Task description**: Review all code changes against specs and task artifacts; fix any findings directly; ensure the planned lint/type-check/tests pass. Report exact commands, original exit statuses, scope and NOT RUN items — a bare lint/type-check PASS does not imply tests, coverage or browser validation.
+- **Dispatch prompt guard**: The prompt MUST start with `Active task: <task path>`, then tell the spawned agent it is already the `trellis-check` sub-agent and must review/fix directly, not spawn another `trellis-check` / `trellis-implement`, and must not commit.
 
-The check agent's job:
+The self-fixing check agent's job (non-relay, writer-owned, for its slice):
 - Review code changes against specs
 - Review code changes against `prd.md`, `design.md` if present, and `implement.md` if present
 - Auto-fix issues it finds
-- Run lint and typecheck to verify
+- Run the planned lint, typecheck and tests to verify
+
+This self-fixing check is not NEW independent testing or read-only review; on the relay route, fresh T and fresh read-only R cover those duties and no self-fixing check runs.
 
 [/Claude Code, Cursor, OpenCode, codex-sub-agent, Kiro, Gemini, Qoder, CodeBuddy, Copilot, Droid, Pi, Oh My Pi, ZCode, Snow, Reasonix, Trae, Grok, Kimi Code]
 
@@ -565,16 +598,16 @@ Load the `trellis-check` skill and verify the code per its guidance:
 - lint / type-check / tests
 - Cross-layer consistency (when changes span layers)
 
-If issues are found → fix → re-check, until green.
+This self-fixing check is writer-owned quality work for the slice — not NEW independent testing or read-only review. If blocking issues are found, return them as one consolidated in-scope repair to the sole writer; repair stays within the central two logical rounds, then escalate. Do not loop "until green".
 
 [/codex-inline, Kilo, Antigravity, Devin, DeepSeek Harness]
 
-**Final pass (before Phase 3.4 commit)**: the last 2.2 of a task must run full-scope, not just on the latest implement chunk. List all affected packages with `python3 ./.trellis/scripts/get_context.py --mode packages`, then load each package's spec index Quality Check section. This catches cross-layer / multi-package issues a mid-iteration local 2.2 cannot.
+**Final pass (before Phase 3.4 commit)**: the last 2.2 of a task must run full-scope, not just on the latest implement chunk. List all affected packages with `python3 ./.trellis/scripts/get_context.py --mode packages`, then load each package's spec index Quality Check section. This catches cross-layer / multi-package issues a mid-iteration local 2.2 cannot. On a relay task this final pass is read-only checklist validation — no self-fixing spawn; later writes invalidate affected evidence and require a fresh freeze plus NEW T and applicable fresh R on the updated state before proceeding.
 
 #### 2.3 Rollback `[on demand]`
 
 - `check` reveals a prd defect → return to Phase 1, fix `prd.md`, then redo 2.1
-- Implementation went wrong → revert code, redo 2.1
+- Implementation went wrong → keep the isolated diff for recovery, report the failing check, and redo 2.1 through the sole writer. Do not reset, clean, delete or revert unrelated user state, and do not run destructive `git` commands without explicit confirmation.
 - Need more research → research (same as Phase 1.2), write findings into `research/`
 
 ---
@@ -652,10 +685,11 @@ The AI drives a batched commit of this task's code changes so `/finish-work` can
 - Never push to remote in this step.
 - If the user wants different message wording but accepts the file grouping, edit the message and re-confirm once — but if they reject the grouping, exit to manual mode.
 - The batched plan is one prompt; do not prompt per commit.
+- Git authority is operation-specific: this 3.4 confirmation covers only the commits it lists. Local merge, push, worktree removal/branch deletion, forced removal and cleanup each need explicit coverage in the user's request or separate confirmation; checks passing, task completion and relay continuation never supply it.
 
 #### 3.5 Wrap-up reminder
 
-After the above, remind the user they can run `/finish-work` to wrap up (archive the task, record the session).
+After the above, remind the user they can run `/finish-work` to wrap up (archive the task, record the session). Finish-path steps such as local merge, push, worktree removal/branch deletion and cleanup remain separately authorized — do not run them just because the task is complete.
 
 ---
 
