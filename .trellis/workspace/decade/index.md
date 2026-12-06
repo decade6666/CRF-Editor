@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 42
-- **Last Active**: 2026-11-28
+- **Total Sessions**: 43
+- **Last Active**: 2026-12-06
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~1614 | Active |
+| `journal-1.md` | ~1654 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 43 | 2026-12-06 | 中继接线带保留验收与本地交付 | `76e57f7`, `55f0a5c`, `8090ea2` | `docs/relay-autonomy-wiring` |
 | 42 | 2026-11-28 | C3 历史差异与修订说明验收收尾 | `9e5ff63`, `c59402d` | `task/crf-c3` |
 | 41 | 2026-11-28 | 管理员正式留档与冻结渲染验收收尾 | `6a9be80`, `e7e0a3a` | `task/crf-c2` |
 | 40 | 2026-11-20 | 字典快捷新增刷新与会话保护验收收尾 | `95ca293`, `7076d2e` | `docs/codelist-followups-plan` |
