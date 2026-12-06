@@ -1,0 +1,2 @@
+{"file": ".trellis/tasks/12-06-relay-autonomy-wiring/research/source-contract.md", "reason": "Accepted shared relay contract, fingerprint and read-only absolute source paths; project native-only adjustment"}
+{"file": ".trellis/spec/guides/index.md", "reason": "Project guide index; git-and-tooling-conventions.md is itself a target file and is read directly, not injected"}
