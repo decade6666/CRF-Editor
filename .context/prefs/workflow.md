@@ -44,7 +44,8 @@
 
 - Updates are committed directly on `main` (user decision 2026-10-08); PRs and the CI merge gate are no longer part of the normal flow.
 - Commit messages keep the `<type>(<scope>):` prefix and write the description in Chinese (types: feat/fix/refactor/docs/test/chore/perf/ci; identifiers and paths stay ASCII).
-- Code changes are implemented in a dedicated git worktree + task branch, merged locally into `main` after checks pass, then the worktree and the branch are removed.
+- Code changes are implemented in a dedicated git worktree + task branch, merged locally into `main` after checks pass, then the worktree and the branch are removed — each step only with the explicit authorization in the next bullet.
+- Operation-specific authorization: commit, local merge, push, worktree removal/branch deletion, forced removal and cleanup each need explicit coverage in the user's request or separate confirmation. Checks passing, task completion and an approved relay cycle never supply that consent.
 - Changes under `.trellis/` (task archives, journal, spec) get standalone commits and are never mixed with project code commits.
 - Sub-agent work follows the ownership contract in `.trellis/spec/guides/git-and-tooling-conventions.md` §5; external CLIs (Codex / Antigravity) are not part of the default flow.
 

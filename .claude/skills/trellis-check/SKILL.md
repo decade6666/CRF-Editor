@@ -7,6 +7,8 @@ description: "进行综合质量验证：规格符合性、lint、类型检查�
 
 Comprehensive quality verification for recently written code. Combines spec compliance, cross-layer safety, and pre-commit checks.
 
+This is writer-owned self-checking for a slice on the non-relay path. It is **not** NEW independent testing or read-only review: a fresh non-forked testing-only agent and a fresh read-only reviewer cover those duties on the relay route. Never run this self-fixing check beside another writer of the same slice, and never spawn it on a relay task — including the final full-scope 2.2, which is read-only checklist validation; there, blocking findings go back to the sole writer as one counted repair.
+
 ---
 
 ## Step 1: Identify What Changed
@@ -95,4 +97,8 @@ Skip this step if your change is confined to a single layer.
 
 ## Step 6: Report and Fix
 
-Report violations found and fix them directly. Re-run project checks after fixes.
+On the non-relay path, report violations found and fix them directly, then re-run project checks. On the relay route, do not self-fix or spawn a self-fixing check: record findings read-only and return them to the sole writer as one counted consolidated repair (or escalate when no round remains).
+
+Report exact commands, original exit statuses, the changed scope (worktree/revision plus dirty/untracked-state identity), thresholds/baselines, and NOT RUN / BLOCKED / NOT APPLICABLE items. Do not present a bare "Lint: Passed / TypeCheck: Passed" as if tests, coverage or browser validation also passed — state each duty separately.
+
+Repair stays within the central two logical repair rounds for the task. After the cap, stop and escalate with the failing check and evidence; do not loop "until green" or change requirements/acceptance to obtain a pass.

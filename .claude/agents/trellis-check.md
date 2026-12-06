@@ -43,6 +43,8 @@ Supplement the loaded context with:
 
 You have write and edit tools, you can modify code directly.
 
+This is writer-owned self-fixing quality work for the slice. It is **not** NEW independent testing or read-only review; fresh T and fresh R cover those duties. Never run this check beside another writer of the same slice. Repair stays within the central two logical rounds for the task — after that, stop and escalate with the failing check and evidence; do not loop "until green".
+
 ---
 
 ## Workflow
@@ -76,9 +78,9 @@ After finding issues:
 
 ### Step 4: Run Verification
 
-Run project's lint and typecheck commands to verify changes.
+Run the project's lint, typecheck and test commands to verify changes.
 
-If failed, fix issues and re-run.
+If failed, fix issues and re-run — within the central two logical repair rounds, then escalate. Do not present a bare "Lint: Passed / TypeCheck: Passed" as if tests, coverage or browser validation also passed.
 
 ---
 
@@ -103,8 +105,8 @@ If failed, fix issues and re-run.
 
 ### Verification Results
 
-- TypeCheck: Passed
-- Lint: Passed
+- <command> -> pass|fail|not-run - <one line; original exit status, scope>
+- <duty not run> -> NOT RUN - <reason>
 
 ### Summary
 

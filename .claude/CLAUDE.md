@@ -167,9 +167,10 @@ sudo bash deploy/install-service.sh uninstall
 ## Git Workflow
 - **Direct commits to `main` (since 2026-10-08)**: updates are committed directly on `main` — no PR, no CI, and no GitHub Actions (all workflows and the `test_ci_merge_gate.py` contract test were removed 2026-10-08; the repo-root `.gitleaks.toml` was removed the same day, then restored for the local pre-commit gate).
 - Commit messages: `<type>(<scope>): 中文描述` — Conventional Commits prefix with a Chinese description (types: feat/fix/refactor/docs/test/chore/perf/ci; identifiers and paths stay ASCII).
-- Code changes: implement in a dedicated git worktree + task branch → merge locally into `main` after checks pass → remove the worktree and delete the branch.
+- Code changes: implement in a dedicated git worktree + task branch → merge locally into `main` after checks pass → remove the worktree and delete the branch (each merge/removal/deletion step only with the explicit authorization below).
 - `.trellis/` updates (task archives, journal, spec) go into standalone commits, never mixed with project code commits.
 - Sub-agent delegation follows the provider-neutral ownership contract in `.trellis/spec/guides/git-and-tooling-conventions.md` §5; external-CLI collaboration (Codex / Antigravity) remains discontinued.
+- Operation-specific Git/finish authorization: commit, local merge, push, worktree removal/branch deletion, forced removal and cleanup each need explicit coverage in the user's request or separate confirmation. Check success, task completion and an approved relay cycle never supply it.
 - Detail: `.trellis/spec/guides/git-and-tooling-conventions.md`.
 
 ## Change Log

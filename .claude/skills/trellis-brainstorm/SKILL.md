@@ -55,6 +55,22 @@ Use a concise title from the user's request. Use a slug without a date prefix. `
 7. For complex tasks, create or update `design.md` and `implement.md` before implementation starts.
 8. Before final review or `task.py start`, run the PRD convergence pass below.
 
+## Kickoff and the Single Initial Approval
+
+Capture the execution choices once, before any model-using initial analysis or implementation:
+
+- the implementation choice and the primary-review choice for this task;
+- an optional approved second reviewer, used for impact-qualified complex tasks;
+- the operational reviewer fallback, used only when the selected reviewer invocation is known to be unsupported/unavailable and its lifecycle is settled (ended or never started). Record the fallback's identity and the degraded diversity, never re-ask the compatibility question, and never route a real FAIL verdict, a denial, or exhausted rounds to it.
+
+Skip any choice that is already explicit in the user's request or in a recorded approved policy; do not ask twice. Record them in the task's operational record (`relay-state.md`), not in project rules, keeping requested and exposed identity separate (`not exposed` when hidden). When identities are unexposed or resolve identically, report independent sessions with unverified/degraded model diversity rather than claiming verified multi-model coverage. Project rules stay model-neutral — no model names or per-tier dispatch tables.
+
+When the task qualifies as complex by impact (cross-layer contracts, state/concurrency or data migration, sensitive boundaries, compatibility uncertainty, or multiple separable deliverables), run two concurrent read-only initial-analysis perspectives during planning: one on requirements/authority/compatibility, one on implementation boundaries and verification feasibility. This read-only analysis grants no implementation or write authority.
+
+The user's review and approval of the final planning summary is the **single initial implementation approval**. Activated by `task.py start` at workflow step 1.4, it authorizes the bounded cycle: implementation → fresh independent testing → fresh read-only review → in-scope repair within the central two logical repair rounds. Routine stage completion afterward is a progress notice, not a request to wait. Do not ask for a new approval at each routine stage.
+
+Pure Q&A and report-only requests stay report-only; they do not start this cycle.
+
 Do not invent a project-specific product/spec hierarchy. If the repository already has product, domain, or spec docs, use them. If it does not, proceed with the evidence that exists.
 
 ## Question Rules
@@ -168,6 +184,7 @@ Before declaring planning ready:
 - Remaining open questions are genuinely about user intent or scope.
 - Complex tasks have `design.md` and `implement.md`.
 - Sub-agent-dispatch tasks have real curated entries in both `implement.jsonl` and `check.jsonl`; seed-only manifests are not ready.
-- The user has reviewed the final planning artifacts or explicitly approved proceeding.
+- The implementation/primary-review choices (plus any approved second reviewer and operational fallback) are recorded once in the task's operational record.
+- The user has reviewed the final planning summary or explicitly approved proceeding.
 
-Do not start implementation until the user approves or asks for implementation.
+Do not start implementation until the user approves the final plan. That single initial approval is the only per-stage approval for the bounded implementation/testing/review/repair cycle; material scope or acceptance changes, denied operations and exhausted repair rounds remain stop conditions.

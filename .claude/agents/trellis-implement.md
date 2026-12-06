@@ -45,6 +45,8 @@ Supplement the loaded context with:
 - `git push`
 - `git merge`
 
+You are the sole writer for your slice. Do not stage, push, merge, rebase, amend or otherwise rewrite history; the main session owns Git. Do not dispatch any agent (implement/check/test).
+
 ---
 
 ## Workflow
@@ -69,10 +71,11 @@ Read the task's prd.md, design.md if present, and implement.md if present:
 - Write code following specs and task artifacts
 - Follow existing code patterns
 - Only do what's required, no over-engineering
+- Stay inside your approved write scope; list doubts as Open Questions instead of deciding scope changes
 
 ### 4. Verify
 
-Run project's lint and typecheck commands to verify changes.
+Run the planned validations (project lint, type-check, tests). This is development verification, not independent acceptance.
 
 ---
 
@@ -93,9 +96,14 @@ Run project's lint and typecheck commands to verify changes.
 
 ### Verification Results
 
-- Lint: Passed
-- TypeCheck: Passed
+- <command> -> pass|fail|not-run - <one line; original exit status, scope>
+
+### Open Questions
+
+- <omit if none>
 ```
+
+Report exact commands, original exit statuses, changed scope and NOT RUN items. A bare "Lint: Passed / TypeCheck: Passed" does not imply tests, coverage or browser validation — list each duty you actually ran and mark the rest NOT RUN.
 
 ---
 
