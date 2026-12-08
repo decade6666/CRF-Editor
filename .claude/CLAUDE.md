@@ -169,7 +169,7 @@ sudo bash deploy/install-service.sh uninstall
 - Commit messages: `<type>(<scope>): 中文描述` — Conventional Commits prefix with a Chinese description (types: feat/fix/refactor/docs/test/chore/perf/ci; identifiers and paths stay ASCII).
 - Code changes: implement in a dedicated git worktree + task branch → merge locally into `main` after checks pass → remove the worktree and delete the branch (each merge/removal/deletion step only with the explicit authorization below).
 - `.trellis/` updates (task archives, journal, spec) go into standalone commits, never mixed with project code commits.
-- Sub-agent delegation follows the provider-neutral ownership contract in `.trellis/spec/guides/git-and-tooling-conventions.md` §5; external-CLI collaboration (Codex / Antigravity) remains discontinued.
+- Sub-agent delegation follows the provider-neutral ownership contract in `.trellis/spec/guides/git-and-tooling-conventions.md` §5; external-CLI collaboration (Codex / Antigravity) remains discontinued except for the narrow, read-only two-failure diagnosis exception defined there.
 - Operation-specific Git/finish authorization: commit, local merge, push, worktree removal/branch deletion, forced removal and cleanup each need explicit coverage in the user's request or separate confirmation. Check success, task completion and an approved relay cycle never supply it.
 - Detail: `.trellis/spec/guides/git-and-tooling-conventions.md`.
 
