@@ -24,6 +24,7 @@ These guides help you **ask the right questions before coding**.
 | [Code Reuse Thinking Guide](./code-reuse-thinking-guide.md) | Identify patterns and reduce duplication | When you notice repeated patterns |
 | [Cross-Layer Thinking Guide](./cross-layer-thinking-guide.md) | Think through data flow across layers | Features spanning multiple layers |
 | [Cross-Stack Contracts](./cross-stack-contracts.md) | Backend-frontend shared contracts, including formal archives/frozen rendering (§18) and historical differences/revision summaries (§19) | Changing shared constants/fixtures or administrator archive/comparison boundaries |
+| [Stored Data Compatibility](./stored-data-compatibility.md) | Five checks (legacy data, copy/import/restore, uniqueness & case, free-text, rollback) before changing persisted data | Changing writers, schemas, migrations, normalization, copy/import/restore, or uniqueness on stored values |
 | [Git & Tooling Conventions](./git-and-tooling-conventions.md) | Chinese commit messages, direct-to-`main` policy, worktree workflow, sub-agent ownership contract, local pre-commit gate | Committing or merging any update; reviewing frontend changes |
 
 ---
@@ -38,6 +39,16 @@ These guides help you **ask the right questions before coding**.
 - [ ] Updating authentication token structure
 
 → Read [Cross-Stack Contracts](./cross-stack-contracts.md)
+
+### When to Think About Stored Data Compatibility
+
+- [ ] Adding, changing or removing a writer, schema, migration or validation on a stored column
+- [ ] Touching a copy / duplicate / import / snapshot-restore / recycle-bin path
+- [ ] Adding a uniqueness, conflict or candidate-match comparison on stored values
+- [ ] Applying case, trim or encoding normalization at entry or write time
+- [ ] A requirement says "make X uppercase/lowercase/trimmed" or "make X unique"
+
+→ Read [Stored Data Compatibility](./stored-data-compatibility.md)
 
 ### When to Think About Cross-Layer Issues
 

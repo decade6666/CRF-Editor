@@ -83,7 +83,7 @@ cd frontend && npm run build
 cd frontend && npm run lint
 cd frontend && npm run format
 cd backend && python -m pytest
-cd backend && python -m pytest --cov=src --cov=main --cov-report=term-missing:skip-covered   # 覆盖率统计（不设门槛）
+cd backend && python -m pytest --cov=src --cov=main --cov-report=term-missing:skip-covered   # 覆盖率统计：要求 ≥80% 且不得低于本改动前的基线；命令仅统计，不加 --cov-fail-under
 cd backend && python -m ruff format .          # format all backend Python files (version in requirements-dev.txt, config in backend/ruff.toml)
 cd backend && python -m ruff format --check .  # check: exit 1 = reformat needed; other non-zero = runtime/config error
 cd frontend && npm test                    # node --test tests/*.test.js && vitest run
