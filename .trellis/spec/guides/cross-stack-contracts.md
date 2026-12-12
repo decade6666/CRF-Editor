@@ -920,7 +920,7 @@ RecycleBinSizeUnit = {"MB", "GB"}
 1. Age units are canonicalized as `day` / `month` / `year`; size units as `MB` / `GB`.
 2. `month` is exactly 30 days and `year` is exactly 365 days on both stacks; no calendar-month / leap-year logic.
 3. Recycle-bin rows expose `estimated_size_bytes`; the frontend must label it as an estimate (`大小（估算）`).
-4. The size estimate is not the real SQLite-file delta; UX copy and docs must say so.
+4. The size estimate is not the real SQLite-file delta; UX copy and docs must say so. It excludes C6 private quick/protection payloads, reviews, receipts and status; its algorithm/API is unchanged, and quick-history stored bytes are reported separately by §18.
 5. Frontend policy forms must use the canonical values above; only the user-facing labels may be Chinese (`天/月/年`).
 6. The backend tuning constant `ROW_OVERHEAD_BYTES` belongs to the estimate algorithm contract; if it changes materially, docs/tests should be updated together.
 
@@ -1204,11 +1204,19 @@ Tool signatures (all input objects reject unknown keys; the DTO registry defines
 - **Result lookup**: use the same64KiB bounded parser as dispatch, then run database work in `run_in_threadpool`. Revalidate credential/current scope, validate the closed lookup body and the registered tool DTO, require the granted `project_id` and matching path/argument `request_id`, then call `bind_or_reject(..., canonical_input_payload(dto))`. Only the four request-ID local-write/preview tools are eligible; read tools and shared apply are rejected. Never compare raw JSON or trust an adapter-computed digest. Return the original closed envelope (fingerprint at the top level), not today's fingerprint; an absent/non-done record is404 `UNKNOWN_OUTCOME`. Lookup creates no operation/audit rows and performs no edit; the former GET route is unsupported.
 - **Local edits**: reuse field-profile normalization, existing definition/project/OID rules and §15's final horizontal-block guard. A reorder is a complete unique permutation including log rows. Existing-definition binding, new-definition creation and shared-definition mutation are distinct. Newly authored ASCII OIDs uppercase and obey the Saimeisi field cap; unchanged legacy identities keep their compatibility behavior (§10).
 - **Shared proposal**: preview runs the real shared helper/derived effects and final per-instance validation in a savepoint, then rolls back design changes. Persist an immutable semantic diff, complete reference/impact set, base fingerprint, actor/credential/project, contract version, digest and10-minute expiry. Owner approval binds the displayed digest and unchanged baseline; it does not apply. First apply revalidates approval, same issuing credential, actor/project, contract version, expiry, baseline and references; apply/normalize/guard/audit/result commit atomically or all roll back. Duplicate successful apply under a still-valid credential returns the original result/fingerprint, without a second mutation. Explicit nonclearable null is rejected; choice→checkbox may derive codelist removal, but explicitly requesting checkbox+codelist is invalid. Untouched legacy incompatibilities are not silently rewritten.
+- **C6 administrator retirement (outside the Agent wire)**: the S3b-1 step (§18 "C6 S3b-1 Expired-Proposal Retirement") may move a long-expired shared proposal to `approval_state='rejected'`.
+  - **Long-expired.** `expires_at` is NULL or at least 2 h in the past, on this module's naive local expiry clock.
+  - **Row changes.** Only `updated_at` is refreshed; `approved_by`, `approved_at`, status, result, input and digests stay unchanged. The row is kept, so request-ID replay of the preview still returns its original result.
+  - **Audit.** One `AgentAuditEvent` per row: the row's credential/project/operation ids, `actor_user_id` NULL, `tool_name='shared_change.expired_retire'`, `result_code='rejected'`, and the administrator's id and username as scalars in `summary_json`.
+  - **Wording (disclosed).** A retired proposal reads as an ordinary rejection: owner decide answers 409 `APPROVAL_REJECTED` "该提案已被处理", agent apply 409 `APPROVAL_REJECTED` "提案已被属主驳回". The text does not distinguish an administrator retirement; distinct wording is a post-C6 follow-up (C6 S5 board, "Deferred UI Wording"). Owner DTOs and the Agent wire are unchanged.
+- **C6 restore apply (outside the Agent wire)**: the S3b-2b apply (§18 "C6 S3b-2b Restore Apply") changes Agent rows only inside its own restore transaction.
+  - **Retirement.** Exactly the reviewed restore set (the `retirement_clauses()` ids whose count and sorted-id digest the review bound, unexpired rows included) moves to `approval_state='rejected'` through one guarded set UPDATE per 500 ids. Only `updated_at` is refreshed, as in S3b-1. Audit: one `AgentAuditEvent` per row with the row's credential/project/operation ids, `actor_user_id` NULL, `tool_name='shared_change.restore_retire'`, `result_code='rejected'`, and `summary_json` `{admin_id, admin_username, reason: "restore_retire", request_id}`.
+  - **Pointer detachment (restore-only exception).** Same-project `agent_operation.definition_id` values that point at a definition the restore deletes become NULL, with `updated_at` refreshed. Status, approval, result, digests and `after_fingerprint` stay unchanged, so an applied proposal still replays its original result, and a retired one answers 409 `APPROVAL_REJECTED`. Another project's operation pointing at such a definition refuses the restore (500 `RESTORE_APPLY_INVALID`) before any graph DML; the protection snapshot written earlier in the same transaction rolls back with it. The owner list and detail present a NULL `definition_id` as 0. Nothing else may null an Agent pointer.
 - **Wire output**: successful tools return closed `{data, project_fingerprint, warnings}` envelopes generated from `AgentToolSuccess[output_model]`. HTTP domain errors are `{detail, code}`; MCP errors are `isError=true` plus `structuredContent: {error: {message, code}}`, not a fake successful output. Agent responses and handled owner success/validation/domain-error responses use `Cache-Control: no-store`; owner framework422 errors redact input values, and429 preserves `Retry-After`. Proposal list/detail `applied` comes from persisted `after_fingerprint`, never the preview command's internal `status="done"`.
 - **Bounds before commit**:64KiB JSON input,1MiB complete tool result/adapter response,500 form fields,500 complete reference/option items, search limit1–100 (default20), and50,000 design rows per table and cumulatively for fingerprints. Do not truncate an impact/proposal and then approve/apply it; reject an over-limit complete operation. Output DTO/byte validation occurs before committing a write.
 - **Adapter configuration**: required `CRF_AGENT_API_URL` and `CRF_AGENT_TOKEN`; missing/invalid configuration fails before serving tools without printing values. The URL ends in `/api`, contains no embedded credentials/query/fragment, and requires HTTPS except literal `localhost` or a parsed loopback IP; a `127.` DNS prefix is not a loopback check. Fixed same-origin paths, verified TLS, `trust_env=False`, `follow_redirects=False`, bounded streaming responses, no automatic mutation retries. Only a request-ID write/preview timeout triggers at most one fixed POST result lookup with the original tool and arguments; unresolved outcomes keep that identity, while lookup `IDENTITY_REUSED` is a definitive rejection and is re-raised unchanged. Connection failures and HTTP5xx return `BACKEND_UNAVAILABLE` without lookup; retry an uncertain write only with its original identity. Apply timeouts keep the original `change_id`; never regenerate a proposal to guess recovery.
 - **Manifest/SDK boundary**: exactly the ten unique allowlisted names with dict input/output schemas; reject missing, malformed, nonlocal or unresolvable schemas before registration. References (`$ref`/`$dynamicRef`/`$recursiveRef`) are restricted to resolvable `#`/`#/...` targets. Use built-in `Draft202012Validator.check_schema` for both schemas, not just validator construction; no remote metaschema fetch. Keep SDK input validation and explicitly validate successful output before returning `CallToolResult` (the pinned SDK's fast path bypasses its usual output-schema check). Sanitize schema/library errors instead of echoing values or tracebacks.
-- **Export privacy**: `database_export_service.py::AGENT_PRIVATE_TABLES` is stripped child-before-parent from each exported SQLite **copy**, followed by VACUUM. Existing live-source state is untouched; imports/merges/project copies do not ingest/copy credentials, proposals, results or audit rows. Source rollback alone does not revoke a credential; explicit owner revocation remains an operator action.
+- **Export privacy**: `database_export_service.py::AGENT_PRIVATE_TABLES` never enters an exported SQLite file: exports copy only product objects from one read-only source snapshot into a fresh private file, and the shared exclusion registry skips and DENYs these tables (§18 rule 8). Existing live-source state is untouched; imports/merges/project copies do not ingest/copy credentials, proposals, results or audit rows. Source rollback alone does not revoke a credential; explicit owner revocation remains an operator action.
 - **Owner UI**: the `App.vue` settings dialog's current-project row hosts the regular-user 「Agent 授权」 entry (disabled without a selected project, absent for admins) and lazily mounts one sibling `AgentAccessDialog.vue` with a validated numeric project id; settings close, project-id change (switch/delete), logout and session expiry unmount it so in-flight responses die with the instance, while same-id metadata updates keep it open. `ProjectInfoTab.vue` hosts no agent entry. Use `useAgentAccess.js` through `useApi.js` (§3 token/session rules). Raw issued token is memory-only, masked initially, and cleared on close/project change/unmount; stale async responses cannot restore it. Clear selected proposal state on lifecycle changes. Show approval and actual execution separately, preserve stale-failure detail and wrap long digests. Pass `width="min(860px, calc(100vw - 24px))"` through the Element Plus width prop (the implementation binds `dialogWidth`); verify the real `.el-dialog` inline variable/style chain, not an unmatched scoped descendant selector.
 
 #### 4. Validation & Error Matrix
@@ -1245,7 +1253,7 @@ Tool signatures (all input objects reject unknown keys; the DTO registry defines
 - Backend `test_agent_access.py`, `test_agent_tools_read.py`, `test_agent_tools_edit.py`, `test_agent_shared_changes.py`: realm/scope/current-state denial; complete read/impact; explicit-null identities; exact replay; physical rollback; savepoint preview; derived semantic/instance effects; digest/expiry/version/reference/stale enforcement; actual executed status and no-store/429 validation/error paths.
 - Lookup regressions in `test_agent_tools_edit.py`: POST preserves the original envelope; different tool/input →409 `IDENTITY_REUSED` with unchanged operation count/fingerprint; body/DTO/path/scope validation; legacy GET →405. `test_operation_lookup_rejects_malformed_json` exercises the real parser→HTTPException→422/no-store path; `test_operation_lookup_logs_unexpected_failure_without_exposing_details` injects only a scoped database-connection failure and asserts generic500/no-store plus exactly one server exception log. Do not mock the handler/error formatter or leave the connection patched after the test.
 - Read/edit regressions: form detail rejects foreign codelist and unit links with422 and no foreign names/codes; the generic409 maps to `CONFLICT` while explicit `STALE_STATE` survives; duplicate/cross-form/inline-splitting reorder cases assert400, original order and no operation row.
-- `test_agent_access_concurrency.py`: real SQLite read/write ordering and `BEGIN IMMEDIATE` before authorization; concurrent stale or duplicate writes cannot both commit conflicting effects. `test_agent_access_exports.py`: all export forms strip private schema/data and vacuum the copy, live source unchanged, imports/copies do not propagate agent state. `test_agent_authoring_contract.py`: frontend authoring rules and backend registry/normalization agree; maintain existing profile/ordering/inline-guard/isolation regressions.
+- `test_agent_access_concurrency.py`: real SQLite read/write ordering and `BEGIN IMMEDIATE` before authorization; concurrent stale or duplicate writes cannot both commit conflicting effects. `test_agent_access_exports.py`: all export forms carry no private schema/data, live source unchanged, imports/copies do not propagate agent state. `test_agent_authoring_contract.py`: frontend authoring rules and backend registry/normalization agree; maintain existing profile/ordering/inline-guard/isolation regressions.
 - Adapter `test_config.py`, `test_client.py`, `test_server.py`: URL/TLS/no redirects, local-vs-remote refs, missing/duplicate tools, malformed input **and** output schemas (including nested invalid keywords), redacted diagnostics, explicit output validation, bounded streams and same-identity unknown-outcome recovery. `test_stdio_e2e.py` must run a real disposable backend + real adapter subprocess + official SDK `ClientSession`, with `BACKEND_PY` set; an SDK import alone is not E2E.
 - Frontend `agentAccessWiring.test.js`, component `AgentAccessDialog.spec.js` / `AppAgentAccess.spec.js` / `ProjectInfoAgentAccess.spec.js`: real API/Element Plus mounting, lazy settings entry, parent visibility round trip, host unmount on settings close/project switch/delete/logout/session expiry, old host stays entry-free, token clear/reopen/project race/unmount, pending/approved/rejected/applied labels, digest-bound decisions, stale failures, long content and width-prop→real-dialog-style linkage. Happy-dom/source assertions do not prove browser geometry.
 - Real disposable browser: owner issue/revoke and preview→approve/reject→apply/readback/replay, stale project-date rejection, close/reopen/keyboard focus, long digest wrapping and light/dark390px controls reachable (dialog366px);1280px desktop remains860px. Scroll wide tables inside their bounded container; do not confuse source tests with touch-gesture evidence. Never use production config/database/accounts or systemd8888 for acceptance.
@@ -1329,7 +1337,7 @@ The full tag is one quoted value, length≤160, positive project id, lowercase h
 - Coherent reads: project detail, visits, visit-form matrix, forms, field definitions, form fields, form/definition references, both batch-reference POST reads, codelists (with options) and units. GET `/projects` stays untagged: one tag cannot describe several projects. POST reference reads do not require If-Match or invalidate state. Core multi-read editable projections still require identical full tags and bounded re-read failure preserves input. Management commands combining projections require matching project/incarnation, not equal revision counters; every body/tag pair must nevertheless originate in one response.
 - Triggers cover `project`, `form`, `field_definition`, `form_field`, legacy `field`, `codelist`, `codelist_option`, `unit`, `visit`, `visit_form`, old/new membership and referenced parent project scopes; BEFORE DELETE retains cascade parent lookup. Timestamp-only/exact same-value updates, owner/recycle/auth and private bookkeeping do not invalidate. Two-phase reorders may advance more than once even if their final order is unchanged. Agent simulated design mutations in rolled-back savepoints also roll back revision effects; approval/credential/result/audit-only work does not advance state. Agent wire/fingerprint/replay ordering/caps are unchanged.
 - `init_db()` conservatively advances existing counters before suspending triggers for canonical upgrades/normalization, then installs idempotently at the end. Form-field rebuild removes/reinstalls fixed triggers in its transaction; do not leave other tables' triggers pointing at a temporarily absent table. Existing-project initialization never resets counters; hard-deleted/recreated project IDs get a new incarnation.
-- All three product DB export variants strip the fixed revision triggers from the COPY before dropping `project_design_state`, pruning or VACUUM. Never alter the live source. Explicit graph import/merge/clone ignores source online state/schema and creates fresh target state; external templates remain query-only, migration-free and compatible without this table. Administrator full-system backup/recovery is a separate future boundary, not this stripping helper.
+- All three product DB export variants never copy the fixed revision triggers or `project_design_state`: the product-only copy (§18 rule 8) skips and DENYs them before any pruning/VACUUM. Never alter the live source. Explicit graph import/merge/clone ignores source online state/schema and creates fresh target state; external templates remain query-only, migration-free and compatible without this table. Administrator full-system backup/recovery is a separate future boundary, not this product-export exclusion.
 - Source-only template/Word imports are exempt from browser If-Match, not from transactional target resolution. Before the first target-library cache SELECT, use the existing Session connection: when `conn.connection.driver_connection.in_transaction` is false, execute physical `BEGIN IMMEDIATE`; SQLAlchemy logical begin alone is insufficient. Keep target resolution and imported DML in that caller-owned transaction. Reuse an existing physical caller transaction without nested BEGIN, service commit/rollback/savepoint, admission-time flush, expire/expunge/refresh or retry; retain existing business flush calls. A flushed caller writer already owns admission, but an explicit DEFERRED read snapshot is not necessarily a writer: if another WAL connection has committed, its write upgrade must fail without partial/misbound import and leave rollback to the caller. Existing admission-time auth/owner checks are unchanged, not newly lock-internal.
 - Word `parse_full` runs once before admission; keep the empty-selection return outside. After admission and before target caches, column-select current `Project.db_type` rather than reuse the cached Project object. A missing project or changed effective `allows_multiselect` policy raises `ValueError("目标项目设置已变化，本次未导入任何内容；请重新上传并预览后再导入")`; retain existing HTTP400 `导入失败: …` and `finally` upload cleanup, requiring explicit reupload. Never reparse under the writer or auto-retry. Template path/schema probes and source-session opening stay outside; subsequent template-source reads may hold the database-wide writer as explicitly accepted. Other saves can wait up to existing `busy_timeout=5000` and fail; this is NOT a five-second bound on import lock duration. Busy admission retains existing generic500 handling with no imported writes; production/max-size lock timing is unmeasured.
 - Management seed ownership (`designWriteSeed.js`): clone paired response data and bind its complete tag as a non-enumerable local Symbol; it never enters JSON/request DTOs. Freeze the actual editor/card/selected row or collection/source object at opening, capture selection before confirmation and capture drag/ordinal context at start, not drop/commit. Parent-list refresh, a409 followed by refresh, or a same-id replacement cannot relabel the old buffer. Missing/mixed identity refuses locally without mutation; only explicit reload/reopen of actual fresh data replaces authority. Use seeded visit and form objects together for relation commands; never look up a newly labeled row by an old selected id at submission. Seed shared dictionary edit from the opening prop and whole-form copy from its displayed forms snapshot; create-mode exemptions must not advance unrelated drafts.
@@ -1352,7 +1360,11 @@ The full tag is one quoted value, length≤160, positive project id, lowercase h
 - Queued aCRF drags carry their own project/baseline and are flushed once on form/project switch, dialog close or unmount (`detached` writes); conflict review is offered only while the host still shows that form, otherwise the write is refused (`DETACHED_STALE`) with a message. Discarding in review or any non-conflict failure keeps the pre-C4 toast + reload of the saved position; nothing is retried automatically.
 - The conflict dialog cancel label states what happens: editors `保留我的输入`; drag/reorder hosts `放弃本次拖动` / `放弃本次排序` (their local order/position is restored from the saved state). Closing the dialog (`close`) is a cancellation, never an error toast.
 - Minimal compound undo reuses binding-profile: `definition_operation.update_shared` + `binding.keep` + `instance.delete`; target must equal original binding. Reject creation/changed-binding combinations. Restore and delete/compact are atomic; a restored preexisting definition (including an unplaced label) survives unless explicit original-binding `cleanup_definition_id` applies. Plain `none + delete` retains normal orphan-label cleanup. No generic replay DSL or Agent force flag.
-- C6 handoff (required future caller, not implemented by RWG): choose exclusive `project_history_removal` admission at the route, never nest it inside an already-held shared archive lease; discard preflight state and reauthorize current admin in a fresh physical IMMEDIATE transaction. Current full-revision/review binding, actual protected pre-state, graph replacement/validation, private proposal treatment and receipt must share that transaction. Preserve the Project row and counter monotonicity; never restore online state from the snapshot. Call `rotate_project_design_identity(session, project_id)` after final validation and before the one commit, even for empty/no-op replacement. The helper atomically mints a fresh incarnation and increments the existing counter exactly once; triggers may additionally increment for graph DML. Rollback restores both graph and online state. Counter-only `invalidate_project_design` is NOT replacement safety. History/status/review bookkeeping calls neither primitive. Return the new complete tag only in the committed C6 receipt; caches/history change only after accepted success. Management-first invalidates an earlier full C6 review; rotation-first rejects old management seeds. The unconditional helper alone is not a review check. C8 DB rewind additionally needs external auth/recovery generation; no system restore is implemented here.
+- C6 handoff (the caller is C6 restore apply, §18 "C6 S3b-2b Restore Apply"; RWG itself implements no caller): choose exclusive `project_history_removal` admission at the route, never nest it inside an already-held shared archive lease; discard preflight state and reauthorize current admin in a fresh physical IMMEDIATE transaction. Current full-revision/review binding, actual protected pre-state, graph replacement/validation, private proposal treatment and receipt must share that transaction. Preserve the Project row and counter monotonicity; never restore online state from the snapshot. Call `rotate_project_design_identity(session, project_id)` after final validation and before the one commit, even for empty/no-op replacement. The helper atomically mints a fresh incarnation and increments the existing counter exactly once; triggers may additionally increment for graph DML. Rollback restores both graph and online state. Counter-only `invalidate_project_design` is NOT replacement safety. History/status/review bookkeeping calls neither primitive. Return the new complete tag only in the committed C6 receipt; caches/history change only after accepted success. Management-first invalidates an earlier full C6 review; rotation-first rejects old management seeds. The unconditional helper alone is not a review check. C8 DB rewind additionally needs external auth/recovery generation; no system restore is implemented here.
+- C6 trigger suspension (S3b-2b, §18 "C6 S3b-2b Restore Apply"): the restore apply is the only caller outside `init_db` that may drop the fixed triggers.
+  - Inside its one `BEGIN IMMEDIATE`, after every pre-DML check, `suspend_design_triggers(conn)` drops all 30 with a plain `DROP TRIGGER` (no `IF EXISTS`), so a missing trigger fails and rolls back.
+  - After the graph proof, `reinstall_design_triggers(conn)` restores them, and the byte-exact inventory must give the reviewed contract digest again (else 500 `RESTORE_SCHEMA_UNSUPPORTED`). Only then does it call `rotate_project_design_identity`.
+  - Graph DML therefore never advances the counter: a committed restore leaves a fresh incarnation and exactly revision+1, even for a no-op graph. Every failure rolls back the DDL together with the graph.
 - Compatibility: old clients missing state fail428 on nineteen core and26 identity writers, not a silent bypass; there is no accept-missing window. Inventory external callers and ship paired backend/frontend/dist/desktop artifacts before separately authorized rollout. New code/tests do not authorize a main build, service restart, deployment or real-project rotation. Code-only rollback does not retain these protections; never reset counters/incarnations to revive old pages or drop online/private state without separately authorized recoverable protection.
 
 #### 4. Validation & Error Matrix
@@ -1443,7 +1455,7 @@ if not conn.connection.driver_connection.in_transaction:
 # Existing stale read snapshots fail write upgrade; caller owns commit/rollback.
 
 # Wrong for replacement: only advance the counter, or copy online state from history.
-# Correct future C6 caller: exclusive admission, current admin/full reviewed tag,
+# Correct C6 caller (§18 C6 S3b-2b restore apply): exclusive admission, current admin/full reviewed tag,
 # protected pre-state + validated graph/proposal/receipt in one IMMEDIATE transaction.
 rotate_project_design_identity(session, project_id)
 # The caller commits once; this primitive alone is not a review/restore engine.
@@ -1506,10 +1518,10 @@ Any change to persisted-design capture/codec, formal original generation, archiv
 - `design_snapshot_service.py`: `capture_project_design(Session, project_id) -> FrozenProjectDesign(payload_json, content_hash)`, `decode_project_design(payload_json)`, `assert_formal_renderable(snapshot)`, `describe_history(kind, origin, storage_source, artifact_kinds=())`.
 - `frozen_render_service.py`: `freeze_render_input(design, column_widths=None, logo=None) -> FrozenRenderInput`; `render_frozen_pair(inputs, output_directory, *, bake_toc=True) -> tuple[OriginalArtifact, OriginalArtifact]`; fixed artifact kinds `ecrf|acrf`, fields `kind/byte_count/sha256`. The in-process engine/materializer is disposable rendering, never a live restore/import entry.
 - Internal adapters: `ExportService(session, *, logo_resolver=None, document_saver=None)` keeps ordinary defaults; C2 supplies the bounded saver for both initial and TOC-update saves. `frozen_render_windows.py` owns `worker_standard_streams()` and the lazy `windows_worker_process(command, *, cwd, env)` factory. Its `frozen_render_windows_process.py` context manager owns creation-time JOB_LIST/HANDLE_LIST binding, returned-thread resume, bounded communication and native teardown. The old `windows_worker_job(process)` is isolated post-create prototype code, never a production launch path. These adapters are not public commands, storage/auth schemes or a platform-support declaration.
-- Private online tables: `design_baseline` (completed immutable payload/provenance/layout/hashes/storage identity), `design_baseline_artifact` (two fixed-kind deferred-FK indexes), `design_baseline_capture` (unique project/actor/request binding, input digest, pending/failed/completed/deleted state). `init_db()` installs guards via `initialize_design_baselines`; external/import render contexts never do. `HISTORY_PRIVATE_TABLES` is the product-export stripping inventory.
+- Private online tables: `design_baseline` (completed immutable payload/provenance/layout/hashes/storage identity), `design_baseline_artifact` (two fixed-kind deferred-FK indexes), `design_baseline_capture` (unique project/actor/request binding, input digest, pending/failed/completed/deleted state). `init_db()` installs guards via `initialize_design_baselines`; external/import render contexts never do. `HISTORY_PRIVATE_TABLES` belongs to the product-export exclusion registry.
 - Browser routes under `/api/admin/projects/{project_id}/design-baselines`: `GET|POST /`; `GET /capture-context`; `GET /requests/{request_id}`; `GET|DELETE /{baseline_id}`; `GET /{baseline_id}/originals/{kind}`. Project selection uses `GET /api/admin/design-baseline-projects`.
 - `POST` closed body: `{request_id: lowerHex32, label: string(1..100), remark?: string(0..2000), column_widths?: object, retry?: strictBoolean}` plus exact `If-Match` from capture-context. `DELETE` closed body: `{confirm_pair_loss: true}` with literal boolean validation, not numeric1/string truthiness. Lists use `limit=20` default/max100 and nonnegative offset (project selector explicitly requests100).
-- Frontend: lazy `DesignBaselinesView` in App's admin KeepAlive; `useDesignBaselines(active)` owns each host's state/tickets; `DesignBaselinePreview` delegates to the shared Word preview and pure frozen-graph adapters. `api.getOriginal(url)` uses the existing authenticated GET boundary and returns `{blob, sha256}` without cache. `api.del(url, {data, withResponse:true})` is opt-in JSON deletion; legacy deletion return/request semantics stay unchanged.
+- Frontend: lazy `DesignBaselinesView` in App's admin KeepAlive; `useDesignBaselines(active)` owns each host's formal/quick list/detail state and tickets; `DesignBaselinePreview` delegates to the shared Word preview and pure frozen-graph adapters. `api.getOriginal(url)` uses the existing authenticated GET boundary and returns `{blob, sha256}` without cache. `api.del(url, {data, withResponse:true})` is opt-in JSON deletion; legacy deletion return/request semantics stay unchanged.
 
 #### 3. Contracts
 
@@ -1522,11 +1534,11 @@ Any change to persisted-design capture/codec, formal original generation, archiv
 5. Bind request ID to project, current actor and canonical label/remark/layout/source revision. Identical completed replay returns the same record even after design edits; changed input conflicts. Pending/failed work requires explicit retry; active same-request work refuses overlap. Deleted identities remain tombstoned, never recreate. A lost/unknown commit outcome retains possibly committed files and requires status lookup, not automatic retry or guessed cleanup.
 6. Downloads use retained bytes with exact indexed size/SHA-256 and safe fixed filenames; missing/corrupt/shared/linked files fail instead of rendering replacements. All dedicated route successes and handled errors are no-store; no raw paths, request values, tokens or private file identity in public DTOs. Immutable creation timestamps use naive UTC persisted values and explicit `Z` response strings, without changing existing recycle timestamp semantics.
 7. Optional `CRF_STORAGE_DESIGN_HISTORY_PATH` (or `storage.design_history_path`) defaults to database-parent/design_history. Keep it private and separate from DB, uploads and public/static assets. Implemented overlap checks cover DB ancestry, uploads, repository frontend/assets/backend uploads and `CRF_STATIC_DIR`; links are refused. Operators must keep it outside transient-resource and future package roots. Opaque server keys, private staging and atomic move precede DB completion. Explicit cleanup pins **every ancestor** from root with non-following directory handles before relative unlink; checking lstat then opening a full path is insufficient. Preserve unknown/shared files and observable post-commit orphans; never sweep manual history. Unsupported safe-unlink platforms retain/warn.
-8. Product full/user/project exports strip history/capture/artifact tables and their triggers on the copy before VACUUM; imports/merge/clone never inherit them, source unchanged. Faithful future C7 DB/files sets use a separate inclusion boundary. Recycle retains local history; both final-purge callers hold `reserve_project_history_purge` across DB delete/commit and explicit local cleanup. Active history readers/captures or artifact leases block removal. Logo cleanup still uses its existing helper. Package-owned independent copies are not live-history purge targets.
-9. Capability `data_only|formal_pair`, origin `manual|scheduled|restore_protection`, and storage source `live_history|full_set` are independent. `describe_history` only reports originals for an actual complete pair. The current online model/API produces manual/live formal pairs; pure readers support synthetic data-only/full-set contracts for later children, not a claimed C6/C7 producer.
+8. Product full/user/project exports copy only product objects; no whole-DB backup, and private tables are never created, copied or dropped. A fresh private temp DB attaches the source `mode=ro`, reads `src.sqlite_master` first inside one transaction to pin one snapshot, mirrors page_size/auto_vacuum/user_version/application_id/WAL, then recreates tables → explicit indexes → same-name row copies → `sqlite_sequence` alignment → triggers/views in VACUUM order; user/project then prune and VACUUM that copy. One ASCII-case-folded registry (`AGENT_PRIVATE_TABLES`, `HISTORY_PRIVATE_TABLES`, `project_design_state`, fixed revision trigger names) is skipped by the planner and DENYed by the authorizer. SQLite's whole-table transfer copy can skip the source READ check and authorize only the target INSERT, so every copy statement keeps one name for source and target. Unsupported objects (virtual/unknown `sqlite_%` tables, non-DDL rows) fail closed with 400 `EXPORT_SCHEMA_INCOMPATIBLE`; an unattachable source returns a sanitized 500; every failure removes the temp file and journals. Known limitations accepted by the human (H1, 2026-12-02): `sqlite_stat*` tables from a manual `ANALYZE`/`PRAGMA optimize` are such unsupported objects (400 until dropped); a Windows UNC source (URI authority) or a generated-column table that needs SQLite's fallback copy returns a generic 500. For supported schemas, output stays logically equal to the former backup→strip→VACUUM result (case-variant private tables are now also excluded); imports/merge/clone never inherit history, source content unchanged. Faithful future C7 DB/files sets use a separate inclusion boundary. Recycle retains local history; both final-purge callers hold `reserve_project_history_purge` across DB delete/commit and explicit local cleanup. Active history readers/captures or artifact leases block removal. Logo cleanup still uses its existing helper. Package-owned independent copies are not live-history purge targets.
+9. Capability `data_only|formal_pair`, origin `manual|scheduled|restore_protection`, and storage source `live_history|full_set` are independent. `describe_history` only reports originals for an actual complete pair. C2 produces manual/live formal pairs; the additive C6 S1b read extension below composes persisted formal/quick records without producing any history. S4a-1 exposes both kinds in the list and read-only quick details; comparison selection stayed formal-only until S4b-2, which admits both kinds (mixed pairs on the composed endpoint, Word report formal-only; host contracts below). Pure full-set readers are a C7 handoff, not a claimed producer.
 10. Host callbacks require uninterrupted project/lifetime/auth generation; deactivation/logout/session loss/disposal discards late results and follow-up reads/downloads. Confirmed deletion rechecks the original scope after the dialog resolves. Uncertain creation preserves the original request payload/id for explicit status/retry; no implicit revision refresh/review overwrite. Unrelated theme storage events do not discard creation input. Keep the shared `normalFillChars(index, group, scope)` callback shape and full-size paper inside this host's scroll viewport. Mirror current Word form ordering (`NULL` compares as999999, not0) and option NULL-last ordering without rewriting persisted values. Ordinary editor/export workflows remain unchanged.
 
-**Future C6 exclusive admission:** RWG adds an internal rotate+advance primitive, not a restore producer. A C6 replacement route must choose `project_history_removal` exclusion before its authoritative transaction; shared `archive_scope` access alone is insufficient, and removal must not be nested inside an already-held shared lease. Discard preflight state, reauthorize current admin/active project/full reviewed revision after admission, and hold exclusion through the one graph/protection/proposal/receipt/rotation commit. Do not call purge or cleanup merely to obtain exclusion. Existing C2 publication incarnation checks remain defense in depth: a synthetic bypassed-overlap must fail truthfully with `BASELINE_PROJECT_CHANGED`, without a completed row, leaked lease or staged-file-success claim. Full C6 graph replacement and real recovery acceptance remain separate work.
+**C6 exclusive admission (implemented by "C6 S3b-2b Restore Apply" below):** RWG adds an internal rotate+advance primitive, not a restore producer. A C6 replacement route must choose `project_history_removal` exclusion before its authoritative transaction; shared `archive_scope` access alone is insufficient, and removal must not be nested inside an already-held shared lease. Discard preflight state, reauthorize current admin/active project/full reviewed revision after admission, and hold exclusion through the one graph/protection/proposal/receipt/rotation commit. Do not call purge or cleanup merely to obtain exclusion. Existing C2 publication incarnation checks remain defense in depth: a synthetic bypassed-overlap must fail truthfully with `BASELINE_PROJECT_CHANGED`, without a completed row, leaked lease or staged-file-success claim. Full C6 graph replacement is "C6 S3b-2b Restore Apply"; real recovery acceptance remains separate work (C5).
 
 Approved finite safety budgets, not capacity guarantees: request256KiB;4096 cumulative explicit width entries;50000 cumulative design rows;32MiB canonical UTF8;5MiB Logo;64MiB/DOCX,128MiB pair,256MiB expanded validation/DOCX;300-second pair deadline, one admitted render per application process;1GiB staging-volume free preflight. Exceeding a budget never truncates a supposedly complete pair or evicts history. Deployment remains single process/instance.
 
@@ -1560,7 +1572,7 @@ Main's native synthetic checks cover creation failure, pre-/post-resume parent l
 
 - Good: admin captures another-owned project's persisted revision, owner edits during rendering, original pair still contains only captured design/layout/Logo; exact saved downloads remain unchanged.
 - Base: no overrides/Logo uses server automatic layout; ordinary export creates no history; recycled project keeps originals until final purge.
-- Bad: read the live DB/Logo separately for each file; label incomplete staging as complete; replace missing originals by rendering; reuse an old deleted request; apply product stripping to a faithful C7 backup; unlink through a checked-but-replaced ancestor.
+- Bad: read the live DB/Logo separately for each file; label incomplete staging as complete; replace missing originals by rendering; reuse an old deleted request; apply the product-export exclusion to a faithful C7 backup; unlink through a checked-but-replaced ancestor.
 
 #### 6. Tests Required — Assertion Points
 
@@ -1570,8 +1582,8 @@ Main's native synthetic checks cover creation failure, pre-/post-resume parent l
 - `test_frozen_render_windows_process.py`: creation-time attributes/fixed-width process ABI, three-handle allowlist/no job inheritance, returned-thread ownership, unsupported/setup failure without fallback, bounded input/output and cleanup, partial/adoption/late pipe errors, first/second Thread.start failure without joining unstarted threads, and exit/wait failures. Actual native pre-resume parent loss and an unchanged console=False package are separate gates with main-owned runtime evidence; statement coverage cannot replace them.
 - `test_design_baseline_models.py` / `test_design_baseline_storage.py`: paired deferred parent insert, immutable metadata/index, tombstone binding/no revision change; exact bytes/links/leases, directory **and ancestor** replacement, disk refusal/cleanup failure.
 - `test_design_baselines.py`: current admin/Agent/owner/resource checks, physical BEGIN-before-auth, real pair/download, stale/missing revision, replay/conflict/deletion, render-time role/auth/lifecycle changes, commit faults/explicit retry and frozen Logo. Fresh file-backed WAL connections must also cover delete-before-read-admission→404, admission-gap role/auth-version/recycle changes→403/401/404, admitted-read deletion→409 with exact bytes, and unauthorized busy-project requests→401/403 without leaked leases.
-- `test_design_baseline_exchange.py` / `test_design_baseline_purge.py`: all product exports strip/VACUUM without source mutation; faithful copy includes; import/merge/clone exclude; recycle retention, both callers commit-before-unlink/rollback/active protection and sealed-copy independence.
-- Frontend `designBaselinePreview.test.js` / `useApiOriginals.test.js`, mounted `DesignBaselinesView.spec.js` / `DesignBaselinePreview.spec.js` / `AppDesignBaselines.spec.js`: shared-safe readonly rendering, preserved nullable ordering, independent manual widths and callback signatures, narrow-screen paper scrolling, no designer storage, original checksums/download URL cleanup, no automatic retries, uncertain lookup, explicit whole-pair warning/cancel, late project/session/deactivation/disposal responses and admin-only navigation.
+- `test_design_baseline_exchange.py` / `test_design_baseline_purge.py`: all product exports exclude history with no residual bytes or source mutation; faithful copy includes; import/merge/clone exclude; recycle retention, both callers commit-before-unlink/rollback/active protection and sealed-copy independence. `test_database_export_product_copy.py`: no whole-DB backup, private operand or DROP; logical equality with a frozen legacy backup→strip→VACUUM oracle (WAL production and rollback legacy shapes × full/user/project); one pinned snapshot with an unblocked concurrent WAL writer; temp/journal cleanup on every failure; sanitized missing source; import parity with fresh online state; registry/plan/DENY units and fail-closed unsupported objects.
+- Frontend `designBaselinePreview.test.js` / `useApiOriginals.test.js`, mounted `DesignBaselinesView.spec.js` / `DesignBaselinePreview.spec.js` / `AppDesignBaselines.spec.js`: composed grouping/counts, strict project/kind/quick-detail identity, no quick mutation/original actions, shared-safe readonly rendering, preserved nullable ordering, independent manual widths and callback signatures, narrow-screen paper scrolling, no designer storage, original checksums/download URL cleanup, no automatic retries, uncertain lookup, explicit whole-pair warning/cancel, late project/session/deactivation/disposal responses and admin-only navigation.
 - Full same-configuration backend/frontend coverage must remain >=80% and nondecreasing against the recorded raw baseline. Preserve runner/clock/warning gates. Authenticated desktop/narrow/subpath browser, real Word visual and packaged Windows checks are separate evidence, never inferred from source/component/API tests.
 
 #### 7. Wrong vs Correct
@@ -1595,6 +1607,1487 @@ with reserve_project_history_purge(session, project_id, config) as files:
         delete_file(PROJECT_NAMESPACE, logo)
 ```
 
+#### C6 H1 Accounting Boundary
+
+H1 adds online-only `design_quick_safety_state` and four usage/count projections on project status, maintained with snapshot mutations and audited at online startup; product exchange excludes this fifth quick-private table and faithful images retain it. The executable schema/migration/guard/error/test contract lives in [backend database guidelines, C6 H1](../backend/database-guidelines.md#scenario-c6-h1-private-usage-accounting). H1 alone adds accounting only. **H2 (implemented, not independently deployable)** publishes strict positive paired budgets through `GET/PUT /api/admin/quick-history/safety` and turns NULL/broken accounting into a pause of new automatic capture, automatic retention and new restores, with exact stored-byte/physical-reserve admission in the final writers, schema-compatible pause reporting, a truthful cleanup preview, replay-first restore admission and the human-approved independent retention pass on a valid configured quota/reserve pause. Public S1b/S2/S3/S4 capture/read/preview signatures stay unchanged; the only new surface is the global safety GET/PUT and its `QuickHistorySafetyView`/`QuickHistorySafetyUpdate` DTOs. Neither H1 nor H2 deploys independently. Later H3 purge/pre-cleanup thresholds and H4 admission priority remain separately approved/measured work; pre-H1 baseline results do not prove new guard/startup cost.
+
+#### C6 S1b Read Extension
+
+##### 1. Scope / Trigger
+
+S1b-1 adds current-admin reads over existing formal/quick history, metadata status and file-only policy defaults; S1b-2 adds a project cleanup-preview GET and pure retention projection; S1b-3 adds file-policy publication; S1b-4 adds explicit single quick-history deletion. None creates snapshots/review pins, executes automatic cleanup, schedules, restores or reports. The separate S4a-1 host below consumes accepted reads without enabling the remaining APIs. Preserve S1a schema/codec/guards, ordinary owner/Agent realm, original C2/C3 endpoints and unsatisfied pre-S2 F2 gate. Synchronize this subsection, config/reader/retention/deletion/DTO/router, tests and docs. The historical Read Extension heading remains stable for links; it no longer means all S1b endpoints are GETs.
+
+##### 2. Signatures
+
+- Existing `routers/design_baselines.py`: GET `/api/admin/projects/{project_id}/design-history`, `/{record_id}` and `/comparison`; global GET `/api/admin/quick-history/status` and `/policy`. No new router module or writer classification. S1b-2 GET `/api/admin/projects/{project_id}/quick-history/cleanup-preview` uses the same project scope and accepts no query/policy override; `QuickCleanupPreview` is its closed response.
+- `design_quick_reader.py`: `ComposedHistoryReader(scope).list(limit,offset)`, `.detail(record_id)`, `.read(record_id)->CapturedDesignRecord`; `compare_history(scope,query)`, `history_status(scope,limit,offset,*,automatic)`, `policy_view(scope)`, `age_cutoff(policy,naive_utc_now)`, `cleanup_preview(scope,*,automatic)` (S2b added the required keyword-only live-loop flag). Pure `design_quick_retention.py`: frozen `RetentionRow(id,capture_seq,origin,stored_bytes,expanded_bytes,past_age)` and `RetentionPlan`; `plan_quick_retention(rows,policy,*,pinned_ids,lifecycle,latest_valid)` has no IO/mutation/clock reads and reuses the existing `take_deletion_batch`.
+- S1b-3 PUT `/api/admin/quick-history/policy`: synchronous global current-admin save, `QuickHistoryPolicyUpdate -> QuickHistoryPolicyResponse`; complete body `{age:{enabled,days},size:{enabled,bytes}}`,64KiB cap and no query/interval/path/retry/force/config-map keys. `config.update_config(updates,path=None,*,validate_before_publish=False)->AppConfig` defaults unchanged for C11/template; only this route opts in. `ConfigUpdateError.kind=config_invalid|write_failed` exposes fixed text, never raw exceptions. No new router/writer inventory classification, env key, revision/ETag or worker flag.
+- S1b-4 DELETE `/api/admin/projects/{project_id}/quick-history/{snapshot_id}`: synchronous `QuickHistoryDelete -> QuickHistoryDeleteResponse`, required closed `{confirm_history_loss:true}` with before-validator `is True`, not numeric1/coerced strings. Existing OpaqueId, no query keys,4096-byte query cap and unchanged guarded DELETE256KiB body cap. Exact200 `{deleted:true,id,capture_seq,origin,stored_bytes}`. `design_quick_deletion_service.delete_snapshot(scope,snapshot_id)->dict` uses caller admission/Session and owns one commit; no new public helper/config/env/Agent/RWG inventory.
+- `schemas/design_quick_history.py`: discriminated `HistoryItem`/`HistoryDetail`, `DesignHistoryList`, `QuickHistoryPolicyUpdate`, `QuickHistoryPolicyResponse`, `QuickHistoryStatus`, `QuickCleanupPreview`, `QuickHistoryDelete`, `QuickHistoryDeleteResponse`. `config.DesignHistoryConfig.quick` is file-only, not an environment override or worker flag.
+
+##### 3. Contracts
+
+- Reuse §18 preflight rollback→shared lease→fresh physical read BEGIN/current-admin/project checks before disclosure. Global metadata/policy use the same fresh admin reads without project leases. Ordinary owners/Agents remain denied. No read DML/commit/pin/file creation or background work; handled responses are no-store.
+- One composed list groups formal rows first in existing C2 created_at DESC/id DESC order, then quick rows by capture_seq DESC regardless of equal/backward clocks or protection origin. It is not an interleaved timeline, newest-usable proof or cursor. Default20/max100; offset0..2**63-1. Return items,total,formal_total,quick_total,limit,offset from one snapshot; offset may drift between requests. Metadata SQL defers formal snapshot_json/layout_json with raiseload and never selects quick payload, including count subqueries.
+- Formal item/detail shape remains C2's; quick item exposes id/project_id/capture_seq/created_at/source_revision/creator_user_id(nullable)/creator_name/label/remark/kind/origin/storage_source/codec/snapshot_schema/restorable_version/stored_bytes/expanded_bytes/content_hash/restorable_hash/capabilities. Quick kind=data_only, origin=scheduled|restore_protection, no artifacts/snapshot/payload/column_widths in list. Detail adds validated snapshot only. UTC instants use microseconds plus Z. Metadata does not claim payload integrity.
+- Resolve IDs project-scoped in both tables under the read snapshot; same-project cross-table collision is a stored-integrity failure. Different-project matching IDs are not collisions. Quick detail/comparison verify codec plus payload/row/request project agreement without original/Logo/file calls. Formal detail delegates unchanged C2 detail checks; formal comparison delegates `LiveBaselineReader` including exact retained-original verification. New comparison reuses C3 closed query/result/hash/limits with either direction; no new report. Original formal comparison/report endpoints stay formal-only.
+- Close duplicate/unknown query keys. List/status accept limit/offset only, detail/policy/cleanup-preview accept no query, comparison retains §19 query. Query cap4096 bytes; never echo request values. Opaque IDs retain lower-hex32 validation.
+- Policy view: age={enabled:true,days:7}, size={enabled:false,bytes:null}, interval_seconds=300. Strict booleans/integers; days and nonnull bytes1..2**53-1 for exact browser representation, not a capacity/retention guarantee. Enabled size requires bytes; disabled size may retain a valid inactive value. Closed nested file config rejects unknown keys/interval, including a preexisting unrelated or misspelled design_history section previously ignored by AppConfig; invalid configuration fails startup rather than falling back to defaults. No `CRF_*` override. Read never writes config. Strict UTC created_at<cutoff; underflow means no possible expired row (enabled count0), disabled age countnull. Keep C11 naive-local semantics unchanged.
+- Policy publication requires both top-level rules and every nested field explicitly (`model_fields_set`, not default-filled `{}`). Reuse strict file rule types/closed keys and enabled-size validation; disabling size may retain legal bytes or explicitly null it. `BaselineRoute` buffers PUT at64KiB before JSON/auth, preserving POST/DELETE256KiB; malformed/negative Content-Length400, declared/streamed over-limit413 BASELINE_LIMIT_EXCEEDED, exactly65536 bytes allowed. Invalid JSON syntax may precede dependencies and remains a fixed422; DTO errors follow auth. Non-UTF8 or an integer literal beyond the runtime parser limit yields framework400 with fixed detail `There was an error parsing the body` before auth. BaselineRoute catches StarletteHTTPException (including the FastAPI subclass), preserving status/detail/headers and adding no-store; the same shared-guard correction covers existing formal POST body errors. Do not hardcode the runtime digit limit, localize framework text or promise headers for router-level404/405, unhandled500/response validation or client disconnects. Existing global archive_scope discards preflight then fresh read BEGIN/current-admin before the leaf config mutex. No project lease/heavy slot/IMMEDIATE/DB call inside that mutex; DB authorization and file publication are not atomic and subsequent revocation does not cancel admission. POST/PATCH/DELETE remain405; method mismatch bypasses guarded handling and has no new no-store promise.
+- Opt-in publication under `_config_lock`: read raw YAML mapping (null/empty means {}, nonmapping including false/0/[] rejected), preserve unrelated/legacy keys, deep-merge only policy, serialize raw YAML, then validate that serialized candidate plus current env overlays as complete AppConfig **before mkstemp**. Never dump effective runtime AppConfig. Create same-directory private temp, write/flush/file-fsync/close then os.replace, cache_clear and return that validated candidate while still locked; no postpublication reload/get_config projection. Route returns only candidate.quick+300. Pre-replace parse/validation/IO failure preserves original bytes/inode/cache, closes owned descriptors and attempts cleanup of only its new temp; cleanup failure logs safely and retains the residual, never sweeps. All admitted helper failures use sanitized errors; logs allow fixed stage/class/errno/numeric YAML position/validation-type codes, never loc (unknown keys can contain secrets), input/ctx/raw values/path/exception string/traceback.
+- Same-process saves serialize with last writer winning, preserving disjoint C11/template raw fields; no cross-process/external-editor lock or atomic DB+file guarantee. Synthetic POSIX tests verify symlink-entry replacement without target writes, hard-link separation and a new service-owned0600 file replacing prior metadata; YAML comments/format change. Native Windows permissions/link/open-handle semantics remain unverified and may fail safely. Crash may retain a private temp; file fsync is not directory/power-loss/network-filesystem durability. P1 default helper validation-after-write and P2 lru_cache miss/read versus replace+clear stale insertion are pre-existing shared limitations, not fixed here; admin policy reads keep P2, while the S2 producer avoids it by reading the saved file uncached once per round (C6 S2 below). Every5xx/transport uncertainty requires explicit fresh GET/verification, never automatic save retry or guessed rollback. A policy save starts no job (a running S2 loop applies it from its next round), changes no design/history/status/revision/fingerprint and proves no F2 gate.
+- Global status pages project IDs with quick/status rows, including recycled/unowned metadata. Return automatic_capture_available (this process's live S2 loop state, not proof of a run; C6 S2 below), independent nullable capture/cleanup/round codes/timestamps, highwater, per-origin count/stored/expanded/past-age totals and active pins using `consumed_at IS NULL AND expires_at>CURRENT_TIMESTAMP`. Project/round recorded means only that its persisted bookkeeping row exists; a project row may contain sequence highwater alone. It is not proof of a check/capture/cleanup/round run or success: clients inspect each separate nullable outcome code. Missing outcome fields stay null even when recorded=true; absent round is {recorded:false,status:null,checked_at:null}, not fabricated disabled/success. No payload decoding or cleanup capability is implied by status. C11 size estimates remain unchanged.
+- Cleanup-preview returns project_id/evaluated_at(Z)/lifecycle(active|unowned)/policy, automatic_cleanup_available (same live loop state; the preview executes nothing), origins, latest_scheduled(null or id/capture_seq/verification=not_checked|valid|unusable), exclusion_reason(null|disabled|unowned), projected_cleanup_status(null|cleanup_complete|cleanup_partial|cleanup_suspended|limits_unmet), projected_cleanup_reason(null|latest_unusable), limits_unmet={age,size}, scheduled_bytes_after_plan/after_batch, full_plan={count,stored_bytes}, next_batch={count,stored_bytes,first_capture_seq,last_capture_seq,partial}. It returns no batch IDs/execution token. Projected status is hypothetical after successful next-batch execution without intervening changes, never a persisted/current N2 result. Disabled rule unmet=null. Disabled takes precedence over unowned; either excludes all candidates, skips payload verification and projects null status. Missing/recycled project stays404 under existing admission; global status owns recycled retained/exclusion metadata. No heavy slot is added to this single-payload detail-like read; job/restore-preview/apply slot rules stay unchanged.
+- Four separate retention pools: all quick by origin for statistics; all scheduled stored bytes (including newest/pins) for quota; scheduled past-age for age; eligible scheduled minus verified max-seq scheduled/pins for candidates. One typed UTC cutoff/SQL created_at<cutoff boolean supplies both preview statistics and planner age truth. Underflow has no expired rows. An active project with any rule enabled and scheduled history decodes exactly its maximum-sequence scheduled payload once, even with no candidates; other cases decode zero. Load that row outside a narrowly scoped `_decode` SnapshotError catch: invalid/schema/limit decode failures project suspended/latest_unusable with empty plan and no walkback; unexpected IO/DB/memory faults remain errors. Protection rows never become anchors/candidates/quota. Choose eligible aged rows first, subtract their bytes from quota, then add other candidates in seq ASC until quota met/exhausted; sort the union by seq. Age-unmet concerns retained expired scheduled exclusions except the verified max-seq anchor (always age-exempt); size includes that anchor and pins. Full-plan unmet is independent of batch truncation. Reuse the500-row/64MiB oldest-prefix stored-byte selector with equality allowed/no skipping. Projected priority: suspended > partial > limits_unmet > complete; enabled/no scheduled rows is complete. Pin targets use exactly consumed_at IS NULL AND expires_at>CURRENT_TIMESTAMP, matching the frozen S1a guard;26-character typed microsecond expiry versus19-character CURRENT_TIMESTAMP conservatively retains through the expiry second (under one extra second), never early. No exact-subsecond expiry promise or S1a guard change.
+
+- S1b-4 reuses DELETE archive_scope unchanged: physical admin/browser preflight read→rollback→exclusive project_history_removal→fresh physical BEGIN IMMEDIATE→current admin/active project reauthorization. Manual scope does not require ownership: other-owned/NULL-owner active projects are allowed, recycled/missing404 and ordinary owner403/Agent401. Closed DTO validation follows auth; syntax/body budgets may precede it. Removal/shared lease conflict409 BASELINE_BUSY before DML. No heavy slot, new-payload disk preflight, decode, file/original/Logo call, VACUUM or automatic cleanup. SQLite busy while shared archive_scope begins IMMEDIATE still follows the preexisting generic500 path after unchanged busy_timeout, not a falsely promised coded409; S2a and S3a convert busy only at their own writers (C6 S2; C6 S3a contract 12), so converting it inside the shared archive_scope remains a separate C2 scope decision.
+- Deletion resolves project-scoped quick metadata plus formal ID using Core projections only, never payload/snapshot/layout JSON. Same-project cross-table collision refuses500 BASELINE_INTEGRITY_FAILED before DML; absent/foreign/formal-only IDs share404 QUICK_SNAPSHOT_NOT_FOUND. A formal ID in another project is not a collision. Valid/corrupt/latest/protection payloads are all explicitly deletable except active pins. Match the unchanged guard exactly (`consumed_at IS NULL AND expires_at>CURRENT_TIMESTAMP`); active pin409 BASELINE_BUSY with no review identity. Call unchanged `delete_quick_snapshots(session,pid,[id])` then one commit. Trigger IntegrityError containing `pinned quick snapshot` rolls back and maps409, not generic duplicate-data handling. Other service/precommit/commit exceptions roll back and return500 QUICK_SNAPSHOT_DELETE_FAILED with unknown-result/list-verification/no-auto-retry wording. A commit may already have succeeded before an exception: every5xx/transport loss requires explicit list/detail refresh, never inferring retention from rollback or automatically repeating DELETE. Handled success/error no-store; inherited anonymous401 WWW-Authenticate survives (no new challenge-header promise for malformed browser/Agent credentials).
+- Explicit payload deletion leaves capture/cleanup progress, sequence highwater, design revision, Agent fingerprint, formal rows/files and immutable receipts unchanged; H1's global/project usage counters receive only the exact payload-byte/count deletion delta (database guidelines, C6 H1). target/protection references on receipts remain scalar. Expired/consumed reviews may CASCADE with their payload, while unexpired/unconsumed ones block deletion. Success INFO logs only project ID/capture_seq/origin/actor ID; error logs only fixed operation/project/class, never raw SQL/binds/error text/payload/label/remark. No immediate physical-file-shrink guarantee. C11 estimate/API stays unchanged and excludes all C6 private rows; quick stored/expanded accounting remains separate.
+
+##### 4. Validation & Error Matrix
+
+| Input/state | Result |
+|---|---|
+| DELETE missing/false/coerced/unknown confirmation or invalid OpaqueId |422 existing fixed archive validation text, no echoed input; auth precedes DTO validation |
+| DELETE missing/foreign/formal-only source; same-project formal+quick collision |404 QUICK_SNAPSHOT_NOT_FOUND /500 BASELINE_INTEGRITY_FAILED; no DML |
+| DELETE active review pin / real pin trigger; other service DB/commit failure |409 BASELINE_BUSY after rollback /500 QUICK_SNAPSHOT_DELETE_FAILED and explicit list verification; no auto-retry |
+| DELETE expired/consumed review; protection payload with receipt |200; nonactive review may cascade, immutable receipt/highwater/status retained |
+| Anonymous/Agent/stale auth_version; current ordinary user |401/403 before busy/project/history disclosure |
+| Missing/recycled project or foreign/missing detail |404, indistinguishable missing/foreign detail |
+| Missing/foreign comparison record |404 COMPARISON_RECORD_NOT_FOUND; indistinguishable safe response |
+| Same-project ID in both tables (list/detail/compare) |500 BASELINE_INTEGRITY_FAILED; no ambiguous result |
+| Quick corrupt/mismatched project; codec schema/resource violation |422 SNAPSHOT_INVALID; existing409/413 codec errors |
+| Corrupt formal retained original during comparison |500 BASELINE_INTEGRITY_FAILED; no replacement |
+| Lease conflict; changed displayed result hash |409 BASELINE_BUSY / COMPARISON_RESULT_CHANGED |
+| Duplicate/unknown/bad query or offset outside SQLite integer domain |422 safe response; query budget413 (comparison keeps its own code) |
+| Preview max scheduled decode invalid/schema/limit; other read/DB/memory fault |200 hypothetical cleanup_suspended/latest_unusable with retained history; other faults propagate as errors, never cleanup success |
+| Preview policy disabled or lifecycle unowned; no scheduled with enabled rules |null projected status/no payload; enabled-empty cleanup_complete projection, no mutation |
+| PUT incomplete/unknown/coerced/out-of-range body or malformed JSON syntax |422 fixed policy wording, no echoed input/path; auth precedes DTO validation, not syntax parsing |
+| PUT/formal-POST non-UTF8 or integer-literal decoder failure within body cap |400 fixed framework detail before auth, no-store via Starlette base catch; original status/detail/headers unchanged |
+| PUT invalid/negative Content-Length; declared/streamed body above64KiB |400 /413 BASELINE_LIMIT_EXCEEDED before auth; handled response no-store |
+| Admitted opt-in raw/effective-config invalid; serialization/temp/write/fsync/replace failure |500 QUICK_POLICY_CONFIG_INVALID / QUICK_POLICY_SAVE_FAILED, safe no-store; prior file/cache preserved before replace, explicit GET after uncertainty |
+
+##### 5. Good / Base / Bad Cases
+
+Good: admin reads another owner's/unowned active project, grouped pages cross the formal/quick boundary without loading payload, mixed comparison discloses uncaptured layout/files. Base: before any producer round (jobs disabled or none run yet) quick lists are empty and the round unrecorded; persisted historical outcomes remain truthful. Preview a single old verified anchor as age-met, empty scheduled history as complete, or disabled/unowned history as excluded without payload reads; a corrupt max scheduled row suspends even with no other candidates. Bad: sort quick latest by wall time, invent disabled/success, let a data-only row claim originals, expose private config, accept colliding IDs, use preview batch IDs for execution or create/delete history from GET.
+
+##### 6. Tests Required
+
+`test_design_quick_reader.py` covers strict/default/file-only/JSON-integer/UTC-underflow boundaries. `test_design_quick_history_api.py` covers each route's negative auth, other-owner/NULL-owner access, real WAL admission role/auth-version/recycle changes, zero-DML/no-store, SQL-level metadata-only paging, missing/foreign/colliding IDs, payload-project integrity, exact formal detail/comparison compatibility, mixed directions/original failure, closed/bounded query, maximum valid offset, global fresh-WAL role/auth-version reauthorization, strict cutoff equality, status metadata-only SQL and independent retained lifecycle status. Assert that highwater-only project/empty round rows can be recorded=true while all outcome fields remain null; row presence is not a job result. `test_design_quick_retention.py` covers immutable inputs, age-before-quota unions, sequence/exclusions/age-exempt anchor, rule-null/disabled precedence, corrupt latest, protection-only, unmet versus partial and exact500-row/64MiB no-skip budgets using small metadata. `test_design_quick_cleanup_preview_api.py` covers admin/foreign/lifecycle/fresh-WAL checks, one/zero payload queries, zero DML/files/revision/fingerprint/status changes, scoped latest decode versus read failures, closed query and typed±1day/consumed pins/26-character expiry plus deterministic same-statement strftime/current_timestamp boundary and guard-matching SQL. `test_design_quick_policy_config.py` covers exact serialized candidate validation before temp, invalid YAML/UTF8/nonmapping/nonstring key/unrelated config/env, safe unknown-key/value diagnostics, injected read/dump/mkstemp/fdopen/write/flush/fsync/replace failure with original inode/bytes/cache preservation, missing/null file, raw unknown/legacy preservation without env secrets, synthetic POSIX link/hardlink/0600 ownership, unchanged default caller, event-driven mutex contention with disjoint C11/template-shaped saves, own locked candidate and post-failure lock release, and replace+unlink double failure with exactly safe temp_cleanup/publish logs, unchanged bytes/inode/cache and one operation-owned residual (0600 assertion POSIX-only; restore fault patches before cleanup). `test_design_quick_policy_api.py` covers actual file-backed GET roundtrip (no fixed config lambda), complete/strict/closed request matrix, unknown query, real streamed65536/65537 bytes and declared-length refusal, current-admin negatives (anonymous WWW-Authenticate preserved) and real WAL reauthorization gap, four anonymous PUT/formal-POST non-UTF8/runtime-integer-limit cases with exact fixed400/no-store and unchanged config/cache, JSON syntax422 compatibility, exact safe error codes/no-store and zero DB/history/job/revision/fingerprint effects. `test_design_quick_delete_api.py` covers exact scheduled/protection deletion, other/NULL-owner admission, corrupt latest without decode/file access, SQL metadata-only resolution and one DELETE, unchanged capture/cleanup progress/highwater/revision/fingerprint/formal records and next-sequence nonreuse, exact H1 global/project byte/count deletion deltas, receipt survival, active-pin refusal and real trigger fallback after bypassing the service precheck, expired/consumed review cascade, uniform missing/foreign/formal404, same-project collision500/no DML and cross-project noncollision. Also require closed strict confirmation/ID/query budgets, inherited streamed256KiB equality/overflow, anonymous WWW-Authenticate and Agent/owner refusals before DTO validation, actual separate-WAL role/auth-version/recycle admission-gap changes, shared/removal lease conflict with unauthorized precedence, and underlying delete/IntegrityError/commit faults with safe diagnostics/no-store/released leases. An injected post-successful-commit exception must return unknown-result500 even though the row is gone, proving rollback is not a retention guarantee. Keep original C2/C3, RWG, config/permissions and isolation tests unchanged except the required prior PUT{}405→422 and POST405 control in the history-read suite. Full comparable coverage must not decrease; static/API checks do not establish browser/producer/F2 acceptance.
+
+##### 7. Wrong vs Correct
+
+Wrong: use whole-row count subqueries that select BLOB/JSON; read or save policy then start a worker; publish config before validation, persist env-derived secrets or return another writer's reload; log raw validation loc/input; mark absent round disabled; broaden formal reports. Correct: explicit metadata/count projections under protected reads, nullable recorded status, and separate file-policy PUT using opt-in raw prevalidated publication with safe diagnostics and exact locked result. Wrong: treat policy save/preview as permission to prune, decode a corrupt payload before explicit removal, drop its receipt/highwater, or infer a500 rollback proves retention. Correct: the separate strictly confirmed quick-only DELETE uses exclusive fresh-admin admission, metadata/pin/trigger checks and one commit; refresh list/detail after uncertainty without automatic repeat. This extension supplies no automatic cleanup/producer/restore.
+
+#### C6 S2 Automatic Quick History
+
+##### 1. Scope / Trigger
+
+S2a adds the automatic per-project quick capture/retention unit; S2b adds the round, the 300 s lifespan loop, live availability flags and opt-in synthetic measurements. Trigger: a new background producer and cleanup executor writing private history, plus a cross-layer status/preview DTO change. No restore, UI, Agent, file, rendering, revision or fingerprint effect. The loop is on unless `CRF_DISABLE_BACKGROUND_JOBS` disables all jobs; deploying it outside tests remains a separate human decision recorded with the task, not granted by this contract.
+
+##### 2. Signatures
+
+- `design_quick_capture_service.run_quick_project_unit(project_id,*,policy,session_factory=_app_session,now=datetime.utcnow,clock=time.monotonic,stop=None,free_bytes=database_free_bytes,deadline_seconds=30.0)->QuickUnitResult(project_id,capture_status,cleanup_status,cleanup_reason,captured_seq,deleted_rows,deleted_bytes,persisted,absent,stopped)`; `design_baseline_state_service.c6_heavy_slot()` is one nonblocking process lock (busy `SnapshotError(BASELINE_BUSY,409)`).
+- `design_quick_round_service.run_quick_round(*,policy_loader=configured_quick_policy,stop=None,session_factory=_app_session,now=datetime.utcnow,unit=run_quick_project_unit,page_size=100,**unit_options)->QuickRoundResult(status,units,captured,busy,failed,deleted_rows,deleted_bytes,persisted)`; `configured_quick_policy()` is the uncached `load_config().design_history.quick`.
+- `background_jobs`: `QUICK_HISTORY_INTERVAL_SECONDS=300`, `_quick_history_loop(stop,run_round,*,monotonic,sleep,interval)`, `quick_history_available(app)->bool`; start creates `app.state.quick_history_stop`/`quick_history_task`; stop sets the event first and awaits the quick task last.
+- Reader `history_status(scope,limit,offset,*,automatic)` / `cleanup_preview(scope,*,automatic)`; DTO `automatic_capture_available: bool`, `automatic_cleanup_available: bool`; the router passes `quick_history_available(request.app)`.
+
+##### 3. Contracts
+
+- Unit admission: shared project lease, then the heavy slot; either conflict is `skipped_busy` without DB access. Read phase (deferred BEGIN): absent writes nothing; recycled or unowned (NULL/missing owner) persists only `skipped_recycled|skipped_unowned`; active reads full tag R, status and the verified max-seq scheduled row. `unchanged` iff that row verifies and (`source_revision==R` or `last_checked_revision==R` with `capture_seq==last_capture_seq`); cached `failed_limit|failed_invalid` at `failed_revision==R` is not retried; otherwise capture inside the read snapshot, encode outside transactions and round-trip decode; an equal restorable hash is `checked`.
+- Publish needs free space ≥1 GiB + 2×stored bytes (else `failed_storage`, nothing deleted), then one BEGIN IMMEDIATE (5 s busy → `skipped_busy`, never persisted) rechecking lifecycle, owner, R and latest identity (mismatch → `skipped_changed`, cleanup reason `changed`). It inserts the scheduled row (`label='自动快照'`, system creator), deletes only the retention `next_batch` (≤500 rows/64 MiB; never the verified anchor, pins or protection rows) and writes status in the same COMMIT. Unchanged/checked/cached units clean in a standalone writer with the same rechecks; a failed capture attempt deletes nothing; an unusable latest is `cleanup_suspended/latest_unusable`.
+- Status is UPDATE-then-INSERT and never changes an existing `last_capture_seq` (a new row starts at 0; sequence allocation owns the highwater); every persisted unit writes `checked_at`. `cleanup_reason` is the closed set NULL|`changed`|`cleanup_failed`|`deadline_exceeded`|`latest_unusable`. Follow-up/failure writes are one best-effort attempt, skipped once stop is set and skipped when the latest scheduled identity moved, so a committed capture is never labeled failed. Failures are reduced to codes; logs carry IDs, codes, counts and exception types only.
+- Stop is checked before admission; stop and the 30 s cooperative deadline are then checked after latest verification and after encoding; a running statement or codec call is never interrupted. Deadline is `deadline_exceeded` without publish; stop writes nothing.
+- Round: the policy is loaded once, uncached (the job never consumes the `get_config` cache, so the S1b P2 stale insertion cannot steer deletion); any load error ends the round `failed_internal` before any unit, while a missing or empty file means the defaults, as at startup. The per-round read briefly opens the file; on native Windows a concurrent save may then fail safely (the S1b open-handle disclosure). Projects are enumerated in keyset pages (`id>after ORDER BY id LIMIT 100`), each in its own short session; stop is checked before every page and unit, and a round is `completed` only if no stop arrived before it finished (a stop during the last unit records `stopped` whatever that unit's outcome); each unit receives `now` itself. `failed` counts units with a failure capture code or a cleanup fault (`cleanup_reason=cleanup_failed`). A unit exception is logged (project ID, type, snapshot code), counted failed and the round continues; an enumeration failure is `failed_internal`. One best-effort `key='round'` row (UPDATE-then-INSERT under BEGIN IMMEDIATE) records `completed|stopped|failed_internal` with `checked_at` at round end; `disabled` is never written; a failed write is logged, not retried. One summary log per round: INFO when anything was captured, busy, failed or deleted, or the round did not complete/persist; DEBUG otherwise.
+- Loop: a startup round at once, then rounds due at start + k·300 s; an overrun skips missed slots (no catch-up, one task, no overlap); no round starts once stop is set. Each round runs in one default-executor thread held as a plain Future, not a Task, because `asyncio.run` teardown cancels Tasks only. The loop's first cancellation sets stop and then drains the in-flight phase; a worker error during that drain is logged and the cancellation stays the outcome. `stop_background_jobs` sets stop before cancelling any task. On a forced exit (serve returns without lifespan shutdown), teardown cancels the lifespan and loop tasks together; the lifespan `finally` still runs `stop_background_jobs` and the drain holds, so later lifespan cleanup starts only after the in-flight phase. Drain bound = in-flight phase (including a writer past its last checkpoint and its ≤500-row/64 MiB batch hold, not measured during a drain) + at most one 5 s unit-writer busy wait + the best-effort `stopped` write (≤5 s); measured, not promised. The desktop tray quit (`os._exit`) has no lifespan or drain; only SQLite atomicity protects it.
+- Flags: both mean "this process's quick task exists and is not done" (disabled env or a dead task → false; between rounds → true). Freshness comes only from `round.checked_at`, which may predate this process. `automatic_cleanup_available=true` with `exclusion_reason=disabled` means the policy is off. Browser sign-in/out never controls the job, which consumes no browser credential. Leases and the slot are process-local; multiple instances repeat work, kept safe by writer rechecks (single-node limitation).
+
+##### 4. Validation & Error Matrix
+
+| Situation | Result |
+|---|---|
+| Lease/slot conflict; SQLite writer busy | `skipped_busy`, not persisted |
+| Recycled / unowned at read | `skipped_recycled` / `skipped_unowned`; cleanup not evaluated |
+| Capture/encode/round-trip `SNAPSHOT_LIMIT_EXCEEDED` / `SNAPSHOT_INVALID` | `failed_limit` / `failed_invalid`, `failed_revision=R`, cached until R changes |
+| Low space, disk-full, I/O | `failed_storage`; nothing deleted |
+| Writer recheck mismatch | `skipped_changed` with reason `changed` (a cached unit at unchanged R keeps its code) |
+| Deadline before the writer; stop between phases | `deadline_exceeded` (a cached unit keeps its code) with reason `deadline_exceeded`; stop writes nothing and the round records `stopped` |
+| Stop arrives during the final unit (interrupted, record suppressed or finished) | round `stopped` |
+| Policy file unreadable/invalid; enumeration failure | round `failed_internal` (policy failure runs no unit) |
+| Policy file missing or empty | defaults (age 7 days on), as at startup |
+| Unit raises | WARNING, counted failed, round continues |
+| Cleanup fault (status keeps the capture decision) | counted failed; the round summary logs at INFO |
+| Round-row write failure | logged, `persisted=false`, summary at INFO, no retry |
+| Forced exit (serve returns without lifespan shutdown) | teardown cancels every task; stop is set, the executor-Future drain holds and later lifespan cleanup runs after the current phase |
+
+##### 5. Good / Base / Bad Cases
+
+Good: an unchanged project costs one latest verification and one status write per round; a saved policy applies from the next round; a stopped shutdown leaves history intact. Base: with jobs disabled both flags are false while persisted rows still show historical outcomes. Bad: read the policy through the shared cache, persist busy, label a committed capture failed, start a round after stop, record `completed` after a stop arrived, let later lifespan cleanup overlap an in-flight unit, burst-catch-up after an overrun, or let browser sessions control the job.
+
+##### 6. Tests Required
+
+`test_design_quick_capture.py` / `test_design_quick_capture_cleanup.py` cover the unit matrix on real file-backed WAL: admission, rechecks, cached failures, deadline/stop phases, follow-up guards, memory release and lease interactions. `test_design_quick_round.py` covers keyset paging and ID order, no page read after stop, projects deleted before their page, stop before/between projects and during the last unit (interrupted, record suppressed or finished → `stopped`), isolation with codes-only logs (no exception message or traceback), policy loaded once, fresh `now` per unit, totals and the exact failure classification (five failure codes plus cleanup faults; success/skip codes are not failures), `failed_internal` for policy/enumeration, stale cache versus saved file, fail-closed invalid file, single updated round row, a failed round-row write logged at INFO, and log levels. `test_quick_history_loop.py` covers the 300 s grid, overrun skip, a raising round, stop before start, drain on cancel, stop raised by a bare cancel, a failure during drain keeping the cancellation, teardown cancelling every task (the round finishes before later lifespan cleanup), stop set before any task is cancelled, graceful stop, restart (fresh stop/task/startup round/flag), disabled env, real-round handoff, advertised interval, live flags (none/done/running), rounds continuing after browser sessions end and real rounds through admin status. `test_background_jobs_flag.py` and the docx enabled-start test patch every runner; `test_test_environment_isolation.py` guards the forced disable. `test_design_quick_round_measurement.py` is opt-in (`CRF_C6_S2B_MEASURE=1`, `-s`) synthetic timing evidence only.
+
+##### 7. Wrong vs Correct
+
+Wrong: `policy = get_config().design_history.quick` inside the job — a stale cache insertion keeps deleting under an old rule. Correct: `load_config()` once per round, failing closed. Wrong: `worker = asyncio.ensure_future(asyncio.to_thread(run_round, stop))` — `asyncio.run` teardown cancels that Task with all the others, so the drain returns at once and later lifespan cleanup overlaps the in-flight unit; and draining without `stop.set()` waits for the whole round when only the loop task is cancelled. Correct: `loop.run_in_executor(None, contextvars.copy_context().run, run_round, stop)` (a Future), shield it, call `stop.set()` on the first cancellation, then drain.
+
+#### C6 S3a Restore Plan and Preview
+
+##### 1. Scope / Trigger
+
+S3a-1 adds the pure restore planner (`design_restore_plan.py`). S3a-2 adds one current-admin POST that previews restoring a quick snapshot and pins a 10-minute review. Trigger: a new control API that returns a one-time review credential, a private review writer, and the C3 adapter boundary (§19 contract 2). The preview restores nothing: no design, snapshot, status, revision, fingerprint, file or Agent change; its only write is one review row plus bounded review bookkeeping. Apply and durable outcomes (S3b) and the administrator UI (S4) remain separate work; README/operator text waits for S4.
+
+##### 2. Signatures
+
+- `POST /api/admin/projects/{project_id}/quick-history/{snapshot_id}/restore-preview`: `snapshot_id: str = Path(min_length=1, max_length=64)`, required closed body `{}` (`RestorePreviewRequest`; every field refused), no query keys, response `RestorePreviewResponse` (`schemas/design_quick_restore.py`), `Cache-Control: no-store` on every success and coded refusal (an uncaught error is the app's generic 500, which carries no data). `BaselineRoute` caps this control body at 64 KiB, the policy-PUT cap. The dependency `control_scope` (named `restore_preview_scope` until S3b-1, which shares it) only authenticates (preflight read `BEGIN` → current token/admin → rollback) and yields an `AdminArchiveScope`; unlike `archive_scope` it takes no lease, slot or writer.
+- `design_restore_preview_service.preview_restore(scope, snapshot_id, *, response=None) -> dict`; `resolve_quick_target(session, project_id, snapshot_id)`; `retirable_proposal_ids(session, project_id) -> tuple[int, ...]`; `proposal_set_digest(ids) -> str`; `REVIEW_SECONDS=600`, `MAX_RETIRABLE_PROPOSALS=5000`, `MAX_LIVE_REVIEWS=100`, `EXPIRED_REVIEW_BATCH=100`, `QUICK_ORIGINS=("scheduled","restore_protection")`.
+- `design_restore_plan.build_restore_plan(session, *, current, target) -> RestorePlan(planned, tables, parking, logical_result_hash, contract_digest)` with `TablePlan(survivors, targets, obsolete, rebound)`; also `read_schema_inventory(connection)`, `effective_planned_design(current, target)`, `classify`, `plan_parking`, `check_parking`, `logical_result_hash(payload)`, `restore_contract_digest(inventory)`, `validate_id_map(connection, plan, id_map)`, `inverse_mapped_payload(payload, id_map)`; constants `RESTORE_CONTRACT_VERSION=1`, `PROPOSAL_RETIREMENT`, `PARK_PREFIX="__crf_c6_park_"`, `APPLY_PHASES`.
+- `design_quick_capture_service.is_sqlite_busy(exc) -> bool`: the one busy/locked classifier, shared by the S2a unit and the review writer.
+
+##### 3. Contracts
+
+1. **Planner (S3a-1; never writes).** `build_restore_plan` requires an open driver transaction — the read snapshot that captured `current` — else RuntimeError; every schema and ID read shares it. The schema inventory fails closed with 500 `RESTORE_SCHEMA_UNSUPPORTED` unless: the ten registry tables have exactly the registry columns (none generated or hidden) with `id` alone as the rowid-alias primary key; no pk-origin or partial unique index exists; every unique index is project-scoped (`project_id`) or parent-scoped (`CHILD_PARENTS`) over design columns and has a parking rule; the single-column FK set equals the model FKs; the triggers on the ten tables plus `project_design_state` (table name matched case-insensitively) are exactly the fixed revision statements; no TEMP object exists; and the table/index DDL replays on a bare in-memory connection. The registry itself must match `TABLES` and the Project retained/restore column split.
+2. **Effective graph and classification.** Planned = target values with the current Project `id`/`order_index` and `asset_references`, re-decoded through the C2 codec. A Project-id mismatch, or a planned graph that the retained provenance pushes over the codec limits, is 422 `RESTORE_PLAN_INVALID`, never a current-capture code; other codec errors propagate. Per table, S = same id (plus the same parent for `codelist_option|form_field|field|visit_form` and the same `form_id` for `visit_form`), T = every other target row, O = every other current row, rebound = T∩O. Form annotation strings must parse with the shared parser and stay byte-exact.
+3. **Final-state and parking checks.** The planned graph loads into an in-memory replay of the live DDL, without triggers, using `INSERT OR ABORT` (overriding any live `ON CONFLICT REPLACE/IGNORE`), then `PRAGMA foreign_key_check`; any UNIQUE/CHECK/NOT NULL/FK failure is 422 `RESTORE_PLAN_INVALID` without values. Parking per unique scope: `order_index` below the minimum, `sequence` above the maximum, else the first string column to a `__crf_c6_park_<32hex>_<id>` sentinel, else a nullable `form_field.field_definition_id` to NULL; a changed `visit_form.form_id` is O+T, never parked. Changed S tuples and O non-leaf uniques need parking. The preview refuses (422) a reserved prefix already present in that column, int64 overflow, or a parked shape the column's CHECK/NOT NULL rejects. T IDs need int64 room above max(live same-table IDs, target keys), else 422.
+4. **Hashes.** `logical_result_hash` is SHA-256 over canonical JSON `{restore_contract_version, design}` with every table sorted by logical id. `restore_contract_digest` binds the contract, snapshot-schema and codec versions, column roles, the Project column split, the parent map, leaf/non-leaf orders, apply phases, the park prefix, each scope's parking choice, `PROPOSAL_RETIREMENT` and the canonical schema inventory (table/index DDL, scopes, FKs, triggers); drift reads as stale at apply.
+5. **Map checks and S3b handoffs.** `validate_id_map` is the pre-insert half: per table, the domain is exactly the T keys (plain ints) and the values are injective positive int64 IDs absent from the target keys and from live same-table rows (queried in chunks of 500), else 500 `RESTORE_MAP_INVALID`. `inverse_mapped_payload` rewrites a recapture's fresh IDs and numeric FKs to logical keys, then sorts by logical id. S3b owns: the post-insert half (unmapped final rows are reviewed survivors, the map range equals the inserted rows, the inverse recapture reproduces the bound hash); the ID-space recheck under its lock; listing inbound FKs from other tables under the lock (O-8); a replay-with-FKs sufficiency property test (O-1); refusing an `agent_operation` pointer into replaced rows; and explicit `OR ABORT` on every apply DML statement (S3a-1 LOW-3), so a live conflict clause can never hide a collision. Review rows are not durable evidence (supersede and the expired sweep delete them), so replay and unknown-outcome lookup use receipts; the review stores no target origin, so apply reads it from the immutable pinned target; and apply uses the same SQLite-time live predicate.
+6. **Preview admission and phases.** Preflight auth → `project_history_access` (shared lease) → `c6_heavy_slot()` (nonblocking; one per process, shared with S2 units and apply) → read phase → view → writer; release writer → slot → lease on every path. A lease or slot conflict is write-free 409 `BASELINE_BUSY`; nothing queues. The read phase is one deferred `BEGIN`, always rolled back, in this order: reauthorize (current admin; a missing or recycled project is 404), resolve the target, read the proposal set, decode the stored target, capture the current design, read the revision tag, build the plan, check the advisory. Target and proposal refusals therefore precede any decode or capture. The C3 view runs with no transaction open; the writer never recomputes it.
+7. **Target.** Only a same-project `design_quick_snapshot` with origin `scheduled|restore_protection`; the id must fullmatch `[0-9a-f]{32}` before any SQL. Nonhex (up to 64 characters), formal, foreign, ephemeral (`c6-current`/`c6-planned`) and missing references share one 404 `QUICK_SNAPSHOT_NOT_FOUND` after authorization; a same-project formal/quick id collision is 500 `BASELINE_INTEGRITY_FAILED`. Deliberate divergence: the S1b-4 quick DELETE answers a malformed id with its 422 ID validation, while this POST keeps every non-quick reference on the single 404 path (design §4). More than 64 characters is the route's 422.
+8. **Proposals.** The set is the project's `agent_operation` ids matching `PROPOSAL_RETIREMENT` (`change_kind='shared_definition'`, `approval_state IN ('pending','approved')`, `after_fingerprint IS NULL`), expired rows and done previews included, in id order, read with `LIMIT 5001`. More than 5000 is 413 `RESTORE_PROPOSAL_LIMIT_EXCEEDED`, never truncated. The review stores the SHA-256 of the sorted-id JSON list and the count. Expired proposals still count. Deciding or applying one answers 410, and rows otherwise disappear only as foreign-key side effects (project purge, deleting the proposal's unplaced field definition, or deleting the user who issued its credential or approved it), none of which is an operator remedy. The remedy is the S3b-1 administrator step (contract "C6 S3b-1 Expired-Proposal Retirement", chosen by the human on 2026-12-03). It rejects long-expired proposals in audited batches and keeps the rows. Once the set is at most 5000, the project can be previewed again.
+9. **DTO and budgets.** Fields: `restore_contract_version`, `project_id`, `target` (id, origin, capture_seq, created_at Z, source_revision, content_hash), `logical_result_hash`, nine `tables` counts (survivors/targets/obsolete/rebound, `DESIGN_TABLES` order), the complete `rebound` keys (table order, ascending key), `retirement_count`, fixed `exclusions` (`list_position`, `logo_and_files`, `owner_and_lifecycle`, `browser_local_layout_and_drafts`, `online_state`), `advisories` (`duplicate_project_name` when another unrecycled project has the planned name; never a rename), `comparison` and `review`. `comparison` is current → planned with literal roles and C3 summary/overall_summary/changes/forms/warnings, without C3 record metadata, the display `result_hash` or the uncaptured-layout warning (the exclusions cover it). Changes plus rebound keys count against the 20,000-item cap, and the whole DTO with a same-length review placeholder against the 8 MiB canonical cap; both are checked before pinning and fail with 413 `COMPARISON_LIMIT_EXCEEDED`, never truncated.
+10. **Review writer.** One short `BEGIN IMMEDIATE`; SQLite busy there is write-free 409 `BASELINE_BUSY`. Then reauthorize, and recheck owner_id (NULL included), the target's presence and `(origin, content_hash)`, the revision tag (incarnation + revision, which project list-position and Logo writes also move) and the exact proposal-id tuple; any drift is 409 `RESTORE_REVIEW_STALE`, never a warning. Then delete the actor's own live review for this project (supersede; consumed or expired ones stay), count the remaining live reviews (100 or more is 409 `RESTORE_REVIEW_LIMIT_EXCEEDED`), delete at most 100 expired reviews of this project, earliest expiry first, insert and COMMIT. Live means `consumed_at IS NULL AND expires_at > CURRENT_TIMESTAMP`. The only DML is those two deletes and one insert, and any refusal rolls all of it back, the supersede included.
+11. **Review credential.** The id is `uuid4().hex`; the token is `secrets.token_hex(32)`, returned once and stored only as its SHA-256 `token_hash`. Naive UTC `created_at` and `expires_at = created_at + 600 s` (Z in the DTO). The row binds project, actor, owner_id, target id/hash, source_revision, current hash, logical result hash, contract digest and proposal digest/count. The token is returned only after a confirmed COMMIT. Once `BEGIN IMMEDIATE` has succeeded, any DBAPI failure, COMMIT included, rolls back where possible and is 500 `RESTORE_REVIEW_FAILED` with no token; a non-busy failure while starting the writer has written nothing and propagates as the generic 500. Either way the client re-previews rather than retrying automatically. Logs carry project/review/target/actor IDs and the exception type only, never the token, hashes or design values.
+12. **Busy scope.** `archive_scope` is unchanged; busy at its `BEGIN IMMEDIATE` remains the S1b generic 500. Each C6 writer converts busy at its own `BEGIN IMMEDIATE`: S2a units (`skipped_busy`), this review writer (409), the S3b-1 retirement writer (409), and S3b apply must do the same.
+
+##### 4. Validation & Error Matrix
+
+| Situation | Result (fixed message, no echoed values) |
+|---|---|
+| Missing/invalid token; non-admin | 401 (WWW-Authenticate kept) / 403, before path or DTO validation; invalid JSON syntax may precede auth, as in S1b |
+| Invalid project id | 422 `项目编号无效` |
+| `snapshot_id` over 64 characters; any body field; missing or non-JSON body | 422 `恢复预览请求格式不正确，请检查快照编号并提交空请求体` |
+| Body over 64 KiB, declared or streamed / any query key / query over 4096 bytes | 413 `BASELINE_LIMIT_EXCEEDED` / 422 history-query message / 413 `BASELINE_LIMIT_EXCEEDED` |
+| Lease or heavy-slot conflict | 409 `BASELINE_BUSY` (`项目留档正在读取、生成或清理，请稍后重试`) |
+| Missing or recycled project, at read or writer | 404 `项目不存在或已回收` |
+| Nonhex/formal/foreign/missing/ephemeral target | 404 `QUICK_SNAPSHOT_NOT_FOUND` (`快速快照不存在或不属于本项目`) |
+| Same-project formal/quick id collision | 500 `BASELINE_INTEGRITY_FAILED` |
+| More than 5000 retirable proposals | 413 `RESTORE_PROPOSAL_LIMIT_EXCEEDED` (`待失效的 Agent 共享定义变更提案超过 5000 条，不能预览恢复`) |
+| Corrupt or foreign-payload target / unsupported codec version / target over a codec bound | 422 `SNAPSHOT_INVALID` / 409 `SNAPSHOT_SCHEMA_UNSUPPORTED` / 413 `SNAPSHOT_LIMIT_EXCEEDED` |
+| Current capture fails | its own code unchanged (for example 413 `SNAPSHOT_LIMIT_EXCEEDED`) |
+| Live schema outside the verifiable inventory | 500 `RESTORE_SCHEMA_UNSUPPORTED` (`当前数据库结构超出恢复计划可验证的范围，不能恢复`) |
+| Planned graph fails constraints, parking, ID space, annotations or codec limits | 422 `RESTORE_PLAN_INVALID` (`恢复后的设计不满足当前约束或无法安全执行，不能恢复`) |
+| More than 20,000 items or an 8 MiB DTO | 413 `COMPARISON_LIMIT_EXCEEDED` |
+| SQLite busy at the review `BEGIN IMMEDIATE` | 409 `BASELINE_BUSY` (`项目正在写入，请稍后重新预览恢复`) |
+| Owner/target/revision/proposal drift between phases | 409 `RESTORE_REVIEW_STALE` (`预览期间项目设计、负责人、目标快照或 Agent 提案已变化，请重新预览`) |
+| 100 other live reviews | 409 `RESTORE_REVIEW_LIMIT_EXCEEDED` (`本项目同时有效的恢复审阅过多，请稍后再预览`) |
+| Non-busy failure starting the review writer | generic 500, write-free, no token |
+| DBAPI failure after the review writer began, COMMIT included | 500 `RESTORE_REVIEW_FAILED` (`恢复审阅结果未确认，未返回审阅凭据；请重新预览，不要自动重试`), no token |
+| Invalid apply map (S3b caller) | 500 `RESTORE_MAP_INVALID` (`恢复编号映射不完整或与现有记录冲突，不能恢复`) |
+
+##### 5. Good / Base / Bad Cases
+
+Good: an administrator previews a scheduled snapshot and sees the current → planned differences, every rebound key, the retirement count and the exclusions, with a token valid for 10 minutes; a later design save, list or Logo change, owner change, target replacement or proposal-set change makes the review stale at its writer or at apply. Base: previewing a snapshot equal to the current design shows zero changes and still pins. Bad: compute C3 under `archive_scope`'s POST writer, resolve a formal or manual id, truncate the proposal set or the diff, return a token before COMMIT is confirmed, convert busy inside `archive_scope`, or let a live `ON CONFLICT REPLACE` clause swallow an apply collision.
+
+##### 6. Tests Required
+
+- `test_design_restore_plan.py`: every inventory refusal, S/T/O and rebound, parking choices and refusals, shadow constraint failures under conflict clauses, ID space, annotations, hashes and digest drift, map domain/range/collision, inverse mapping, no writes (`total_changes`, main/temp `schema_version`), the O-3 open-transaction guard and the O-6 planned-limit mapping.
+- `test_design_restore_preview_api.py`: auth before path/DTO validation; closed body and query; the 64 KiB cap; project 404 in both phases; every resolver case (nonhex issuing no SQL); the proposal predicate per column and the 5000/5001 boundary; corrupt target; current-capture pass-through; plan refusals; DTO shape, order, exclusions and advisory without C3 metadata; item and byte budgets via patched module limits, with the item limit inclusive; transaction shape (compare before `BEGIN IMMEDIATE` and with no transaction open; DML exactly supersede, sweep, insert); drift per bound field, including list position, Logo and a same-id target replacement; supersede/cap/sweep semantics (consumed or expired own reviews survive the supersede, a cap refusal rolls the supersede back, the sweep takes the earliest expiries of this project only); UTC expiry; a hashed token returned once; busy, non-busy writer-start and COMMIT-failure handling; logs without token or hashes; lease/slot conflicts and release.
+- `test_design_restore_preview_concurrency.py` (file-backed WAL): another connection can take the writer while the diff runs; a held writer gives write-free 409; an S2 cleanup unit keeps a reviewed target.
+- `test_design_restore_preview_measurement.py`: opt-in `CRF_C6_S3A_MEASURE=1` with `-s` prints `C6_S3A_RESULT` lines (near-maximum bytes, near-maximum rows with 0/19,000 relabels, 5000 proposals): phase timings, writer hold, competing-writer wait, heap/RSS and large-JSON counts. This is synthetic evidence only; `stop` flags a hold or wait of 5 s or more for the human. Results are recorded with the task (`research/s3a-plan.md`).
+
+##### 7. Wrong vs Correct
+
+Wrong: run the preview through `archive_scope`, whose POST holds `BEGIN IMMEDIATE` while C3 compares up to 50,000 rows; or return the token and then commit. Correct: read `BEGIN` → plan and compare with no writer → short `BEGIN IMMEDIATE` recheck and pin → COMMIT → return the token. Wrong: a plain `INSERT INTO form ...` during apply, which a live `ON CONFLICT REPLACE` turns into a silent delete. Correct: `INSERT OR ABORT` for every apply statement, as the shadow check already does.
+
+#### C6 S3b-1 Expired-Proposal Retirement
+
+##### 1. Scope / Trigger
+
+S3b-1 adds one current-admin POST. It rejects a project's long-expired Agent shared-definition proposals so that the restore's 5000-proposal cap (C6 S3a contract 8) can be met. The human chose this step on 2026-12-03.
+
+Trigger: a new control API that writes private Agent state under a new audit reason. It changes no design, snapshot, status, revision, incarnation, fingerprint or file. Restore apply (S3b-2/3) and UI copy (S4) are separate work, and README/operator text waits for S4.
+
+`design.md:58`'s "never … retire a subset" binds the restore itself; this separate step is a recorded design delta.
+
+##### 2. Signatures
+
+- `POST /api/admin/projects/{project_id}/quick-history/proposal-retirement`:
+  - required closed body `{}` (`ProposalRetirementRequest`), and no query keys;
+  - response `ProposalRetirementResponse` `{retired: 0..5000, remaining: 0..5001, proposal_count: 0..5001}` (`schemas/design_quick_restore.py`);
+  - `Cache-Control: no-store` on every success and coded refusal;
+  - `BaselineRoute` treats `/proposal-retirement` as a control suffix: the 64 KiB cap and its own 422 text;
+  - dependency `control_scope`, shared with the preview: preflight authentication only.
+- `design_proposal_retirement_service.retire_expired_proposals(scope, *, response=None) -> dict[str, int]`, with `RETIREMENT_MARGIN = timedelta(hours=2)`, `RETIREMENT_BATCH = 5000`, `COUNT_CAP = 5001` and `AUDIT_TOOL = "shared_change.expired_retire"`.
+- Shared with the preview service:
+  - `retirement_clauses()`, the SQL form of `PROPOSAL_RETIREMENT` (formerly `_retirement_clauses`);
+  - `begin_writer(session, busy)` (formerly `_begin_writer`), where each caller supplies its own busy refusal.
+
+##### 3. Contracts
+
+1. **Admission.**
+   - Order: preflight auth, then `project_history_access` (the shared lease), then one `BEGIN IMMEDIATE`.
+   - There is no heavy slot, and `design.md:42` reserves the exclusive lease for apply and explicit deletion. So captures, previews and history reads never make the step busy; an exclusive removal (explicit deletion, later apply) does.
+   - The writer then reauthorizes the current admin and the active project.
+2. **Set.**
+   - It is the project's rows matching `retirement_clauses()`, the restore set: `change_kind='shared_definition'`, `approval_state IN ('pending','approved')` and `after_fingerprint IS NULL`.
+   - AND `expires_at IS NULL OR expires_at <= datetime.now() - 2 h`. This is the Agent module's naive local expiry clock: decide and apply treat NULL or `expires_at <= now` as expired.
+   - The cutoff is a typed Core `DateTime` comparison.
+3. **Margin.**
+   - Rejection is terminal. Owner decide refuses a non-pending proposal, and shared apply refuses a rejected one, both before their expiry checks. Owner decide is the only writer of `approval_state`, and only from pending.
+   - So 2 h only has to exceed clock corrections, and it bounds a proposal flood's restore lockout to about 2 h 10 min.
+   - A host time-zone change shifts the Agent module's own expiry decisions the same way.
+4. **Batch.**
+   - Select up to 5000 `(id, credential_id)` in id order.
+   - One guarded `UPDATE … SET approval_state='rejected', updated_at=CURRENT_TIMESTAMP WHERE <set> AND id <= <last selected>` must affect exactly the selected count.
+   - One executemany then inserts one `AgentAuditEvent` per row (fields in §16).
+   - Status, result, input, digests, `approved_by`, `approved_at`, `after_fingerprint` and `expires_at` stay unchanged.
+   - When nothing matches, there is no UPDATE, no INSERT and no commit.
+5. **Counts.** Both are read under the same writer, after the batch, through `LIMIT 5001`, so 5001 means more than 5000.
+   - `remaining`: the long-expired rows still matching.
+   - `proposal_count`: the whole restore set, unexpired rows included.
+   - Operator loop: call again while `remaining > 0`, then preview once `proposal_count <= 5000`.
+6. **Effects.** A preview still in flight goes stale at its review writer's proposal-id tuple recheck (S3a rule 10). An already pinned review keeps its proposal digest and is refused at S3b apply, which recomputes that digest.
+7. **Failures and idempotence.**
+   - Busy at the lease or at `BEGIN IMMEDIATE` is a write-free 409 `BASELINE_BUSY`.
+   - Every DBAPI failure, from starting the writer through COMMIT, and a guard mismatch is 500 `PROPOSAL_RETIREMENT_FAILED` ("not completed or not confirmed"), rolled back where possible.
+   - The step is monotone: calling again retires only rows that still match and reports the counts. It therefore needs no request id or receipt.
+   - Logs: one INFO line with project id, actor id and the three counts; or one ERROR line, either for a DBAPI failure (project id, actor id, exception type) or for a guard mismatch (project id, selected and changed counts). Never usernames or values.
+
+##### 4. Validation & Error Matrix
+
+| Situation | Result (fixed message, no echoed values) |
+|---|---|
+| Missing/invalid token; non-admin | 401 (WWW-Authenticate kept) / 403, before path or DTO validation; as in S1b/S3a, the body cap and invalid JSON syntax may precede auth (fixed text, no write) |
+| Invalid project id | 422 `项目编号无效` |
+| Any body field; missing or non-JSON body | 422 `过期提案作废请求格式不正确，请提交空请求体` |
+| Body over 64 KiB, declared or streamed / any query key / query over 4096 bytes | 413 `BASELINE_LIMIT_EXCEEDED` / 422 history-query message / 413 `BASELINE_LIMIT_EXCEEDED` |
+| Exclusive removal lease held | 409 `BASELINE_BUSY` (`项目留档正在读取、生成或清理，请稍后重试`) |
+| SQLite busy at `BEGIN IMMEDIATE` | 409 `BASELINE_BUSY` (`项目正在写入，请稍后重新作废过期提案`) |
+| Missing or recycled project (writer reauthorization) | 404 `项目不存在或已回收` |
+| Guard mismatch, DBAPI failure or COMMIT exception | 500 `PROPOSAL_RETIREMENT_FAILED` (`过期提案作废未完成或结果未确认，请重新执行以查看剩余数量`) |
+| Nothing long-expired | 200 with `retired: 0`; no write |
+
+##### 5. Good / Base / Bad Cases
+
+Good: a project flooded past 5000 proposals is retired in batches of 5000 until `remaining` is 0, after which the preview works again.
+
+Base: when nothing is long-expired, the step answers with zero `retired` and writes nothing.
+
+Bad:
+- deleting proposal rows, which breaks request-ID replay and the audit trail;
+- retiring unexpired or recently expired proposals;
+- comparing the cutoff through a raw string bind;
+- taking the heavy slot or the exclusive lease;
+- skipping the audit rows.
+
+##### 6. Tests Required
+
+- `test_design_proposal_retirement_api.py`:
+  - auth before disclosure and the project 404;
+  - the predicate per column, with counts;
+  - the exact cutoff boundary under a frozen clock;
+  - the 5000 batch by id with its remainder, and both caps at 5001;
+  - exact effects, the raw `updated_at` text (SQLite `CURRENT_TIMESTAMP`), and audit fields carrying each row's own credential;
+  - exactly one UPDATE and one INSERT after the single `BEGIN IMMEDIATE`, both counts before its one COMMIT, and a no-op with no DML and no COMMIT;
+  - design state unchanged, and a pinned review going stale;
+  - owner decide and agent apply answering 409 with a clock moved back;
+  - the removal lease giving 409, and the slot and a reader not blocking;
+  - writer reauthorization; a non-busy writer-start failure;
+  - faults (guard, audit insert, COMMIT) rolling back, each with its one exact ERROR line;
+  - log content; the closed body and query; the 64 KiB cap;
+  - file-backed WAL busy at BEGIN.
+- `test_design_proposal_retirement_measurement.py`: opt-in `CRF_C6_S3B_MEASURE=1` with `-s` prints one `C6_S3B_RESULT` line for a 5000-row retirement: an upper bound on the writer hold, and a competing writer's wait.
+
+##### 7. Wrong vs Correct
+
+Wrong: `text("… expires_at <= :cutoff")` with a whole-second datetime. The stored `…10:00:00.000000` sorts after the bound `…10:00:00`, so the boundary row survives. Correct: `AgentOperation.__table__.c.expires_at <= cutoff`, a typed bind.
+
+Wrong: `DELETE FROM agent_operation …` to unblock restore. Correct: a guarded `UPDATE … approval_state='rejected'` with one audit row per proposal, keeping the rows.
+
+#### C6 S3b-2a Restore Child-Column Indexes
+
+##### 1. Scope / Trigger
+
+This is a schema migration chosen by the human on 2026-12-03 after the D8 STOP (`research/s3b-plan.md`, "D8 Results"). Deleting parent rows made SQLite scan five unindexed FK child columns in full. For example, a restore that removes 4400 definitions held the writer for 43 s. There is no API, DTO or frontend change.
+
+##### 2. Signatures
+
+- `database._RESTORE_CHILD_FK_INDEXES` lists the five indexes:
+
+  | Name | Table | Column |
+  |---|---|---|
+  | `ix_agent_operation_definition_id` | `agent_operation` | `definition_id` |
+  | `ix_visit_form_form_id` | `visit_form` | `form_id` |
+  | `ix_field_form_id` | `field` | `form_id` |
+  | `ix_field_codelist_id` | `field` | `codelist_id` |
+  | `ix_field_unit_id` | `field` | `unit_id` |
+
+- `database._migrate_add_restore_child_fk_indexes(engine)` runs in `init_db()` right after `_migrate_add_performance_fk_indexes` and issues `CREATE INDEX IF NOT EXISTS` for each entry.
+
+##### 3. Contracts
+
+1. **Shape.** Each index is plain: non-unique, non-partial and single-column. On a design table, a single-column `UNIQUE` index or any partial `UNIQUE` index makes `read_schema_inventory` refuse every restore plan (`design_restore_plan.py:165-187`). A composite `UNIQUE` index passes only when it holds the table's scope column (`CHILD_PARENTS`, otherwise `project_id`) plus at least one more design column, as `uq_form_field` does.
+2. **Restore inventory.** The four design-table indexes enter `SchemaInventory.index_ddl`, and therefore the restore contract digest. `agent_operation` is outside the ten tables, so its index is not bound. C6 restore is unreleased, so the digest change cannot stale a live review.
+3. **Exports.** Full, user and project product copies carry the four design-table indexes, as VACUUM did. The Agent index is skipped together with its private table.
+4. **Startup.** On an existing database, the first startup builds the indexes once while holding the writer. Later startups are no-ops.
+5. **FK inventory (D9).** On the migrated schema, the only private FK into the nine dependent design tables is still `agent_operation.definition_id → field_definition.id`, which restore P6 handles.
+
+##### 4. Validation & Error Matrix
+
+| Situation | Result |
+|---|---|
+| Fresh or existing database | All five indexes exist after `init_db()` |
+| `init_db()` rerun | No error, same shapes, exactly one index leading each of the five columns |
+| A review pinned before the migration | The restore contract digest has drifted, so S3b-2b refuses it with 409 `RESTORE_REVIEW_STALE` |
+| An FK into a design table with no index led by its column | The FK-coverage test fails |
+| A new private inbound FK into a design table | The D9 test fails |
+
+##### 5. Good / Base / Bad Cases
+
+Good: a restore deleting thousands of definitions or forms finds each child row by index.
+
+Base: an empty database gets the indexes at creation.
+
+Bad: a `UNIQUE` variant, or a composite index whose leading column is not the FK.
+
+##### 6. Tests Required
+
+- `test_restore_child_indexes.py`:
+  - plain single-column shapes;
+  - an idempotent rerun with every index present and exactly one index leading each of the five columns;
+  - the restore contract digest drifting across the migration, so a review pinned before it reads as stale (S3b-2b's contract-drift test pins the 409);
+  - only the design-table indexes bound into the inventory;
+  - every FK into the nine dependent design tables leading at least one index (D8's invariant, against a future FK or a later rebuild);
+  - the D9 FK inventory on `init_db()`.
+- `test_database_export_product_copy.py::test_should_carry_design_child_indexes_and_skip_the_private_agent_index`: the source holds all five indexes; full, user and project copies keep the four design-table indexes with identical DDL and drop the Agent one.
+- `test_perf_fk_indexes.py`, the existing performance-index test, is unchanged.
+
+##### 7. Wrong vs Correct
+
+Wrong: `CREATE UNIQUE INDEX ix_field_form_id ON field(form_id)`, which turns every restore preview into 500 `RESTORE_SCHEMA_UNSUPPORTED`. Correct: `CREATE INDEX IF NOT EXISTS ix_field_form_id ON field(form_id)`.
+
+#### C6 S3b-2b Restore Apply
+
+##### 1. Scope / Trigger
+
+S3b-2b adds the restore engine `design_restore_apply_service.apply_restore`. In one SQLite transaction it:
+- replaces a project's design graph with a pinned S3a review's planned graph;
+- stores the pre-state as a `restore_protection` quick snapshot;
+- retires the reviewed Agent proposals;
+- rotates the design identity, consumes the review and commits one durable receipt.
+
+Trigger: a cross-table write engine that suspends the revision triggers (§17), writes private Agent state (§16) and adds durable receipts. Human decisions (D8, 2026-12-03): suspend the triggers inside the restore transaction, and reuse the reviewed plan only after a hash check. Not here: the HTTP route, receipt lookup/list and closed DTOs (S3b-3); the UI and README/operator text (S4).
+
+##### 2. Signatures
+
+- `apply_restore(scope, snapshot_id, *, review_id, token, request_id, response=None) -> dict` returns the receipt view `{request_id, committed_at, actor_username, target: {id, origin, content_hash}, protection: {id, content_hash}, resulting_revision, retired_proposals, detail}`. `committed_at` is naive UTC with microseconds and a `Z` suffix.
+- `detail` is the stored `receipt_json`: compact sorted JSON, at most 4096 bytes, with closed keys `{receipt_version: 1, restore_contract_version, review_id, source_revision, protection_capture_seq, logical_result_hash, detached_pointers, tables}`. `tables` holds `{survivors, targets, obsolete, rebound}` counts for the nine `DESIGN_TABLES`. It carries identifiers, hashes and counts only.
+- Receipt row: `design_restore_request` (S1a schema), unique per `(project_id, actor_user_id, request_id)`; its CHECKs bound ids, origin, counts and sizes.
+- `input_hash` is the SHA-256 of compact sorted JSON `{project_id, review_id, snapshot_id, token_sha256}`. The token itself is never stored or logged.
+- New helpers:
+  - `design_revision_service.suspend_design_triggers(conn)` (§17);
+  - `design_snapshot_service.read_project_design_payload(session, project_id)`, the raw payload, used only by the proof.
+  - `design_snapshot_service.check_design_links(payload)`, the proof's forward-closure check (every non-NULL FK stays inside the project).
+- Constants: `AUDIT_TOOL="shared_change.restore_retire"`, `PROTECTION_LABEL="恢复前保护"`, `RECEIPT_VERSION=1`, `OBSOLETE_NON_LEAF_ORDER=("field_definition","form","visit","codelist","unit")`.
+- Owner detail route `GET …/agent-access/changes/{id}` now presents a NULL `definition_id` as 0, as the list already did.
+
+##### 3. Contracts
+
+1. **Admission.**
+   - Order: `project_history_removal(project_id)`, then `c6_heavy_slot()`. Both are nonblocking, and either conflict is a write-free 409 `BASELINE_BUSY`.
+   - The removal lease is exclusive: it refuses while another removal or any history reader holds the project, and a running preview is such a reader.
+   - Previews, capture units and history reads that start during an apply are refused the same way.
+   - Both are released on every path, after a final rollback.
+2. **Read phase.** One deferred `BEGIN`, always rolled back, in this order:
+   1. reauthorize (current admin, active project);
+   2. replay lookup;
+   3. review gate;
+   4. resolve the target with the S3a resolver;
+   5. binding recheck;
+   6. capture current, whose `content_hash` must equal the review's `current_hash`;
+   7. rebuild the plan from the decoded target, whose logical hash and contract digest must equal the review's;
+   8. derive every write: parking values (one `uuid4` nonce per apply, inside the bounds the plan checked), changed survivor columns, T rows in logical-key order, changed Project allowlist columns and the encoded protection.
+3. **Replay.**
+   - In both phases, right after reauthorization: a committed `(project, actor, request_id)` with the same input hash returns its stored receipt.
+   - A replay runs no review, target, proposal, space or design check and writes nothing. It therefore survives a deleted target or protection and an over-cap proposal set.
+   - A different input hash is 409 `RESTORE_REQUEST_CONFLICT`.
+   - Request ids are scoped per actor.
+4. **Review gate.**
+   - Lookup by id, project, actor and token hash.
+   - A missing, foreign, wrong-token or other-target review is one 404.
+   - A consumed or expired review is 409. Usable means `consumed_at IS NULL AND expires_at > CURRENT_TIMESTAMP`.
+5. **Binding recheck (both phases).**
+   - These must all equal the review: owner_id (NULL included), the target's content hash, the full revision tag, the retirable proposal count and sorted-id digest, and the contract digest of the live inventory. Otherwise 409 `RESTORE_REVIEW_STALE`.
+   - More than 5000 retirable proposals is 413, with the apply wording.
+   - A pinned target cannot disappear: the quick-history `snapshot_pin` trigger refuses its deletion while the review is live.
+   - If that guard is ever missing, the review's `(project_id, target_id)` FK cascade deletes the review together with its target. The review gate then answers 404 `RESTORE_REVIEW_NOT_FOUND` before this recheck runs. The recheck's `target is None` branch is a defensive guard only.
+6. **Writer.**
+   - One `BEGIN IMMEDIATE` through `begin_writer`. Busy is a write-free 409 `BASELINE_BUSY`, raised with no exception context; any other start failure is 500 `RESTORE_APPLY_FAILED`.
+   - Then, without autoflush: reauthorize, replay, review gate and binding recheck.
+   - The in-lock capture must still equal `current_hash`, so even a silent change that fired no trigger reads as stale.
+   - Free space must be at least `MIN_FREE_BYTES` (1 GiB) + 2 × the protection's stored bytes. Otherwise 507 `RESTORE_STORAGE_FULL`: nothing is written and no history is deleted.
+7. **Protection.** `insert_quick_snapshot(…, "restore_protection", source_revision=<review source_revision>, creator=<admin id/username>, label="恢复前保护")`.
+   - It is immutable like every quick row.
+   - Its content hash equals the review's `current_hash` and becomes the receipt's `protection_hash`.
+   - It is a valid restore target, so A→B→A works.
+8. **Graph replacement.** Fixed order, each step exactly once:
+   1. ID-space recheck under the lock (422 `RESTORE_PLAN_INVALID`).
+   2. Fresh map: per table, the ascending T keys get `base+1…`, where `base = max(live max(id), max target key, 0)`.
+   3. `validate_id_map` (500 `RESTORE_MAP_INVALID`).
+   4. Inbound FK inventory over every table whose name does not start with `sqlite_`, into the nine dependent tables (O-8). The prefix is compared literally and case-insensitively; `LIKE 'sqlite_%'` would also skip legal names such as `sqliteaudit`. A composite FK, or one whose parent column is not `id`, is 500 `RESTORE_SCHEMA_UNSUPPORTED`.
+   5. P6: refuse a foreign-project Agent pointer.
+   6. Suspend the triggers (§17).
+   7. P1: park.
+   8. P2: delete O leaves.
+   9. P3: insert T non-leaves in `NON_LEAF_ORDER`.
+   10. P4: write the changed Project allowlist columns, then the S rows (`NON_LEAF_ORDER`, then `LEAF_ORDER`), grouped by changed column set (logical differences plus parked columns).
+   11. P5: insert T leaves.
+   12. Detach same-project Agent pointers (§16).
+   13. P7: delete O non-leaves in `OBSOLETE_NON_LEAF_ORDER`.
+   14. Retire the reviewed proposals (§16).
+   15. Prove.
+   16. Reinstall the triggers, and the contract digest must match again.
+
+   Rules for every step:
+   - DML is `INSERT OR ABORT` (every row lands or the statement raises), `UPDATE OR ABORT … WHERE id=?`, or `DELETE … WHERE id IN (SELECT value FROM json_each(?))`. Updates, deletes and the retirement update must touch exactly the expected rows.
+   - FK values are mapped through the T map; S ids and project ids are never remapped.
+   - Every delete first asserts that no live row in any inbound table points at the ids being deleted, so no CASCADE or SET NULL ever fires. A hit is 500 `RESTORE_APPLY_INVALID`.
+   - Design rows' `updated_at` and other private timestamps are never written. New `field_definition`/`form_field` rows take their server defaults.
+9. **Proof (S3a contract 5, post-insert half).**
+   - Re-read the raw payload. It must be closed (`check_design_links`): every non-NULL FK points at a row of the same project. Without closure, an unmapped T link that lands on another project's reused id would read back as its own logical key.
+   - Apply `inverse_mapped_payload`; `logical_result_hash` must equal the review's `result_hash`.
+   - Per table, the map range must lie within the final ids, and the unmapped final ids must be exactly the reviewed survivors.
+   - Otherwise, including any read or closure failure, 500 `RESTORE_APPLY_INVALID`.
+10. **Commit.**
+    - `rotate_project_design_identity`, then a guarded review consume (`consumed_at` in naive UTC; a lost race is 409 `RESTORE_REVIEW_UNUSABLE`), then the receipt insert (`resulting_revision` read after rotation), then one COMMIT.
+    - If COMMIT raises, the answer is 500 `RESTORE_OUTCOME_UNKNOWN`. The client refreshes receipts instead of retrying.
+    - Any other failure before COMMIT rolls back everything: graph, DDL, protection, retirement, rotation and consume. The answer is the coded refusal, or else 500 `RESTORE_APPLY_FAILED`.
+11. **No deletion of files or history.** The engine never removes files or quick/formal history rows; cleanup stays with S2 and S1b-4.
+12. **Logs.**
+    - One INFO line per success: project, request, target, protection and actor ids, plus the retired and detached counts.
+    - One INFO line per replay.
+    - One ERROR line with the code for a coded refusal at 500 or above (`Restore refused … code=…`).
+    - One ERROR line with the exception type for an uncoded failure, or for an unknown outcome, which is never logged twice.
+    - No ERROR line for a 4xx refusal.
+    - Never the token, hashes or design values.
+13. **S3b-3 handoff.**
+    - The route validates `request_id` (32 lowercase hex), `review_id` and `token` in its closed DTO before calling. The engine only relies on the receipt CHECKs as a last line, where an invalid id rolls back as 500 `RESTORE_APPLY_FAILED`.
+    - The route also owns `Cache-Control: no-store`, receipt lookup/list and the final measurement. Delivered in "C6 S3b-3 Restore Route, Receipt Lookup and List" below; the receipt view and the request-identity statement moved, unchanged, into `design_restore_receipt_service.py`.
+
+##### 4. Validation & Error Matrix
+
+| Situation | Result (fixed message, no echoed values) |
+|---|---|
+| Removal lease, reader or heavy slot held | 409 `BASELINE_BUSY` (`项目留档正在读取、生成或清理，请稍后重试`) |
+| Not an admin / missing or recycled project, in either phase | 403 / 404 `项目不存在或已回收` |
+| Committed request with the same input | the stored receipt; no check, no write |
+| Same request id, different input | 409 `RESTORE_REQUEST_CONFLICT` (`该恢复请求编号已用于另一次恢复，未执行本次恢复`) |
+| Unknown, foreign, wrong-token or other-target review | 404 `RESTORE_REVIEW_NOT_FOUND` (`恢复审阅不存在或不属于当前管理员，请重新预览`) |
+| Consumed or expired review | 409 `RESTORE_REVIEW_UNUSABLE` (`恢复审阅已使用或已过期，请重新预览后再确认`) |
+| Owner, target, revision, proposal set, contract, current hash or planned hash drift | 409 `RESTORE_REVIEW_STALE` (`确认前项目设计、负责人、目标快照或 Agent 提案已变化，请重新预览`) |
+| More than 5000 retirable proposals | 413 `RESTORE_PROPOSAL_LIMIT_EXCEEDED` (`待失效的 Agent 共享定义变更提案超过 5000 条，不能执行恢复`) |
+| SQLite busy at the apply `BEGIN IMMEDIATE` | 409 `BASELINE_BUSY` (`项目正在写入，请稍后重新确认恢复`) |
+| Free space below 1 GiB + 2 × protection | 507 `RESTORE_STORAGE_FULL` (`数据库所在磁盘空间不足，未执行恢复，也未删除任何历史记录`) |
+| No int64 room for T ids under the lock | 422 `RESTORE_PLAN_INVALID` |
+| Invalid apply map | 500 `RESTORE_MAP_INVALID` |
+| Composite or non-`id` inbound FK; reinstalled schema drift | 500 `RESTORE_SCHEMA_UNSUPPORTED` |
+| Live inbound reference to a deleted row, foreign Agent pointer, rowcount or retirement mismatch, failed proof (including a final FK that leaves the project) | 500 `RESTORE_APPLY_INVALID` (`当前数据无法安全执行这次恢复，未做任何修改`) |
+| Any other failure before COMMIT, including a non-busy writer start | 500 `RESTORE_APPLY_FAILED` (`恢复未完成，未做任何修改；请刷新恢复记录确认后再决定是否重新预览`) |
+| COMMIT raises | 500 `RESTORE_OUTCOME_UNKNOWN` (`恢复结果未确认；请刷新恢复记录查看是否已完成，不要自动重试`) |
+
+##### 5. Good / Base / Bad Cases
+
+Good: an administrator confirms a pinned review. The design returns to the snapshot's values, with fresh ids for re-added rows. The pre-state becomes a new `restore_protection` snapshot that can itself be restored. The pinned proposals are rejected with audit rows, and the same request replays its receipt.
+
+Base: a target equal to the current design still stores a protection, rotates the identity and consumes the review.
+
+Bad:
+- applying a plan computed at confirm time instead of the reviewed one;
+- letting a live `ON CONFLICT REPLACE` clause or an FK action delete or null rows silently;
+- dropping triggers with `IF EXISTS`;
+- trusting a proof recapture without checking that its links stay inside the project;
+- rotating before the proof;
+- reporting success before COMMIT is confirmed, or retrying an unknown outcome automatically;
+- nulling another project's Agent pointer.
+
+##### 6. Tests Required
+
+- `test_design_restore_apply.py` (69), shared fixtures in `restore_apply_helpers.py`:
+  - the outcome: triggers byte-exact, revision +1 with a new incarnation, protection fields and immutability, receipt row and view;
+  - a no-op restore that still rotates;
+  - replay after target or protection deletion and with over-cap proposals; request conflict; actor-scoped ids;
+  - the review 404/409 cases;
+  - staleness before the read phase and between phases: per bound field, per design table, and a silent trigger-free change;
+  - the 413 apply wording; reauthorization 403/404; admission 409 for removal, reader and slot; the non-busy writer start;
+  - the free-space boundary (one byte short gives 507, the exact reserve passes);
+  - a fault after each of 15 steps rolling back to the exact prior state; an altered reinstall; a COMMIT failure;
+  - no file or history deletion call;
+  - a closed receipt detail of at most 4096 bytes;
+  - deleting the admin keeps receipts and audits;
+  - A→B→A;
+  - the single INFO line.
+- `test_design_restore_apply_graph.py` (40):
+  - parking shapes (below min, above max, a sentinel with one shared nonce, null for a definition swap);
+  - visit-form rebind; fresh ids for re-added instances, allocated under the lock; int64 exhaustion;
+  - a forged map; a skipped map entry and survivor drift caught by the proof; an unmapped link landing on another project's reused id, caught by the closure check;
+  - design-row timestamps left to the database;
+  - inbound reference refusal (including an unregistered table named `sqliteaudit`) and the allowed delete; a composite and a non-`id` FK;
+  - a foreign Agent pointer; detachment with owner views showing 0, plus Agent replay and rejection;
+  - retirement fields and audit rows;
+  - CHECK boundary values; annotation bytes; the Project allowlist;
+  - the O-1 property test: 16 seeds × 14 mutation operations, asserting the proved hash, `foreign_key_check` and the triggers.
+- `test_design_restore_apply_concurrency.py` (3, file-backed WAL):
+  - a held writer gives a write-free 409;
+  - the apply holds the writer and refuses a preview during its DML;
+  - an apply during a preview is refused, and the preview still pins.
+- `test_design_restore_apply_guards.py` (23), for rechecks an ordinary apply never trips:
+  - a trigger-free change refused in the read phase before any writer;
+  - a rebuilt plan whose result hash or contract digest no longer matches;
+  - a same-size proposal set swapped between the phases;
+  - a target changed behind its guard between the phases. A rehash is 409 `RESTORE_REVIEW_STALE`. A deletion takes the review with it through the FK cascade, so it is 404 `RESTORE_REVIEW_NOT_FOUND`. Neither writes;
+  - schema drift left after the trigger reinstall;
+  - a review used up before its consume;
+  - a request committed between the phases: same input replays, other input conflicts;
+  - reauthorization before a replay, in the read phase and in the writer; a non-limit proposal read error passing through unchanged;
+  - update, delete and retirement statements that miss an expected row;
+  - a missing revision trigger aborting the suspension (no `IF EXISTS`);
+  - the log lines: the replay INFO, the type of an uncoded failure, an unknown outcome logged once, the code of a coded server refusal, and no ERROR for a client refusal.
+
+##### 7. Wrong vs Correct
+
+Wrong: build a fresh plan at confirm time and apply it; the administrator would replace the graph with one never reviewed. Correct: rebuild under the read snapshot, require the reviewed current hash, logical result hash and contract digest, and require the in-lock capture to equal the reviewed current hash before the first write.
+
+Wrong: `DELETE FROM unit WHERE id IN (…)` and let `field.unit_id ON DELETE SET NULL` quietly rewrite survivors. Correct: assert that no live row points at the ids first, then delete with an exact rowcount.
+
+Wrong: `DROP TRIGGER IF EXISTS` during apply, which hides a missing trigger. Correct: a plain `DROP TRIGGER`, so a missing one aborts the transaction.
+
+#### C6 S3b-3 Restore Route, Receipt Lookup and List
+
+##### 1. Scope / Trigger
+
+S3b-3 puts the S3b-2b engine behind the administrator API:
+- one current-admin control POST that applies a pinned review;
+- an actor-bound receipt lookup and a project receipt list (`design.md:42`, `:52`);
+- a receipt link on quick protection details.
+
+Trigger: a control API whose body carries a one-time credential, durable outcome discovery, and the §17 refusal of frozen browser seeds after rotation. Not here: the UI and README/operator text (S4). S3b-3 changes no frontend code. Final measurement results live in `research/s3b-plan.md` ("S3b-3 Progress").
+
+##### 2. Signatures
+
+- `POST /api/admin/projects/{project_id}/quick-history/{snapshot_id}/restore` → 200 `RestoreReceipt`.
+  - Closed body `RestoreApplyRequest {review_id: 32 lowercase hex, token: 64 lowercase hex, request_id: 32 lowercase hex}`.
+  - `snapshot_id` is a bounded `str` (1–64), as for the preview, so any non-quick reference reaches the review gate's one 404.
+  - `control_scope` does the preflight only; `apply_restore` owns the lease, the slot and both transactions.
+- `GET /api/admin/projects/{project_id}/quick-history/restores/{request_id}` → 200 `RestoreReceipt`; `request_id: OpaqueId`; `archive_scope` (shared lease, one coherent read).
+- `GET /api/admin/projects/{project_id}/quick-history/restores?limit=&before=` → 200 `RestoreReceiptList {items, total, limit, next_before}`. `limit` is 1–100 (default 20); `before` is 1 to 2^63−1.
+- Quick detail (`GET …/design-history/{record_id}`, `QuickHistoryDetail`) gains `restore_receipt: RestoreReceiptItem | null`.
+- `services/design_restore_receipt_service.py`:
+  - `receipt_view(row)` and `request_statement(project_id, actor_user_id, request_id)`, shared by the engine's replay, its receipt read-back and the lookup;
+  - `find_receipt(scope, request_id)`, `list_receipts(scope, limit, before)`, `protection_receipt(session, project_id, protection_id)`.
+- DTOs (`schemas/design_quick_restore.py`): `ReviewToken`, `RestoreOrigin`, `RestoreApplyRequest`, `ReceiptTarget`, `ReceiptProtection`, `ReceiptTableCounts`, `ReceiptDetail` (closed keys; `tables` holds exactly the nine design tables), `RestoreReceipt`, `ReceiptProtectionState`, `RestoreReceiptItem`, `RestoreReceiptList`.
+- Router: `RESTORE_APPLY_SUFFIX = "/restore"` joins `CONTROL_REFUSALS`, so the apply body has the 64 KiB control cap and its own refusal text.
+
+##### 3. Contracts
+
+1. **Apply order.**
+   - The 64 KiB cap (413) and JSON decoding (422) may precede authentication, as for S1b/S3a, because FastAPI decodes JSON before it resolves dependencies.
+   - Then `control_scope` (401/403 before any disclosure), the closed body and path (422 with the fixed control refusal), the query refusal (`_history_query(request, set())`), and `apply_restore`.
+2. **One receipt document.**
+   - A fresh apply, its replay and a lookup return the same `RestoreReceipt`, with status 200.
+   - Every response carries `Cache-Control: no-store`. No `X-CRF-Design-Revision` header: the new tag lives only in `resulting_revision` (§17).
+   - Receipts live as long as the project. `ReceiptDetail` accepts only version 1 today; a later receipt or restore-contract version must keep reading version 1, or lookups of old receipts become uncoded 500s.
+3. **Lookup.**
+   - Bound to `(project, current admin, request_id)`. Another admin's request, another project's request and a request that never committed are one 404 `RESTORE_REQUEST_NOT_FOUND`.
+   - While an apply holds the exclusive removal lease, an authorized lookup gets 409 `BASELINE_BUSY`.
+   - A 404 means "not committed". Neither a 404 nor a transport failure authorizes an automatic reapply.
+4. **List.**
+   - Every current admin sees all of the project's receipts.
+   - Order: receipt id descending, which is commit order. It equals the protection-sequence order while protections exist and stays defined after they are deleted.
+   - Keyset paging: `before` is an exclusive receipt-id bound; `next_before` is the last item's id when more rows exist, otherwise null. `total` counts the project's receipts.
+   - Items: `{request_id, committed_at (Z), actor_username, target {id, origin, content_hash}, protection {id, retained}, resulting_revision, retired_proposals}`. `retained` says whether the protection snapshot still exists in the project.
+5. **Protection link.** A quick detail's `restore_receipt` is the list item of the receipt whose `protection_id` is that snapshot, or null. Formal detail is unchanged.
+6. **Unknown outcome.** On 500 `RESTORE_OUTCOME_UNKNOWN` the engine attempted COMMIT exactly once. Only lookup and list resolve it: 200 with the receipt if it committed, 404 if it did not. The route never retries.
+7. **Old browsers (§17).**
+   - After a restore, the owner's pre-restore tag gets 409 `STALE_STATE` from core writers (full tag) and from identity-only management writers (the incarnation rotated).
+   - A tag read after the restore equals `resulting_revision` and writes normally.
+   - The existing RWG frontend handling classifies these 409s (`TARGET_CHANGED` for management writes).
+8. **Data.** The route adds no log line. The token is never stored, logged or echoed. Responses carry ids, hashes, counts and the admin username only.
+
+##### 4. Validation & Error Matrix
+
+| Input/state | Result (fixed message, no echoed values) |
+|---|---|
+| Anonymous / invalid bearer / non-admin | 401 / 401 / 403, no `code` |
+| Missing or recycled project | 404 `项目不存在或已回收`, no `code` |
+| Apply body with an extra, missing or non-string field, a wrong length or case, non-hex text, or array/null/empty/malformed JSON; `snapshot_id` over 64 characters | 422 `恢复确认请求格式不正确，请检查审阅编号、确认凭据和请求编号` |
+| Apply body over 64 KiB; query string over 4096 bytes | 413 `BASELINE_LIMIT_EXCEEDED` |
+| Any query on apply or lookup; an unknown or duplicate list parameter | 422 `历史查询参数无效，请检查分页或筛选范围` |
+| List `limit` outside 1–100, `before` outside 1 to 2^63−1 or not an integer; a malformed lookup `request_id` | 422 `留档请求格式不正确，请检查编号、标签、备注和确认项` |
+| Lookup of another admin's, another project's or an uncommitted request | 404 `RESTORE_REQUEST_NOT_FOUND` (`没有找到这次恢复的完成记录（未提交或不属于当前管理员）；请勿自动重试，需要时请重新预览后再确认`) |
+| Lookup or list while an apply holds the removal lease | 409 `BASELINE_BUSY` |
+| Engine refusals | unchanged from the S3b-2b matrix |
+
+##### 5. Good / Base / Bad Cases
+
+Good: an administrator confirms and the browser loses the response. The same administrator, or a UI that has cleared its memory, finds the receipt through the list or its own request id, and nothing is applied twice.
+
+Base: a deleted protection keeps its receipt, and the list reports `retained: false`.
+
+Bad:
+- retrying an apply after a 500 or a transport error;
+- reading a lookup 404 as permission to reapply;
+- echoing the token, or letting one administrator look up another's request;
+- returning the new tag in a header that a browser cache adopts.
+
+##### 6. Tests Required
+
+- `test_design_restore_apply_api.py` (68, `init_db()` schemas through `restore_apply_helpers`):
+  - authorization before disclosure on all three routes (no `code`, no-store, no write); a missing or recycled project;
+  - 15 closed-body refusals, the exact 64 KiB cap and one byte over (both no-store), an over-long path, any query and an over-long query on apply and lookup;
+  - one review 404 for a wrong token, review, actor or target, or a non-quick reference;
+  - the success receipt equal to the stored row, with no revision header; replay without a second apply; request conflict; removal and slot busy;
+  - an unknown outcome with a lost and with a durable COMMIT: one attempt, a no-store 500, then lookup 404 or 200;
+  - lookup equality, actor and project binding, malformed ids; busy lookup and list, with the owner still 403;
+  - the list across two admins sharing one request id (A→B→A); keyset pages whose request ids and wall clock do not follow commit order, an exactly full page, default 20 and maximum 100; `retained` mixing a deleted and a kept protection; the protection link;
+  - core and management writers refusing the pre-restore tag; a reload whose tag equals `resulting_revision`, which both writer kinds accept;
+  - no log line from the router or the receipt reader, exactly one engine line, and the token in no log record or response.
+- `test_design_restore_apply_measurement.py` (opt-in `CRF_C6_S3B_MEASURE=1`, `pytest -s`): the real preview and apply on file-backed WAL `init_db()` schemas with the production pragmas; the seven reachable D8 shapes × 3 runs with 5000 retirable proposals; a cold writer and a competing-writer probe. It asserts a verified eviction (`cold`; a warm writer would understate the hold) and outcomes only (5000 retired, `foreign_key_check` clean, the other project untouched, rotation, row count), and prints timings with a `stop` flag at 5 s. `hold_s` spans the whole COMMIT call, including SQLite's passive WAL auto-checkpoint after the write lock is released, so it is an upper bound; `probe_longest_s` is the contention a competing writer saw.
+
+##### 7. Wrong vs Correct
+
+Wrong: the UI answers a lookup 404 with "apply again". Correct: 404 means not committed; the administrator decides, and a new confirmation needs a usable review.
+
+Wrong: look receipts up by `request_id` alone, so one administrator can read another's outcome or seem to own it. Correct: `(project, actor, request_id)` through the same `request_statement` that the engine's replay uses.
+
+#### C6 S4a-1 Read Host
+
+##### 1. Scope / Trigger
+
+The existing administrator history host consumes the accepted S1b composed list and quick detail only. Keep formal capture/request/original/delete and comparison behavior (comparison selection changed at S4b-2, see C6 S4b-2 below); no backend/useApi/App/Admin/preview changes or new worker/control. Other S4 policy/status/cleanup/quick deletion/repair surfaces remain separate work.
+
+##### 2. Signatures
+
+`useDesignBaselines(active)` reads `/design-history?limit=20&offset=…`, exposes `formalTotal/quickTotal`, and sends quick detail to `/design-history/{id}`; formal detail retains `/design-baselines/{id}`. Pure frozen `HISTORY_ORIGIN_LABELS` and `historyCapabilityLabel(record)` exports in `useDesignBaselineComparison.js` serve both components; at S4a-1 they did not change comparison query/report selection (C6 S4b-2 below later routes the comparison by kind and keeps the report formal-only).
+
+##### 3. Contracts
+
+Preserve server order, not a client timeline: formal first, quick capture-sequence descending. Counts come from the full server response, not the page. Before publishing a list, require an items array and every row's exact selected project and `formal_pair|data_only` kind. Before quick-detail publication, match requested ID, selected project, data_only kind and a nonnull nonarray object snapshot. Check uninterrupted current scope/ticket before validation/publication. No old-list fallback, client re-sort or retry. Quick rows offer view and, since S4b-1, explicit deletion (C6 S4b-1 below); details disclose origin/sequence/stored+expanded bytes/canonical+restorable hashes and automatic-width design preview, never layout/artifact/original/Logo/attachment claims. Display no-producer/no-restore and list-metadata-not-integrity caveats; actual quick lists may be empty. Formal operations remain unchanged; comparison options were formal-only at S4a-1 and admit quick records since S4b-2 (C6 S4b-2 below).
+
+Pointer (S4a-2): the no-producer caveat is superseded by the S4a-2 F-1 copy (C6 S4a-2 below); "仅供只读查看"/view-only quick rows changed at S4b-1 (C6 S4b-1 below) and the no-restore wording at S4c-2b.
+
+##### 4. Validation & Error Matrix
+
+| Input/state | Result |
+|---|---|
+| Foreign/unknown-kind/malformed list; mismatched quick detail |Safe local error; reject new page/detail, retain old list, no fallback/retry or mutation |
+| Current401/403 |Existing auth handling clears sensitive state and both counts |
+| Current404/409/500 |Safe request error, old list retained, no automatic request |
+| Project A→B→A, KeepAlive leave, auth/token generation or disposal before settlement |Discard late success/error/follow-up; existing reset paths clear sensitive state |
+
+##### 5. Good / Base / Bad Cases
+
+Good: backward quick timestamps still display server sequence order, protection is labeled, quick offers no originals. Base: zero quick records does not claim an automatic job ran. Bad: mark newest wall time verified, let quick use formal download/delete or comparison controls (S4b-1/S4b-2 add quick-specific deletion and composed comparison, never the formal ones), keep foreign page rows or revive departed detail.
+
+##### 6. Tests Required
+
+Host mounts cover mixed order/counts/paging/actions, quick hashes/automatic preview/no storage writes, malformed project/kind/detail rejection, no retry/fallback,401/403reset,404/409/500retention and late list/detail across project/auth/KeepAlive/disposal. Label node tests preserve vocabulary/immutability. Keep existing formal assertions; comparison spec changes only its real-host list mock to the new URL/required DTO fields, never shared fixtures/assertions. Test KeepAlive DOM continuity, not Object.is between distinct VTU wrapper.vm proxies; keep the Vue warning/clock gates. Comparable full coverage/lint/build and separately labeled browser evidence remain required; mounts are not live-browser acceptance.
+
+##### 7. Wrong vs Correct
+
+Wrong: fall back to formal GET when composed data fails validation, expose quick Word actions, or reinterpret empty quick history as a completed job. Correct: fail closed under the same project/lifetime/session ticket, preserve formal-only actions and the formal comparison endpoint/report (S4b-2 adds composed comparison for quick sides), and truthfully preview validated quick design with automatic widths only.
+
+#### C6 S4a-2 Status, Policy and Cleanup-Preview Host
+
+##### 1. Scope / Trigger
+
+The S4a-1 host gains the truthful producer copy (F-1), a global collapsible automatic-snapshot status card with the file-policy editor, and a per-project read-only cleanup preview. Trigger: new frontend consumers of the accepted S1b/S2 status, policy and cleanup-preview DTOs plus a policy write path. No backend/useApi/App/Admin change and no automatic request. Quick deletion, mixed comparison, receipts, restore and repair remain separate S4b/S4c work.
+
+##### 2. Signatures
+
+- `quickHistoryLabels.js` (pure): frozen `QUICK_CAPTURE_LABELS`(12)/`QUICK_CLEANUP_LABELS`(4)/`QUICK_CLEANUP_REASON_LABELS`(4)/`QUICK_ROUND_LABELS`(4)/`QUICK_LIFECYCLE_LABELS`(3)/`QUICK_VERIFICATION_LABELS`(3)/`QUICK_EXCLUSION_LABELS`(2); `codeLabel(labels, code, empty='无记录')`; `formatExactBytes`, `formatDecimalMegabytes` (digit shift, 1 MB = 1,000,000 bytes, exact to 2^53−1), `formatQuotaBytes`; `readPolicyInteger`, `policyForm`, `buildPolicyBody(form) -> {body|null, errors}`, `isPolicyResponse`, `samePolicy`, `policyTightens`, `describePolicy`, `describeUnmet`, `describeOrigin`; `MAX_POLICY_INTEGER = Number.MAX_SAFE_INTEGER`.
+- `useQuickHistoryControls.js`: `QUICK_STATUS_PAGE_SIZE = 20`; `useQuickHistoryStatus(activeRef, onAccessLost)` returns the status/editor refs (including `summaryUnconfirmed` and the computed `saveBlocked`, which both the save button and the `savePolicy` guard use) plus `toggle/load/openEditor/closeEditor/savePolicy/rereadPolicy`; `useQuickCleanupPreview({projectId, active}, onAccessLost) -> {preview, loading, error, load}` (one options object instead of the plan's positional arguments).
+- `QuickHistoryControls.vue` (prop `active`) and `QuickCleanupPreview.vue` (props `projectId`, `active`) both emit `access-lost`. `DesignBaselinesView.vue` mounts the card after the top alert and `<QuickCleanupPreview v-if="projectId" :key="projectId">` after history paging; both events call `loseArchiveAccess()`, which clears `projectId` and `projects`.
+- Requests, all through `api`: `GET /api/admin/quick-history/status?limit=20&offset=(page−1)·20`, `GET|PUT /api/admin/quick-history/policy`, `GET /api/admin/projects/{id}/quick-history/cleanup-preview`.
+
+##### 3. Contracts
+
+- **F-1 copy** (static): quick records come from the server's background automatic-snapshot task (about every 5 minutes while it runs) and hold design data only; this page shows them read-only and does not yet offer restore (superseded at S4b-1: the page also deletes single quick records, see C6 S4b-1); live state is in the global card. Formal-pair, exchange-file and manual-archive sentences stay.
+- **Card.** Collapsed by default: no request and no status content. Expanding sends exactly one status GET; refresh and paging are explicit. Publication requires the uninterrupted lifetime/session/active/expanded scope, the newest ticket, then a shape check (boolean `automatic_capture_available` and `round.recorded`, valid policy, `items` rows with safe-integer `project_id` and both origins, safe-integer `total`). It never reopens or re-reads by itself.
+- **Display.** The live line uses `automatic_capture_available` only ("在本服务进程中运行" / "未在本服务进程中运行", i.e. the loop, not the process); not running means no automatic capture or cleanup. The round line reads "尚无轮次记录" when unrecorded, otherwise label + UTC time, with the caveat that a row is not proof of success. Rows show `recorded` ("尚无记录"), capture/cleanup/reason labels, `checked_at`/`last_captured_at`/`last_capture_seq` ("无记录" when null), per-origin count + exact bytes (decimal MB) + past-age count ("不适用" when null) and `active_pins`. Unknown codes render "其他（code）"; null never renders as success. `skipped_changed`/`changed` read as a design **or** project-state change (revision, lifecycle, owner or latest identity).
+- **Policy editor.** Opened from the displayed `status.policy`. Text inputs parse strict decimal integers 1..2^53−1 (no sign, leading zero, exponent or full-width digit) so exact values survive. Days are always required (complete rules even when disabled); enabled size requires bytes; disabled size sends the parsed bytes or null. The size rule is labelled "存储上限": it counts stored (compressed) bytes of scheduled rows only, not expanded bytes. The 300 s interval is not editable.
+- **Tightening confirmation** (accepted deviation from the plan): newly enabling a rule, fewer days, lower bytes, or no baseline requires `ElMessageBox.confirm` ("收紧保留策略", "保存并收紧"/"返回修改") first; its text says more scheduled snapshots *may* be deleted from the next round. Normally the body is compared with the displayed `status.policy` ("新策略比当前显示的策略更严格"). In the unknown-outcome editor below, the page compares the body with every policy it has read: the post-settlement `serverPolicy` reading and `status.policy`, which a later 刷新状态 may have refreshed. Any tightening asks ("此前的保存结果未确认；新策略比页面上已读取到的策略更严格"), and so does a missing reading ("未能确认服务器当前策略，新策略可能更严格"). A stale pre-save summary can only add a confirmation, never remove one. Cancel keeps the input and sends nothing; a confirmation accepted after the page was reset sends no PUT and, while still mounted, warns "确认期间本页已重置，保存请求未发送，策略未保存" (nothing after unmount).
+- **Save.** `saving` admits one PUT and is cleared only by that request's `finally`; `reset()` never clears it, so collapse and reopen cannot start a concurrent PUT. Saves and reads are mutually exclusive: `saveBlocked` (`!editing || !draft.body || saving || loading || rereading || (summaryUnconfirmed && !saveUnknown)`) refuses a save while a status read or a manual server-policy re-read is in flight, or while the summary is marked outside the unknown-outcome editor (below). Refresh, paging and manual re-read are disabled while `saving`.
+  - 200 whose body passes `isPolicyResponse` and `samePolicy` with the sent body: first invalidate any in-flight status read (`statusTicket += 1`, `loading = false`) so an older read cannot restore the previous policy, then replace `status.policy` immutably, clear the summary mark and close the editor.
+  - 401/403: reset and `access-lost`.
+  - Other 4xx (422, pre-auth 400/413): definite refusal "策略未保存：…", input kept, no GET.
+  - 5xx, status-less transport/parse failure, or a malformed/mismatched 200: unknown outcome. Mark the summary (below), warn, keep the input, invalidate every earlier policy read (`policyTicket += 1`, clear the shown reading) and send exactly one GET after the PUT settled; show it separately as "服务器当前读取到的策略", never copied into the form or summary. Further reads are manual, disabled while saving, and block saving while in flight. Never an automatic PUT. An explicit re-save stays possible in this editor (tightening judged as above); 取消编辑 discards the reading but keeps the mark, so editing again needs a successful 刷新状态 first. The paragraph and note say "此前的保存结果未确认", because a later re-save in the editor may itself be definitely refused.
+  - A PUT that settles after its scope ended (collapse, deactivation, auth/storage/session change) publishes nothing. While the composable is still mounted, a definite 4xx refusal shows "策略保存请求返回前本页已重置；服务器拒绝了该请求，策略未保存：…" without marking; any other settlement shows one neutral warning "策略保存请求返回前本页已重置，未确认是否已保存；请展开「自动快照状态（全局）」或点击「刷新状态」，核对服务器当前策略". After unmount nothing is shown.
+  - **Summary mark.** An unknown outcome, or a non-refusal settlement after a reset while the card has been re-expanded, means the summary may predate that save. `summaryUnconfirmed` marks it with a `role="status"` note containing "此摘要可能早于该保存": in the unknown-outcome editor it points to the reading or 刷新状态; otherwise it says editing and saving wait for 刷新状态, and 编辑策略 and save are disabled, with code guards in `openEditor` and `saveBlocked`. The mark records the current `statusTicket`. Only a successful status read issued afterwards (ticket greater than the recorded one: 刷新状态 or paging), a confirmed 200, or `reset()` clears it; a read already in flight does not. An editor already open keeps its input, and after the refresh the tightening check compares against the refreshed policy.
+  - Last writer wins; a running loop applies a saved policy from its next round, a stopped loop applies nothing.
+- **Cleanup preview.** Rendered only for a selected project and keyed by it; reads only on button click. Publication requires current lifetime/session/active/project, the newest ticket and a shape check (exact `project_id`, string `evaluated_at`, valid `policy`, boolean `automatic_cleanup_available`, both origins, `limits_unmet`, `full_plan`, `next_batch`). It shows every DTO field with exact bytes, including "依据的保留策略" (age and size lines of the policy the server used, so an older preview is not read as the current policy), "不适用" for null rules, protection rows as outside automatic cleanup, and says it is a hypothetical projection that deletes nothing.
+
+##### 4. Validation & Error Matrix
+
+| Input/state | Result |
+|---|---|
+| Host mount, collapsed card, project switch | No quick-history request |
+| Status malformed / 404 / 409 / 500 / transport | "自动快照状态读取失败：…", old status kept, no retry |
+| Status, policy or preview 401/403 | Reset, error toast, `access-lost`; host clears selection and project list |
+| Invalid policy draft | Save disabled, inline errors, no request |
+| Save while a status read is in flight | Refused (UI and code), no PUT |
+| Refresh/paging while saving | Disabled; an older in-flight status read is discarded after a matching 200 |
+| Policy non-auth 4xx | "策略未保存：…", input kept, no GET |
+| Policy 5xx / no status / malformed or mismatched 200 | Unknown-outcome warning, summary marked, earlier policy reads invalidated, one fresh GET policy, summary unchanged, no second PUT |
+| Unknown-outcome re-read fails | "未能读取服务器当前策略：…"; manual re-read only |
+| Re-save in the unknown-outcome editor | Allowed; confirmed when it tightens against the post-settlement reading or the (possibly refreshed) summary, and always without a reading ("未能确认服务器当前策略"); a confirmed 200 clears the mark; a definite 4xx keeps the mark and the "此前的保存结果未确认" wording |
+| Save while a manual 重新读取服务器策略 is in flight | Refused (UI and code); allowed again once it settles |
+| 取消编辑 after an unknown outcome | Reading discarded, mark kept; 编辑策略 refused (UI and code) until a successful 刷新状态 |
+| PUT settles after collapse, deactivation, auth/storage/session change | Nothing published; one neutral "未确认是否已保存" warning naming 展开 / 「刷新状态」 while mounted; none after unmount |
+| Same, while the card has been re-expanded | Summary marked "此摘要可能早于该保存"; edit and save refused (UI and code) until a status read issued after the settlement succeeds; an earlier in-flight read does not clear the mark |
+| Definite 4xx refusal settling after such a reset | "…服务器拒绝了该请求，策略未保存：…" while mounted, no mark; none after unmount |
+| Tightening confirmation accepted after collapse, deactivation, auth/storage/session change | No PUT; "确认期间本页已重置，保存请求未发送，策略未保存" while mounted; none after unmount |
+| Preview 404 | Old preview cleared; "项目不存在或已进入回收站…" |
+| Preview 409 `BASELINE_BUSY` | Neutral busy text, old preview kept |
+| Preview other error, malformed (incl. policy) or foreign project | Error text, old timestamped preview kept |
+| Collapse, deactivation, `crf:auth-expired`, cross-tab `crf_token` storage, silent session change, unmount, project A→B→A before a read settles | Late read success/error discarded without message; card collapsed / preview cleared |
+
+Known inherited limit: the server refreshes the token on every authenticated response (`dependencies.py:32-33`) and `useApi` treats any token change as a new session, so a request in another tab of the same origin resets this card (and the S4a-1 host) and drops half-typed policy input. Identity-based session comparison is a §3 change outside this slice; the neutral warning above keeps a dropped save outcome from passing silently. An `ElMessageBox.confirm` left open after a reset is not closed (no global `ElMessageBox.close()`, as in `useDesignBaselines.remove()`); confirming it sends nothing and says so. A 401/403 that settles after a reset is only reported as not saved; like every late result it does not trigger `access-lost`, so the host keeps its project list until its next request fails (pre-existing pattern shared with the S4a-1 host). After an unknown outcome the page never compares the unconfirmed body with later readings, so a write that commits after the post-save read stays unnoticed until the next 刷新状态 or re-read. While the summary is marked it still counts as a tightening baseline, so a re-save can ask for one unnecessary confirmation (safe side; backlog: compare the summary only when unmarked). A definite refusal of a re-save shows "策略未保存：…" beside the earlier "此前的保存结果未确认…可能已保存" note; the "此前的" prefix separates the two outcomes.
+
+##### 5. Good / Base / Bad Cases
+
+Good: the card shows "not running" and an old recorded round with its caveat; loosening saves exactly the sent body; tightening asks first; a 502 shows a fresh server policy separately with no second PUT. Base: no round yet reads "尚无轮次记录", null capture fields read "无记录", disabled rules preview as exclusion `disabled` with "不适用". Bad: fetch on mount or project switch, retry a PUT after 5xx, update the summary from an unconfirmed outcome, let a pre-save status read restore the old policy, reuse a pre-save policy reading as verification, treat a summary read issued before a post-reset settlement as verified, judge a re-save after an unknown outcome against only one of the readings the page holds, reveal stale rows on re-expand, show unknown codes as success, or claim the page restores.
+
+##### 6. Tests Required
+
+- `quickHistoryLabels.test.js` (node): closed frozen label sets; null/unknown/prototype-key fallbacks; design-or-state change wording; exact/decimal formatting at 0, 1, 999,999, 10^6, 1,234,567, 5·10^8, 2^53−1 and invalid values; strict integers; complete bodies and "存储上限" errors; response/same/tightening/describe helpers; source guard (no `v-html`, `fetch(`, browser storage or POST/PATCH/DELETE).
+- `QuickHistoryControls.spec.js`: collapsed no-GET; one-GET expand and rendering; nullable/unrecorded/unknown codes; paging offset; malformed status; late results after collapse and each departure, where re-expanding while a new read is pending must not show stale rows (otherwise a scope-less publication guard survives); 401/403; 404/409/500/null retention; loosen, tighten ("可能删除更多"), cancel, late confirmation, validation, 422, unknown outcomes (coded 500, 502, TypeError, mismatched 200), failed re-read, a synchronous double `element.click()` that reaches the code guard before the button re-renders, the unconfirmed-save warning per departure (none after unmount) naming 「刷新状态」, a confirmation accepted after leaving warning "保存请求未发送" (none after unmount), collapse+re-expand still blocked until the first PUT settles (handler invoked directly past the disabled button), a settlement on a re-expanded card marking the summary and refusing edit/save past the disabled buttons until a later refresh (a read issued before the settlement does not clear it; the refreshed policy drives the tightening confirmation), save refused during a pending status read, refresh/paging disabled during a save with an older page read discarded after the 200, manual re-read disabled while saving, a second unknown outcome forcing a fresh post-PUT read, unknown-outcome re-saves confirmed against the post-settlement reading and against a summary refreshed after it ("新策略比页面上已读取到的策略更严格"), always confirmed without a reading, save refused during a manual re-read (past the disabled button), a manual re-read started during the second save (past the disabled button) discarded after that save's unknown outcome, a definite refusal in the unknown editor keeping the "此前的保存结果未确认" mark, the unknown-outcome mark (kept after 取消编辑 until 刷新状态, cleared by a later refresh or a confirmed re-save), a post-reset 4xx reported as not saved without a mark (none after unmount), 401/403 on save; host copy, no quick-history GET on mount, and `access-lost` clearing selection and project options.
+- `QuickCleanupPreview.spec.js`: click-only GET, all fields including the policy line, exclusions, latest-unusable suspension, busy, 404 from empty and over an existing preview, malformed policy rejected, retention on 500/null, 401/403, project mismatch, switch without GET, late results across A→B→A/deactivation/auth/silent session/unmount.
+- `AppDesignBaselines.spec.js`: no quick-history GET on admin mount; ordinary users never GET/PUT `/api/admin/quick-history`.
+- Comparable component coverage must not decrease; mounts are not live-browser evidence.
+
+##### 7. Wrong vs Correct
+
+Wrong: re-send the PUT after a 502, or assign `status.value.policy = result` without comparing it to the sent body. Correct: treat 5xx/transport/mismatch as unknown, GET the policy once after the PUT settled, show it apart from form and summary, and let the administrator decide. Wrong: guard late status by ticket only; a collapsed card hides it and re-expanding reveals stale rows. Correct: require the uninterrupted lifetime/session/active/expanded scope and the newest ticket before validation and publication. Wrong: publish a saved policy while an older status read is in flight, so it later reverts the summary and the next edit skips the tightening check. Correct: keep saves and status reads mutually exclusive and invalidate in-flight status reads before publishing the confirmed policy. Wrong: when a save settles after a reset, trust the summary a re-expanded card shows, or clear the mark when any read lands. Correct: mark the summary, refuse edit/save, and clear the mark only on a successful status read issued after the settlement. Wrong: after a 502 compare the next save with only one reading (the pre-save `status.policy`, or only `serverPolicy` after 刷新状态 brought a newer summary). Correct: confirm when the body tightens against any policy the page has read since, or when there is no reading, and refuse saves while a re-read is in flight.
+
+#### C6 S4b-1 Explicit Quick Deletion
+
+##### 1. Scope / Trigger
+
+Quick rows of both origins in the archive host gain "删除记录", a frontend-only caller of the S1b quick DELETE (no backend, API or schema change). It is an irreversible administrator write, so the confirmation, scope and outcome rules below are binding.
+
+##### 2. Signatures
+
+`useDesignBaselines(active).removeQuick(row)`, exported beside `remove`. `DesignBaselinesView.vue` renders `<el-button v-else link type="danger" :disabled="deleting" :aria-label="`删除记录 #${row.capture_seq}`" @click="removeQuick(row)">删除记录</el-button>` after the formal-only buttons. Request: `api.del('/api/admin/projects/{project}/quick-history/{row.id}', { data: { confirm_history_loss: true }, withResponse: true })`. Refusals are classified by `isDefiniteRefusal`, exported from `useQuickHistoryControls.js` (integer 4xx).
+
+##### 3. Contracts
+
+- Single flight within one page scope: `deleting` is shared with the formal pair delete and set before the confirmation, so every delete button stays disabled until the outcome and its follow-up list read finish, and a second click returns at the code guard. A project switch, deactivation, an auth event (`crf:auth-expired`, a `crf_token` storage change) or a 401/403 `report()` resets the flag, so the buttons re-enable while an old DELETE may still be pending. That old request's late outcome never clears a newer operation's flag, and the server's in-process per-project removal lease (`project_history_removal`) answers 409 `BASELINE_BUSY` to a DELETE that overlaps another removal or a read of the same project.
+- Captured at click time: URL, the owner phrase (项目「name」的快速记录, or `项目 #id 的快速记录` when the selected project is not in the loaded project list, e.g. after paging that list or a refresh without it), record name `#capture_seq` and the current list page.
+- `ElMessageBox.confirm` (title 删除快速记录, buttons 删除记录 / 保留记录, type warning) names the project, label and `#capture_seq` and says: the design data is deleted permanently and can no longer be viewed, compared or restored; a restore-protection snapshot keeps its restore receipt; capture sequence numbers are never reused; a record used by an active restore review cannot be deleted.
+- After the confirmation the uninterrupted scope (lifetime, project, session generation, `active`, not disposed) is rechecked; a departure sends nothing and, while mounted, warns "确认期间本页已切换或重置，项目「…」的快速记录 #N 的删除请求未发送".
+- One DELETE per confirmation, never repeated. A matched 200 refreshes page 1; every other current-scope outcome refreshes the page the row was on (captured at click time, even if the admin paged away meanwhile), once. If that page no longer exists because the list shrank, the pager, kept mounted while `page > 1` (`v-if="total > 20 || page > 1"`), moves to the last existing page through Element Plus's own correction (`current-change`), which is one more read and never an empty page without a pager; the same condition covers 刷新记录. 401/403 clear project, rows and project list like every archive 401/403 and skip the refresh.
+- A 200 is success only when `deleted === true` and `id`, `capture_seq` and `origin` equal the row: close that row's open detail, clear the error banner and toast "快速记录 #N 已删除". Any other 200 body (null included) also closes the row's detail but reports an unknown outcome.
+- Wording: a 4xx is a definite refusal, "快速记录 #N 未执行删除：<server text>"; it never claims the record still exists (a 404 means it is gone). A 5xx, transport loss, an unreadable response or a mismatched 200 is unknown: "快速记录 #N 的删除结果未确认，页面不会自动重试，请在重新读取的列表中核对：<text>".
+- A DELETE that settles after the scope ended publishes and refreshes nothing; while mounted it warns once, naming the project: a matched 200 "项目「…」的快速记录 #N 已删除；结果返回前本页已切换或重置，列表未刷新", a 4xx "项目「…」的快速记录 #N 未执行删除（结果返回前本页已切换或重置）：<text>", otherwise "项目「…」的快速记录 #N 的删除结果未确认；结果返回前本页已切换或重置，请回到该项目重新读取记录核对". After unmount it is silent.
+- The F-1 alert reads "本页可查看快速记录，也可逐条永久删除；暂不提供恢复" (the restore wording changes at S4c-2b).
+
+##### 4. Validation & Error Matrix
+
+| Case | Behavior |
+|---|---|
+| Cancel / close | No DELETE, refresh or message; buttons re-enabled |
+| Confirmed after project switch, A→B→A, KeepAlive departure, `crf:auth-expired`, cross-tab `crf_token` storage, silent session change | No DELETE; one "删除请求未发送" warning (silent after unmount) |
+| 200, matching identity | Row's detail closed; banner cleared; success toast; page 1 refreshed once |
+| 200, mismatched or null | Row's detail closed; unknown text; the row's page refreshed once |
+| 409 `BASELINE_BUSY` (review pin or removal lease), 404 `QUICK_SNAPSHOT_NOT_FOUND`, other 4xx | "快速记录 #N 未执行删除：…"; the row's page refreshed once |
+| 403, or a 401 that did not end the session | "快速记录 #N 未执行删除：…"; project, rows and project list cleared; no refresh |
+| A real 401 (`useApi` fires `crf:auth-expired` before throwing) | Scope already reset: no error text or refresh; App unmounts the page, so it stays silent (one late warning only if still mounted) |
+| 500 `QUICK_SNAPSHOT_DELETE_FAILED` / `BASELINE_INTEGRITY_FAILED`, other 5xx, transport loss | Unknown text; the row's page refreshed once; never re-sent |
+| Settles after a departure | One late warning by outcome, naming the project; no refresh; silent after unmount |
+| Leave and return while a DELETE is pending | Buttons re-enabled; a new delete runs its own single DELETE; the old outcome only warns |
+| Paged away while a DELETE is pending | The click-time page is refreshed |
+| The refreshed page no longer exists (list shrank) | The pager stays and moves to the last existing page: one more read |
+
+Known limits: a 403 that settles after a departure only warns; it skips `report()`'s clearing of the project and project list (as in S4a-2). A session-generation change without an auth event makes the outcome late but does not reset the flag, so the delete buttons stay disabled until the next reset (the safe direction; the app shell always pairs a session change with an unmount or an event, and the formal delete behaves the same). A matched success clears any error banner, formal ones included; a pending formal capture keeps its own request card (as after `openCapture`). With two admin tabs, a request in the other tab renews the token and its `crf_token` storage event resets this page, so a pending DELETE's outcome arrives only as a late warning (the S4a-2 limit). A detail read started while the DELETE is in flight can still open afterwards, showing the record's immutable content or a 404 error. A deletion does not refresh an already loaded cleanup preview or global status card; both are point-in-time reads with their own refresh buttons. The confirmation keeps Element Plus's default focus on the confirm button (Enter confirms), as the formal delete does; safe default focus is planned with the S4c-2b restore confirmation. Other row buttons (查看设计, 删除整对, downloads) keep generic accessible names.
+
+##### 5. Good / Base / Bad Cases
+
+Good: confirm, a 200 with the row's identity, the detail closed, one refresh without the row. Base: a 409 while a restore review pins the row says the deletion was not executed and refreshes that page. Bad: re-send after a 5xx, report success from a mismatched 200, send a DELETE confirmed after a project switch, re-enable delete buttons within the same scope before the outcome settles, let an old request's late outcome end a newer one, or leave the admin on an empty page without a pager.
+
+##### 6. Tests Required
+
+`QuickHistoryDeletion.spec.js`: both origins offer the button with per-record accessible names; cancel sends nothing and the confirmation names the project and covers the four facts; a selected project missing from the loaded list is named `项目 #id 的快速记录`; exact URL and body; only the deleted row's detail closes, and a mismatched 200 closes it too; five mismatched 200s; 409/404/500/502/transport each give one DELETE and one refresh with record-named text; 401/403 without a session end clear state; a real 401 that fires `crf:auth-expired`; page-2 refresh by outcome, a mismatched 200 included; a page change while the DELETE is pending still refreshes the click-time page; a page-2 refusal after the list shrank to 20 lands on page 1 through the pager; a refusal banner cleared by a later success; five departures, KeepAlive and unmount during the confirmation; four late outcomes naming the project and unmount after the DELETE; leave-and-return with a second delete whose flag survives the first's late outcome; double click; disabling shared with the formal delete. Host edits: quick-row buttons, the absent-entry regex (`恢复|预览恢复|清理快速|保存策略`) and a page-2 刷新记录 after the list shrank (back to page 1, pager gone) in `DesignBaselinesView.spec.js`; the F-1 copy in `QuickHistoryControls.spec.js`.
+
+##### 7. Wrong vs Correct
+
+Wrong: report every failure as "not deleted" and stop. Correct: separate 4xx refusals ("未执行删除") from unknown outcomes, refresh once and never re-send. Wrong: trust any 200. Correct: compare `deleted`, `id`, `capture_seq` and `origin` with the row before saying it was deleted. Wrong: a late warning that only says "#12" while another project is shown. Correct: name the project captured at click time.
+
+#### C6 S4b-2 Mixed Comparison
+
+##### 1. Scope / Trigger
+
+The archive host's comparison admits quick records of both origins beside formal archives. Frontend-only: the S1b composed endpoint already compares any two same-project records with the §19 `ComparisonQuery` / `ComparisonResult` contract; the formal endpoints and the Word report are unchanged.
+
+##### 2. Signatures
+
+- `historyRecordName(record)`, exported from `useDesignBaselineComparison.js`: `${label}` plus ` #${capture_seq}` for `data_only` (quick labels are constants). `historyRecordOptionLabel(record)` is `${historyRecordName(record)} · ${historyCapabilityLabel(record)} · ${created_at}`, used for both selects.
+- `useDesignBaselineComparison(...)` also returns `reportAvailable` (both displayed sides `formal_pair`) and `resultNames` (`{ before, after }` from `historyRecordName` of the selected rows while a result is shown, else null).
+- Request: two `formal_pair` sides keep `GET /api/admin/projects/{id}/design-baselines/comparison?before_id&after_id[&form_id][&category]`; any `data_only` side sends the same query to `/design-history/comparison`. The report stays `/design-baselines/comparison/report`, requested only when `reportAvailable`.
+- View hooks: `data-test="comparison-quick-side"` notes; `data-test="comparison-report-unavailable"` with `id="baseline-comparison-report-reason"`, which the disabled report button names in `aria-describedby`.
+
+##### 3. Contracts
+
+- `recordOptions` admits `formal_pair` and `data_only` rows (other kinds stay out); selected metadata still survives history paging.
+- The request scope captures both selected kinds. Besides the §19 id/project/filter/hash checks, a result is published only when `before.kind` and `after.kind` equal them; otherwise "比较失败：比较结果与当前选择不一致，请重新比较" and nothing is shown.
+- A result with a quick side keeps the report button visible but disabled, shows "含快速记录的比较不提供 Word 修订摘要：修订摘要只为两条正式留档生成。" (linked to the button by `aria-describedby`), hides the formal report note, and `downloadReport()` returns before any request. A formal pair renders neither the reason nor `aria-describedby`.
+- The result heading, quick notes and details headings name each side with `resultNames`, e.g. "正式留档 → 自动快照 #12". `HistoryRecordInfo` carries no `capture_seq`; every selection change clears the result synchronously, so while a result is shown the selected rows are the compared records.
+- Each quick side gets a visible note above the counts, not only inside the collapsed details: "<比较起点|比较终点>是快速记录「name」，创建于 created_at（UTC）。该记录只含设计数据，没有 Word 原件，也未保存 Logo、附件或独立列宽，这些区域不参与比较。" The backend warning (至少一侧为数据快照…) still appears in the warnings list (C6-AC5).
+- Copy: "可选择当前项目的正式留档或快速记录；已选标签可跨历史页保留。含快速记录的比较只覆盖设计数据，不提供 Word 修订摘要。…"; placeholders 选择比较起点记录 / 选择比较终点记录; run button 比较所选记录; "改选记录或筛选后，请显式重新比较…"; details summary "记录来源、能力与校验值…". The formal report note keeps 留档 because it only appears for formal pairs.
+- Direction, filters, resets, generations, `reportFailure` (401/403/404) and download publication are unchanged from §19.
+- Known limits (accepted LOW, backlogged):
+  - Deleting a selected record from history page 2 or later reloads page 1. The comparison's row watcher ignores page changes, so the deleted record stays selected (and any result stays shown) until a rerun gets 404 and resets with the server message. Same-page deletion clears it. This predates S4b-2 for formal records; S4b-2 makes it reachable for quick records, which S4b-1 lets the admin delete. There is no data risk. Possible fix: the host signals the deleted id or advances the comparison context.
+  - A selected quick record removed by automatic cleanup: comparing gets 404 and both selections reset with "历史记录不存在或不属于此项目" (§19). The host list is not refreshed, so the stale row can be picked again until the list reloads. This goes with the analogous refresh planned for S4c-2a.
+  - The backend warning says 数据快照 while the UI says 快速记录. S5 explains both terms in the README; a UI gloss is a post-C6 wording follow-up (C6 S5 board), and the backend text is out of scope.
+
+##### 4. Validation & Error Matrix
+
+| Case | Behavior |
+|---|---|
+| Formal + formal | Formal endpoint; report enabled without `aria-describedby`; no quick note |
+| Formal + quick, quick + formal, quick + quick (either origin) | Composed endpoint; report disabled with the linked reason; one note per quick side |
+| Two quick records with the same label | Heading, notes and details headings differ by `#capture_seq` |
+| Returned kind differs from the selection (either side) | "比较失败：比较结果与当前选择不一致，请重新比较"; no result |
+| Direct `downloadReport()` with a quick side | No request |
+| Form or category filter on a mixed pair | Same `form_id` / `category` query on the composed endpoint |
+| 401 / 403 / 404 / other failures | As §19 (404 limits above) |
+
+##### 5. Good / Base / Bad Cases
+
+Good: compare a restore-protection snapshot with the formal archive before it and read which areas are not compared. Base: two formal archives behave as before, report included. Bad: send a quick id to the formal endpoint or report, publish a result whose kinds differ from the selection, disclose the quick limits only inside the collapsed details, offer a Word report for a quick side, or name two same-label snapshots identically.
+
+##### 6. Tests Required
+
+`DesignBaselineMixedComparison.spec.js`. Its mock server fails any request whose route does not match the kinds: formal pair → formal endpoint, any quick side → composed.
+
+- Options and selection:
+  - option labels with sequence and kind in both selects, two `自动快照` options told apart by `#capture_seq`;
+  - unknown kinds are neither offered nor comparable.
+- Routing and names:
+  - formal + quick: exact composed URL, heading "正式留档 → 自动快照 #12";
+  - quick + quick (protection): composed URL, two notes;
+  - two same-label snapshots: heading, notes and details headings by sequence;
+  - formal + formal: formal endpoint, enabled report without `aria-describedby` or reason, formal note, no quick notes.
+- Report and notes:
+  - report disabled in three directions (quick → formal, formal → quick, protection → quick) with the composed URL, the reason, `aria-describedby` equal to the reason's id, and no formal note;
+  - one note per quick side (start, end) with the UTC wording;
+  - the 记录 copy (run button, hint, details summary).
+- Other:
+  - filters on the composed endpoint;
+  - a kind mismatch on either side is rejected;
+  - direct `downloadReport()` sends nothing.
+
+Edits to existing specs:
+- `DesignBaselineComparison.spec.js`: the copy, the inverted quick-option test, and the capability-display test, which now selects a realistic scheduled quick row;
+- `DesignBaselinesView.spec.js`: choices include quick ids.
+
+##### 7. Wrong vs Correct
+
+Wrong: keep one endpoint and let the formal reader 404 quick ids. Correct: route by the selected kinds and verify the returned kinds. Wrong: silently drop the report button. Correct: keep it visible and disabled, with the reason in text linked by `aria-describedby`. Wrong: name a quick side by its constant label. Correct: append `#capture_seq` from the selected row, because the result carries none.
+
+#### C6 S4c-1 Receipts and Protection Link
+
+##### 1. Scope / Trigger
+
+The archive host gains a per-project, read-only restore-receipt list, and a restore-protection snapshot's detail shows the receipt of the restore that saved it. Frontend-only consumer of the accepted S3b-3 receipt list and the S1b quick detail's `restore_receipt`; no backend, API or schema change. No restore, review, outcome lookup or repair entry (S4c-2a/b); the F-1 "暂不提供恢复" copy stays until S4c-2b.
+
+##### 2. Signatures
+
+- `quickHistoryLabels.js` (pure):
+  - `isRestoreReceiptItem(value)` accepts only the closed `RestoreReceiptItem`. `request_id`, `target.id` and `protection.id` are 32-character lowercase hex strings. `target.origin` is `scheduled` or `restore_protection`, and `target.content_hash` is a 64-character lowercase hex string. `protection.retained` is a boolean. `committed_at`, `actor_username` and `resulting_revision` are strings, and `retired_proposals` is a safe integer ≥ 0.
+  - `shortDigest(hash)` returns the first 12 characters.
+  - `shortRevision(tag)` maps `"crf-design-v1:p{n}:{hex32}:r{k}"` (quotes included) to `r{k} · {first 8 hex}…` and returns any other value unchanged.
+- `useQuickHistoryControls.js` also exports `isAccessLoss`, `failureText` and `listenForAuthChange`, with unchanged bodies, for reuse.
+- `useQuickRestoreReceipts({ projectId, active }, onAccessLost)` returns `{ items, total, page, loaded, nextBefore, loading, error, refresh, older, newer }`, with `RESTORE_RECEIPT_PAGE_SIZE = 20`.
+- `QuickRestoreReceipts.vue`:
+  - props: `projectId` (required Number), `active`, and `rows` (the host's current history page);
+  - emits: `access-lost` and `show-record(row)`;
+  - hooks: `data-test="restore-receipt"` on each item and `data-test="restore-receipts-summary"`; the link buttons carry `aria-label` "查看目标记录 #{capture_seq}" or "查看保护快照 #{capture_seq}";
+  - items are keyed by position: `request_id` is unique only per project, administrator and request (`uq_design_restore_request_identity`), so two administrators' receipts can share one, and each page is replaced whole.
+- Host `DesignBaselinesView.vue`:
+  - mounts `<QuickRestoreReceipts v-if="projectId" :key="projectId" :active :project-id :rows @show-record="showDetail" @access-lost="loseArchiveAccess">` after the cleanup preview;
+  - inside the `data_only` detail, `<p v-if="detail.origin === 'restore_protection'" data-test="detail-restore-receipt">` renders the computed `detailReceipt`.
+- Request: `GET /api/admin/projects/{id}/quick-history/restores?limit=20[&before={cursor}]`, through `api.get` only.
+
+##### 3. Contracts
+
+- **Click only.** Mounting, selecting a project and refreshing history send no receipt request. The button reads 读取恢复回执 until a read has succeeded, then 刷新恢复回执; both read page 1. There is no automatic retry or polling. S4c-2b amends this clause: after this page's own restore outcome (completed or unconfirmed), the host calls the exposed `reload()`, which starts a new lifetime and reads page 1 only while `active` ("C6 S4c-2b").
+- **Keyset paging.**
+  - 较早的回执 sends the server's `next_before` as `before`. It is disabled when `next_before` is null.
+  - 较新的回执 re-reads the previous page from the cursor stack this page followed (`[null, c2, c3, …]`). It is disabled on page 1.
+  - The pager appears only when `page > 1 || next_before !== null`.
+  - The summary reads "共 {total} 条回执 · 第 {page} 页"; an empty page reads "无恢复回执记录".
+- **Publication.**
+  - A result is published only within the lifetime its request started in. These all increment the lifetime: a project or `active` change (`flush: 'sync'`), `crf:auth-expired`, a cross-tab `crf_token` storage event, a session-generation change seen before or after the read, and unmount.
+  - The list shape is then checked: `items` is an array of valid items, `total` is a safe integer ≥ 0, and `next_before` is null or a positive safe integer.
+  - `loading` admits one read per lifetime. A read from an earlier lifetime may still be pending, but it can no longer publish.
+  - A late success or failure publishes nothing: no list, error, toast or `access-lost`.
+- **Item text.** Each item shows:
+  - 提交时间（UTC）;
+  - 执行管理员;
+  - 恢复目标 `{origin}快照 · 设计校验值 {first 12}`;
+  - 恢复前保护快照 已保留 or 已删除（回执仍保留）;
+  - 失效的 Agent 共享定义变更提案 N 条. The apply rejects every pending or approved, still unapplied shared-definition proposal of the project, unexpired ones included (§16 "C6 restore apply"), so the label says neither 撤销 (the editor's undo) nor 过期;
+  - 恢复后版本, as `shortRevision` inside `<code title="{full tag}">`;
+  - 请求编号, the full id.
+
+  All text goes through interpolation (no `v-html`).
+- **List links.**
+  - 查看目标记录 and 查看保护快照 appear only when that id is a row on the host's current history page. 查看保护快照 also requires `retained`.
+  - A link emits the row; the host opens it with `showDetail(row)`, using its usual detail GET and checks.
+  - Otherwise a target reads "（不在当前历史页；可能在其他页，也可能已被删除）": the item carries no existence flag, and a target may have been deleted explicitly or by cleanup. A retained protection reads "（不在当前历史页）". The component never reads other pages to find a record.
+- **Detail link.** A restore-protection detail shows its receipt as one sentence:
+
+  "这条恢复前保护快照由 {actor} 于 {committed_at}（UTC）执行的恢复保存；恢复目标为{origin}快照（设计校验值 {12}），该次恢复使项目中全部待审批或已批准、尚未应用的 Agent 共享定义变更提案失效（共 N 条，含未过期的），恢复后版本 {short}，请求编号 {id}。"
+
+  When N is 0, the middle clause reads "该次恢复时项目中没有待审批或已批准、尚未应用的 Agent 共享定义变更提案，没有提案失效，" instead. This is exact: apply rejects precisely the set it rereads, and that set must equal the reviewed one (`design_restore_apply_service.py` `_check_binding`, `_retire_proposals`), so 0 means there were no such proposals at the restore.
+
+  `null` reads "恢复回执：无记录". Anything that fails `isRestoreReceiptItem`, including an absent field, reads "恢复回执格式不正确，未显示". A valid receipt whose `protection.id` differs from the detail's `id` reads "恢复回执与这条快照不对应，未显示", in line with the identity checks of `showDetail`. Scheduled details render no receipt line.
+- **Copy.** The section note says four things: the server saves one receipt with each restore commit, whether or not this page is open; the list runs newest first; a receipt holds only the commit time, the administrator, ids, hashes and counts, never design content; the retired proposals are all of the project's pending or approved, still unapplied Agent shared-definition proposals at restore time, unexpired ones included, and Agent access shows them as 已拒绝. Nothing here offers restore, and a missing receipt is never presented as proof that a restore did not happen (outcome lookup is S4c-2b).
+- **Messages.** Failures appear inline as a warning `el-alert`. Only access loss also shows a toast, because it clears the section.
+
+##### 4. Validation & Error Matrix
+
+| Case | Behavior |
+|---|---|
+| Mount, project selection, history refresh | No receipts GET |
+| 200 valid | Items, summary and pager published; the button reads 刷新恢复回执 |
+| 200 malformed (items not an array, an invalid item, negative total, `next_before` ≤ 0 or not an integer) | "恢复回执读取失败，列表未更新：恢复回执与预期格式不符"; previous page kept |
+| 409 `BASELINE_BUSY` | "项目历史正忙（可能正在恢复或删除记录），回执列表未更新，请稍后手动刷新"; previous page kept; no retry |
+| 404 | List cleared; "项目不存在或已进入回收站，无法读取恢复回执"; the button reads 读取恢复回执 again |
+| Other failure or transport loss | "恢复回执读取失败，列表未更新：{message}"; previous page kept |
+| 401 / 403 | Section reset; toast "恢复回执读取被拒绝：…"; `access-lost` makes the host's `loseArchiveAccess()` clear the project and the project list |
+| Second click while reading | Ignored by the disabled button and the code guard; one GET |
+| Project A→B→A, deactivation, `crf:auth-expired`, `crf_token` storage event, silent session change or unmount while reading | Late success or failure discarded silently |
+| Project switch | Section remounts (host key) or resets; no automatic read |
+| Protection deleted (`retained: false`) | "已删除（回执仍保留）"; no 查看保护快照 |
+| Target not on the current history page | "（不在当前历史页；可能在其他页，也可能已被删除）"; no button |
+| Retained protection not on the current history page | "（不在当前历史页）"; no button |
+| 较早的回执 fails with busy, another failure, transport loss or a malformed list | Error shown; page number, items and cursor stack unchanged; the next 较早的回执 sends the same `before`. A 404 or 401/403 follows its own row above |
+| Two receipts with the same `request_id` (different administrators) | Both shown in server order; no key collision across a refresh |
+| Silent session change, then a click | The old list is cleared, then the read runs in the current session and publishes |
+| Detail receipt naming another protection id | "恢复回执与这条快照不对应，未显示" |
+| Unparsable `resulting_revision` | Shown unchanged; the full value is also in `title` |
+
+Known limits:
+- Links resolve only against the host's current history page. Records on another page need manual paging; there is no cross-page lookup, by design.
+- The list is a point-in-time read. A later restore, protection deletion or cleanup does not refresh it. S4c-2b adds a refresh after its own restore outcome.
+- S4c-2b handoff: the host cannot trigger a refresh yet. S4c-2b's refresh after an apply or `RESTORE_REQUEST_CONFLICT` must start a new lifetime before reading; otherwise a manual read already in flight would drop the refresh, and its older result could still publish. The refresh must respect `active`, and S4c-2b amends the click-only clause. Resolved in S4c-2b: `reload()` resets first, reads nothing while inactive, and runs after a completed or unconfirmed outcome (`RESTORE_REQUEST_CONFLICT` is unconfirmed there).
+- The S4a-2 session limit applies: a request in another tab of the same origin renews the token, and that resets this section.
+
+##### 5. Good / Base / Bad Cases
+
+Good: after another administrator restored the project, 读取恢复回执 lists the receipt with its protection snapshot retained; 查看保护快照 opens that detail, which names the same request. Base: a project without restores reads "无恢复回执记录"; a protection snapshot deleted later keeps its receipt, marked 已删除. Bad: read receipts on mount, follow `next_before` from a stale page, publish a late result after a project switch, render part of a malformed receipt, look up rows on other history pages, or treat a missing receipt as proof that a restore did not happen.
+
+##### 6. Tests Required
+
+- `quickHistoryLabels.test.js` (node):
+  - `isRestoreReceiptItem` accepts scheduled and protection targets and rejects 15 invalid variants, including an array-wrapped id, an uppercase target id and a short protection id;
+  - `shortDigest`;
+  - `shortRevision` for a valid tag and an opaque one;
+  - a source guard over `useQuickRestoreReceipts.js` and `QuickRestoreReceipts.vue`: no `v-html`, `fetch(`, browser storage, token code or POST/PUT/PATCH/DELETE, and `api.get` is used.
+- `QuickRestoreReceipts.spec.js` (31 tests):
+  - click-only first-page URL and button rename; the note, including the retired-proposal sentence;
+  - full item text, `code[title]` and summary; an unparsable revision shown unchanged;
+  - empty page without pager; deleted protection; both links emit their rows and carry per-record `aria-label`s; the not-on-page texts (the target's names possible deletion);
+  - three-page keyset paging there and back, with exact URLs and disabled ends; a failed 较早的回执 keeps page, items and cursor stack;
+  - two receipts sharing a `request_id` across a refresh (no duplicate-key warning);
+  - double click sends one GET;
+  - busy and 500 keep the old page; 404 clears; 401/403 emit `access-lost` and toast; five malformed first reads, which show no summary or "无恢复回执记录";
+  - six departures with a late success; a silent session change before a click, whose read is held open to prove the old list is gone before the new one arrives;
+  - late 403 and 500 after deactivation (no `access-lost`, toast or alert);
+  - project switch without a read.
+- `QuickRestoreReceiptLink.spec.js` (12 tests, host):
+  - protection detail sentence, and its zero-count wording; `null` reads 无记录; scheduled shows none; malformed reads 格式不正确; another protection id reads 不对应;
+  - closing the protection detail removes the receipt line without errors;
+  - the section appears only after a project is selected, and no receipts GET happens before the click;
+  - 查看保护快照 and 查看目标记录 open the detail through the host's detail GET;
+  - KeepAlive leave and return clears the list without a new read (this pins the host's `:active` wiring);
+  - a receipts 403 clears the selection.
+- `DesignBaselinesView.spec.js`: the anchored absent-entry regex `^(恢复|预览恢复|清理快速|保存策略)` still holds with the section mounted (S4c-2a narrows it to `^(恢复|确认恢复|清理快速|保存策略)` once 预览恢复 exists). The receipt buttons start with 读取, 刷新, 查看 or 较.
+- Comparable component coverage must not decrease. Component mounts are not live-browser evidence.
+
+##### 7. Wrong vs Correct
+
+Wrong: guard late receipts with a request ticket alone. After A→B→A, the first A read is still the newest ticket, so a page the user saw cleared would reappear. Correct: tie publication to the lifetime, which every departure increments synchronously.
+
+Wrong: derive the newer page from `next_before` arithmetic, or re-read page 1 and walk forward. Correct: keep the cursor stack this page actually followed.
+
+Wrong: show the parts of a receipt that look valid, such as the actor and time beside a malformed hash. Correct: reject the whole list, keep the previous page and say the list was not updated.
+
+Wrong: label the count 撤销的过期提案. Correct: the apply rejects every pending or approved, still unapplied proposal, unexpired ones included; say 失效 and say they are included.
+
+Wrong: key items by `request_id`. Correct: it is unique only per administrator; key by position, because each page is replaced whole.
+
+#### C6 S4c-2a Restore Preview and Expired-Proposal Retirement Step
+
+##### 1. Scope / Trigger
+
+Each quick-history row on the archive host gains 预览恢复. A dialog keyed per project requests the S3a restore preview for that record and shows the plan, the current → planned differences, the proposal effect and the exclusions. When the preview is refused because more than 5000 proposals would be retired, the dialog offers the S3b-1 expired-proposal retirement, one confirmed POST per click. This is a frontend-only consumer of the accepted S3a and S3b-1 routes; no backend, API or schema change. No restore execution, review-token retention, outcome lookup or receipt refresh (all S4c-2b); the F-1 "暂不提供恢复" copy stays until S4c-2b.
+
+##### 2. Signatures
+
+- `quickHistoryLabels.js` (pure):
+  - `RESTORE_TABLE_LABELS` (frozen, server table order: unit, codelist, codelist_option, field_definition, form, form_field, field, visit, visit_form) and `RESTORE_TABLES`; `RESTORE_COUNT_COLUMNS` = survivors 保留（编号不变）, targets 按快照新建, obsolete 删除, rebound 改号重建; `RESTORE_EXCLUSION_LABELS` (the five S3a exclusion codes); `RESTORE_ADVISORY_LABELS` (`duplicate_project_name`); `DIFFERENCE_COUNT_KEYS` (`total` and the nine count keys).
+  - `isRestorePreview(value, { projectId, targetId })` accepts only the closed `RestorePreviewResponse` for that project and record (§3).
+  - `restoreRetirementText(count)`, `describePreviewRefusal(failure) → { kind, message }`, `isRetirementResult(value)`, `proposalCountText(count)`, `describeRetirement(result) → { next: 'repreview' | 'again' | 'blocked', lines }`, `retirementFailureText(failure)`.
+- `useDesignBaselineComparison.js`: `COMPARISON_COUNT_LABELS` and `comparisonCountText(counts)`, shared by the archive comparison and the preview.
+- `DesignComparisonGroups.vue`: props `groups` (required Array), `anchorPrefix` (required String), `open` (Boolean, default false). The archive comparison renders it open with prefix `comparison-change`; the preview renders it collapsed with `restore-preview-{useId()}-change`, so both can be on the page without anchor collisions.
+- `useQuickRestoreReview({ projectId, active }, { onAccessLost, onTargetMissing })` returns `{ visible, target, result, groups, refusal, loading, retiring, retirement, retirementError, canRepreview, canRetire, preview, repreview, retire, close }`.
+- `QuickRestoreReviewDialog.vue`: props `projectId` (required Number) and `active` (default true); emits `access-lost` and `target-missing`; exposes `preview(row)`. Hooks: `data-test` `restore-preview`, `restore-refusal`, `restore-retirement`, `restore-counts`, `restore-advisory`.
+- Host `DesignBaselinesView.vue`:
+  - quick rows render `<template v-else-if="row.kind === 'data_only'">` with 预览恢复 (`aria-label` "预览恢复记录 #{capture_seq}") before 删除记录;
+  - `<QuickRestoreReviewDialog v-if="projectId" ref="restoreReview" :key="projectId" :active :project-id @access-lost="loseArchiveAccess" @target-missing="loadHistory(page)">`; `previewRestore(row)` calls its `preview(row)`.
+- Requests, through `api.post` only, each with body `{}`: `POST /api/admin/projects/{id}/quick-history/{snapshot_id}/restore-preview` and `POST /api/admin/projects/{id}/quick-history/proposal-retirement`.
+
+##### 3. Contracts
+
+- **Click only.** Mounting, selecting a project and listing history send no preview request. 预览恢复 opens the dialog at once with "正在生成恢复预览…" and sends one POST; 重新预览 starts a new preview. Nothing retries, polls, restores or retires automatically.
+- **Preview only.** The dialog always reads "本页只提供恢复预览，不执行恢复；预览不会修改项目设计。" A preview pins a server review but changes no design data. S4c-2b replaces this note with "预览不会修改项目设计；只有在二次确认后才会执行恢复。" and adds the confirmed apply ("C6 S4c-2b").
+- **Review token.** `isRestorePreview` checks the review's format: `id` 32 lowercase hex, `token` 64 lowercase hex, `expires_at` a string. The composable then drops `review` and keeps only `expires_at` as `expiresAt`. The token is never stored in reactive state, rendered, persisted or sent. The server keeps the review for 600 s; a new preview by the same administrator supersedes it, and closing the dialog does not revoke it. S4c-2b adds retention together with its only reader, the apply.
+- **Validation.** `isRestorePreview` requires all of:
+  - `restore_contract_version === 1` and `project_id` equal to the selected project;
+  - `target.id` equal to the selected record, origin scheduled or restore_protection, `capture_seq` a positive safe integer, string `created_at` and `source_revision`, a 64-hex `content_hash`; a 64-hex `logical_result_hash`;
+  - nine `tables` rows in server order, each with four safe-integer counts ≥ 0; `rebound` items with a known table and a safe-integer key, and for every table exactly `rebound` such items;
+  - `retirement_count` 0..5000; known exclusion and advisory codes;
+  - comparison roles current → planned, valid `summary` and `overall_summary` counts, string change ids, forms whose `change_ids` all name changes in the result, string warnings;
+  - the review format above.
+
+  Anything else shows "恢复预览结果与所选记录或预期格式不符，未显示；请重新预览。" and nothing from that response.
+- **Publication.** A result is published only within the lifetime its request started in. These increment the lifetime: closing (关闭, the header X or Esc), a new preview (重新预览 included), a project or `active` change (`flush: 'sync'`), `crf:auth-expired`, a cross-tab `crf_token` storage event, a session-generation change seen before or after a request, and scope disposal. The header X and Esc go through `:before-close="close"`, the same synchronous `close()` as the footer button: Element Plus 2.13.2 emits `update:modelValue(false)` only in `afterLeave`, after the leave animation (`use-dialog.mjs`), and a result settling during that animation must not land in the closing dialog. Removing the dialog (`v-if`) still runs Element Plus's unmount cleanup: the focus trap returns focus to the element focused before opening, and the body scroll lock is released about 200 ms later (`use-lockscreen` `onScopeDispose`). `@update:model-value="close"` stays as a fallback. A late preview success or failure publishes nothing: no content, alert, toast or emit. Each departure also clears the dialog, which renders only while it has a target (`v-if="target"`, like the host's detail dialog), so no hidden `role="dialog"` stays in the page. `preview()` on an inactive page sends nothing.
+- **Content**, in five sections; all text goes through interpolation (no `v-html`):
+  1. 恢复目标: "{origin}快照 #{capture_seq}，创建于 {created_at}（UTC）；采集时设计版本 {shortRevision}，设计校验值 {shortDigest}。"; "这次审阅约 10 分钟内有效（至 {expires_at}，UTC，以服务器为准）。本页目前只提供预览，不执行恢复。"; the restore replaces the project basics (name, trial name, protocol number, CRF version) and the design tables below with the snapshot's content; the full `logical_result_hash` in `<code>`.
+  2. 逐类变化: a scrollable, labelled table of the nine tables × four counts; a legend for each column (保留 needs the same key, for child tables the same parent, and for 访视-表单关联 also the same form, as in `design_restore_plan._same_identity`; 改号重建 rows are already counted in 按快照新建 and 删除); the rebound keys per table in a collapsed `<details>`, or "没有需要改号重建的记录。".
+  3. 差异明细: direction current → after restore (新增 exists only after the restore, 移除 no longer exists after it; counts are difference items, not objects); "共 {total} 项差异：{comparisonCountText(overall_summary)}。"; the warnings; the shared groups, collapsed.
+  4. Agent 共享定义变更提案: `restoreRetirementText(retirement_count)`. The review binds the exact proposal set, so the count is what the restore would reject; 0 reads that there are no such proposals.
+  5. 不会恢复的内容: the five exclusion labels. Advisories follow as warning alerts.
+- **Refusals.** `describePreviewRefusal` classifies by code; the S3a matrix owns the statuses. 重新预览 appears only where a new preview can change the outcome: the kinds `proposals`, `retry_later`, `not_pinned` and `malformed`, and after a valid preview.
+- **Retirement step.** It appears only after a `proposals` refusal.
+  - 作废过期提案… opens `ElMessageBox.confirm`, which names the scope (proposals expired more than 2 h, still pending or approved and unapplied), the terminal rejection, the Agent audit, the unaffected proposals and the 5000-per-call limit. Cancel sends nothing.
+  - A confirmed click sends exactly one POST `{}`. A second click while confirming or sending is ignored. Each run clears the previous counts and failure text when its POST is sent (after the confirmation and the departure check), so a later failed or malformed run never shows earlier counts as current; a cancelled confirmation keeps them.
+  - A valid result shows "本次作废 N 条。", then "过期超过 2 小时、仍待作废的提案：X；项目中待失效的提案（含未过期的）：Y。" (5001 reads 超过 5000 条), then the next step:
+    - `repreview` when Y ≤ 5000: "待失效的提案已不超过 5000 条，可以重新预览恢复。";
+    - otherwise `again` when X > 0, which offers 再次作废过期提案…;
+    - otherwise `blocked`, with no button: wait until the proposals are more than 2 h past expiry; pending, unexpired proposals whose project content has not changed since they were made can also be rejected by the owner in Agent 授权. `agent_access_service.decide_change` refuses approved (409), expired (410) and stale-baseline (409) proposals, so the text names these conditions.
+  - The step never re-previews by itself.
+- **Late retirement.**
+  - A departure during the confirmation sends nothing and warns "项目 #{id} 的过期提案作废请求未发送：确认期间本页已切换或关闭". A confirmation cancelled after a departure warns nothing.
+  - A departure while the POST is in flight publishes nothing in the dialog. One toast names the project and the outcome:
+    - "项目 #{id} 的过期提案作废已完成（本次作废 N 条）；结果返回前本页已切换或关闭";
+    - "…请求被拒绝，未作废提案；…" for any 4xx;
+    - "…结果未确认；结果返回前本页已切换或关闭，可回到该项目再次执行以查看剩余数量" otherwise.
+  - These toasts appear even after the dialog has unmounted. This departs from S4b-2's `if (!disposed)`: the dialog is keyed per project, so disposal usually means a project switch, and a write's outcome must not vanish.
+- **Access and missing records.**
+  - 403 on either POST clears the dialog, toasts "恢复预览被拒绝：…" or "过期提案作废被拒绝：…" and emits `access-lost`. The host's `loseArchiveAccess()` then clears the project and the list, which removes the dialog.
+  - A 401 for a token that is still the stored one takes the session path instead: `_checkStatus` removes `crf_token` and dispatches `crf:auth-expired` before it rejects, so the dialog is already cleared when the failure arrives. A preview is then dropped silently; a retirement gets the late toast "项目 #{id} 的过期提案作废请求被拒绝，未作废提案；结果返回前本页已切换或关闭". Neither toasts "被拒绝：…" nor emits `access-lost`; the application shell handles the expired login. If the same tab renewed the token while the POST was in flight (`_storeRefreshedToken` updates the known token without a new session generation), the 401 arrives without the event and is handled like 403.
+  - `QUICK_SNAPSHOT_NOT_FOUND` emits `target-missing`, and the host re-reads the current history page (`loadHistory(page)`).
+- **Table slot.** Element Plus's table column renders its default slot once with `row = {}` into `.hidden-columns` and copies a fragment's children there (`table-column/index.mjs`). The quick-row actions are a two-button fragment, so they are guarded by `v-else-if="row.kind === 'data_only'"`. An empty row matches neither branch and adds no hidden "#undefined" buttons.
+- **Messages.** Refusals and retirement failures appear inline as warning `el-alert`s. Only access loss and late outcomes also toast.
+
+##### 4. Validation & Error Matrix
+
+Preview, by `describePreviewRefusal` kind:
+
+| Case | Kind | Behavior |
+|---|---|---|
+| 200 valid | — | Content shown; 重新预览 |
+| 200 failing `isRestorePreview` | malformed | "恢复预览结果与所选记录或预期格式不符，未显示；请重新预览。"; nothing shown; 重新预览 |
+| 403 (or a 401 without `crf:auth-expired`) | access | Dialog cleared; toast; `access-lost` |
+| 401 for the still-stored token | — | `crf:auth-expired` clears the dialog first; nothing published, no toast, no `access-lost` |
+| `RESTORE_PROPOSAL_LIMIT_EXCEEDED` | proposals | "{message}。恢复会使项目中全部待审批或已批准、尚未应用的 Agent 共享定义变更提案失效，包括尚未过期的，一次最多 5000 条；可以先作废过期超过 2 小时的提案，再重新预览。"; retirement step; 重新预览 |
+| `COMPARISON_LIMIT_EXCEEDED` | too_large | Fixed text naming the 20,000-item and 8 MiB limits, that the record cannot be restored for now (目前不能恢复这条记录, as the limit also depends on the current design), no truncation and no forced restore; no 重新预览 |
+| `QUICK_SNAPSHOT_NOT_FOUND` | target_missing | "{message}。这条记录可能已被自动清理或删除；页面会重新读取当前页列表。"; `target-missing`; no 重新预览 |
+| Codeless 404 | project_missing | "项目不存在或已进入回收站，不能预览恢复。"; no 重新预览 |
+| `SNAPSHOT_LIMIT_EXCEEDED`, `RESTORE_PLAN_INVALID`, `SNAPSHOT_INVALID`, `SNAPSHOT_SCHEMA_UNSUPPORTED`, `RESTORE_SCHEMA_UNSUPPORTED`, `BASELINE_INTEGRITY_FAILED` | cannot_restore | "{message}。原因不是暂时繁忙，页面不会自动重试，也没有强制恢复的途径。"; no 重新预览 |
+| `RESTORE_REVIEW_STALE`, `BASELINE_BUSY`, `RESTORE_REVIEW_LIMIT_EXCEEDED` | retry_later | "{message}。页面不会自动重试。"; 重新预览 |
+| `RESTORE_REVIEW_FAILED` | not_pinned | "{message}。"; 重新预览 |
+| Any other status, an empty message, or transport loss | not_pinned | "恢复预览未完成，未取得审阅凭据：{message, or 请求失败, or 连接中断或无法读取服务器响应}。页面不会自动重试，请重新预览。" |
+| Close (关闭, header X, Esc), new preview, project or `active` change, auth event, silent session change or unmount while in flight | — | Late result discarded silently; X and Esc close at once through `before-close` |
+| `preview()` while inactive | — | No request |
+
+Retirement:
+
+| Case | Behavior |
+|---|---|
+| Confirmation cancelled | Nothing sent; the button is usable again and 重新预览 returns |
+| 200 valid | Count lines and next step |
+| 200 failing `isRetirementResult` (`retired` 0..5000, `remaining` and `proposal_count` 0..5001, `remaining ≤ proposal_count`) | "作废已返回，但结果格式不正确，未确认作废数量；页面不会自动重试，可再次执行以查看剩余数量。" |
+| 409 `BASELINE_BUSY` (lease or SQLite busy, before any write) | "{message}。未作废任何提案；页面不会自动重试。" |
+| Codeless 404 | "项目不存在或已进入回收站，未作废提案。" |
+| 500 `PROPOSAL_RETIREMENT_FAILED` | "{message}。页面不会自动重试。" (the server text asks to run it again to see the remaining count) |
+| Other 4xx (422, the 413 body cap) | "作废请求被拒绝，未作废提案：{message}。" |
+| Other 5xx, an empty message, or transport loss | "作废结果未确认（{message, or 请求失败, or 连接中断或无法读取服务器响应}）；页面不会自动重试，可再次执行以查看剩余数量。" |
+| A later run | The earlier counts and failure text are cleared when its POST is sent; a cancelled confirmation keeps them |
+| 403 (or a 401 without `crf:auth-expired`) | Dialog cleared; toast "过期提案作废被拒绝：…"; `access-lost` |
+| 401 for the still-stored token | `crf:auth-expired` clears the dialog first; one late toast "…请求被拒绝，未作废提案；结果返回前本页已切换或关闭"; no `access-lost` |
+| Second click during the confirmation or the POST | Ignored; one confirmation, one POST |
+| Departure during the confirmation, then confirm / cancel | Not sent; warning toast naming the project / no toast |
+| Departure (including the header X or Esc) while the POST is in flight | One toast with the outcome, naming the project |
+
+Known limits:
+- The review token is not retained; S4c-2b adds retention with the apply. A pinned review stays valid on the server for up to 600 s after the dialog closes, unless the same administrator previews again. Resolved in S4c-2b: `{ review_id, token }` is held in a non-reactive closure until the apply settles; the validity line then reads "…须在有效期内确认恢复；过期后需要重新预览。".
+- Times are the server's UTC strings, not localized.
+- The preview is a point-in-time plan; S4c-2b's apply rechecks it (`RESTORE_REVIEW_STALE`).
+- Retirement acts on all of the project's long-expired proposals, not on the selected record.
+- The S4a-2 session limit applies: a request in another tab of the same origin renews the token and resets the dialog.
+- Handoff to S4c-2b: `close()` runs the full `discard()`, and so does that cross-tab renewal reset. An apply's pending or unknown state (H-1) cannot survive either, so S4c-2b must block closing (关闭, X and Esc through `before-close`) while an apply is pending or unknown, or move that state to the host; an apply outcome must never be dropped silently. Resolved in S4c-2b by the first option: the dialog is locked while sending or unknown, and a lifetime end (including that renewal reset) reports the outcome in one toast naming the project.
+- Reopening within about 200 ms of a close (for example Esc, then Enter on the returned focus) can leave the reopened dialog without the body scroll lock: each open mounts a new `el-dialog`, the new instance finds the shared `el-popup-parent--hidden` class still present and does not take ownership, and the closed instance's pending cleanup then removes it. Cosmetic (the page behind the dialog can scroll); it applies equally to 关闭 and to any `v-if`-mounted Element Plus dialog.
+
+##### 5. Good / Base / Bad Cases
+
+Good: an administrator previews quick record #9, reads the nine table counts, the current → restored differences, that no proposals are affected and the five exclusions, then closes; nothing changed. Base: the preview is refused with `RESTORE_PROPOSAL_LIMIT_EXCEEDED`; one confirmed retirement leaves at most 5000 proposals to retire, and 重新预览 then succeeds. Bad: keep the token in state or render it; retire or re-preview automatically; retry busy; show part of a malformed preview; publish a late preview after a project switch; drop a late retirement outcome silently; put a multi-button fragment in an `el-table-column` slot behind a bare `v-else`.
+
+##### 6. Tests Required
+
+- `quickHistoryLabels.test.js` (node):
+  - the label maps equal the backend Literals and `DifferenceCounts` fields parsed from the schemas, and are frozen;
+  - `isRestorePreview` accepts scheduled, protection and empty previews, and rejects the 38 variants of `invalidRestorePreviews()` (`tests/component/quickRestoreFixtures.js`), each failing exactly one check;
+  - refusal classification for every code, a codeless 404, 401/403, other statuses, an empty message and transport loss; the too-large text says 目前不能恢复这条记录;
+  - retirement text for 0 and N; result ranges and the 5001 text; `describeRetirement` priority and lines, with the full blocked text and its owner-rejection conditions; failure texts, including an empty message;
+  - the server constants parsed from the backend services (`REVIEW_SECONDS`, `MAX_RETIRABLE_PROPOSALS`, `RETIREMENT_BATCH`, `RETIREMENT_MARGIN`, and `COUNT_CAP = MAX_RETIRABLE_PROPOSALS + 1`) drive the boundary accept/reject checks, and every hour, batch and limit number in the restore texts (the proposal refusal, all three next steps, the confirmation and the dialog) must equal them, plus 约 10 分钟; the `remaining` bound is implied by `remaining ≤ proposal_count ≤ 5001`;
+  - a source guard over the composable, dialog and groups component: no `v-html`, `fetch(`, `XMLHttpRequest`, `sendBeacon`, `WebSocket`, `EventSource`, browser storage, `console.` or `.token`. The composable must hold exactly one `import { api, getApiSessionGeneration } from './useApi.js';` and the two backtick POSTs; once those three are removed, no `useApi` reference and no `api` identifier may remain in the three files, so aliases, other quotes or extensions, dynamic imports, destructuring, optional chaining, computed access, passing `api` on and other methods all fail. The theme variables exist in `main.css`. S4c-2b extends this guard to the apply POST, the lookup GET, the cache clear and the closure hold ("C6 S4c-2b").
+- `designBaselineComparison.test.js`: `COMPARISON_COUNT_LABELS` keys plus `total` equal `DIFFERENCE_COUNT_KEYS`; `comparisonCountText`; the colour and source guards include `DesignComparisonGroups.vue`.
+- `QuickRestoreReview.spec.js` (120 tests):
+  - opening and content: one POST `{}`, the dialog open at once; full content texts, including the 保留 legend's 访视-表单关联 clause; empty rebound and advisory; collapsed groups with per-instance anchors; the token absent from the DOM, setup state and storage writes;
+  - validation and lifetime: 38 malformed responses; an inactive page; reopening blank; a newer preview replacing an in-flight one, with the old request unable to end the new one's loading; seven departures with a late preview, and a late 403; the header X and Esc with the real transition (`global.stubs.transition = false`) while a preview is in flight, for a late result and a late missing record: closed at once, nothing shown, no `target-missing`; after X / Esc, focus returns to the element focused before opening and the shared body scroll lock (`el-popup-parent--hidden`) is released (the test first waits out earlier dialogs' 200 ms unlock timers);
+  - refusals: every kind, with and without 重新预览; the 401 session path (token removed, `crf:auth-expired`, then the rejection): cleared silently;
+  - retirement: confirmation text; cancel, which leaves the button usable; one POST; again, blocked and repreview; double click; a retry clearing an earlier failure; a failed or malformed run after `again` showing no earlier counts, and a cancelled second confirmation keeping them; six failure texts; three malformed results; 403; the 401 session path with its one late toast; seven departures during the confirmation (toast naming the project) and seven during the POST; the header X and Esc with the real transition during the POST; cancel after a departure; four late outcomes after 关闭.
+- `QuickRestoreReviewHost.spec.js` (6 tests): row actions per kind, with no hidden "#undefined" copies; click → one POST and no history read; target missing re-reads the current page; 403 clears the selection and removes the dialog; a project switch rebuilds the dialog and drops the late preview; KeepAlive leave and return clears without a new request.
+- `DesignBaselinesView.spec.js` and `QuickHistoryDeletion.spec.js`: quick rows read 查看设计 / 预览恢复 / 删除记录. The absent-entry regex becomes `^(恢复|确认恢复|清理快速|保存策略)`, because S4c-1's `预览恢复` branch is now present.
+- Comparable component coverage must not decrease. Component mounts are not live-browser evidence.
+
+##### 7. Wrong vs Correct
+
+Wrong: keep the review token in the composable "for the later apply". Correct: check its format, keep only `expires_at`, and let S4c-2b add retention together with its only reader.
+
+Wrong: a `<template v-else>` holding several buttons inside an `el-table-column` default slot. Correct: Element Plus renders the slot with `row = {}` and copies fragment children into `.hidden-columns`; guard the fragment with a condition an empty row fails (`v-else-if="row.kind === 'data_only'"`).
+
+Wrong: after a proposal-limit refusal, retire and re-preview automatically. Correct: one confirmed POST per click; the counts decide the next step; re-previewing is the administrator's click.
+
+Wrong: discard a late retirement result silently, like a late preview. Correct: a retirement is a write; report its outcome in one toast that names the project.
+
+Wrong: rely on `@update:model-value` to learn that the header X or Esc closed the dialog. Correct: Element Plus emits it only after the leave animation; route X and Esc through `before-close` to the same synchronous `close()` as the footer button, so nothing settles into a closing dialog.
+
+#### C6 S4c-2b Second Confirmation, Apply and Outcomes
+
+##### 1. Scope / Trigger
+
+After a valid preview, the restore dialog offers 确认恢复…. That opens an inline second confirmation, and each confirmation sends exactly one apply POST. The dialog then shows one of four outcomes:
+
+- completed: the server receipt;
+- not applied: a closed refusal table;
+- busy on the first attempt: the administrator may re-confirm with the same request;
+- unconfirmed: sticky, resolved only by read-only lookups.
+
+After a confirmed restore the host refreshes its reads; after an unconfirmed one it re-reads the receipts.
+
+This is a frontend-only consumer of the accepted S3b-2b apply (matrix above, "C6 S3b-2b") and the S3b-3 lookup ("C6 S3b-3 Restore Route, Receipt Lookup and List"); there is no backend, API or schema change. It takes over:
+
+- the S4c-1 receipt-refresh handoff;
+- the S4c-2a token-retention and close-lock handoffs;
+- S4c-2a backlog B3: a cross-tab renewal must not drop an apply outcome;
+- the S4b-1 default-focus backlog.
+
+It also fixes F-2: neither the host alert nor the quick-detail hash line says that restore is unavailable any more. Evidence in this slice is component mounts only; the isolated live walk was S4d (C6 task `research/s4d-progress.md`).
+
+##### 2. Signatures
+
+- `quickHistoryLabels.js` (pure):
+  - `RESTORE_PROJECT_FIELD_LABELS` is frozen. It holds the ten `PROJECT_RESTORE_COLUMNS` keys (`design_restore_plan.py`) in server order, with the labels `ProjectInfoTab.vue` uses: 项目名称, 版本号, 数据库类型, 试验名称, CRF版本, CRF版本日期, 方案编号, 筛选号格式, 申办方, 数据管理单位.
+  - `isRestoreReceipt(value)` accepts only the closed `RestoreReceipt`:
+    - a 32-hex `request_id`;
+    - string `committed_at`, `actor_username` and `resulting_revision`;
+    - `target` as in `isRestoreReceiptItem` (both use `isReceiptTarget`);
+    - `protection` with a 32-hex `id` and a 64-hex `content_hash`;
+    - `retired_proposals` 0..5000;
+    - `detail` with `receipt_version === 1` and `restore_contract_version === 1`, a 32-hex `review_id`, a string `source_revision`, `protection_capture_seq` a safe integer ≥ 1, a 64-hex `logical_result_hash`, `detached_pointers` ≥ 0, and `tables` keyed by exactly the nine restore tables, each with the four safe-integer counts ≥ 0.
+  - `isOwnRestoreReceipt(value, { requestId, targetId, reviewId })`: a valid receipt whose `request_id`, `target.id` and `detail.review_id` all equal this page's request.
+  - `describeApplyFailure(failure, { attempt })` returns `{ kind: 'refused', repreview, message }` or `{ kind: 'busy' | 'access' | 'unknown', message }`.
+  - `describeOutcomeLookupFailure(failure)` returns `{ kind: 'access' | 'not_committed' | 'unknown', message }`.
+- `useDesignBaselines.js` exports `newRequestId()`: 32 lowercase hex characters from `crypto.getRandomValues`. The formal capture and the apply share it.
+- `useQuickRestoreReview({ projectId, active }, { onAccessLost, onTargetMissing, onRestored, onOutcomeUnknown })` also returns `phase`, `outcome`, `notice`, `checking`, `checkMessage`, `locked`, `canConfirm`, `startConfirm`, `cancelConfirm`, `apply` and `checkOutcome`:
+  - `phase` is `null` (review), `'confirm'`, `'sending'`, `'unknown'`, `'refused'` or `'done'`;
+  - `outcome` is `{ message, repreview }` in `unknown` and `refused`, and the receipt in `done`;
+  - `locked` is true when `phase` is `sending` or `unknown`.
+- `QuickRestoreReviewDialog.vue`:
+  - also emits `restored` and `outcome-unknown`;
+  - title: 预览恢复 (review), 确认恢复 (confirm, sending) or 恢复结果 (otherwise), then `：快速记录 #{capture_seq}`;
+  - `:show-close="!locked"` and `:close-on-press-escape="!locked"`, alongside `:before-close="close"` and `@update:model-value="close"`;
+  - `data-test` hooks `restore-confirm`, `restore-sending`, `restore-unknown`, `restore-apply-refusal`, `restore-done` and `restore-busy`.
+- `useQuickRestoreReceipts` also returns `reload()`: reset, then read page 1 if `active`. `QuickRestoreReceipts.vue` exposes it.
+- `QuickHistoryControls.vue` exposes `refreshIfOpen()`, which is `load(page.value)`. `load` returns at once unless the card is expanded and the page is active.
+- Host `DesignBaselinesView.vue`:
+  - `ref="controls"` on the status card and `ref="receipts"` on the receipts;
+  - the dialog gains `@restored="onRestored"` and `@outcome-unknown="receipts?.reload()"`;
+  - `onRestored()` increments `comparisonContextVersion`, then calls `loadHistory(1)`, `loadProjects(projectPage)`, `receipts.reload()` and `controls.refreshIfOpen()`.
+- Requests, through `api.post` / `api.get` only:
+  - `POST /api/admin/projects/{id}/quick-history/{snapshot_id}/restore` with body `{ review_id, token, request_id }`;
+  - `GET /api/admin/projects/{id}/quick-history/restores/{request_id}`;
+  - plus one `api.clearAllCache()` per confirmed commit.
+
+##### 3. Contracts
+
+- **Entry.** 确认恢复… is a danger button. It appears only in the review phase, with a valid preview and no preview in flight. It opens the confirmation step and sends nothing.
+- **Confirmation step.**
+  - The footer offers only 返回审阅 and 确认恢复. The header X and Esc still close the dialog, as in the review.
+  - Content: "确认恢复到快速记录 #{n}", then seven lines:
+    1. "整个项目设计将替换为所审阅快照中的内容，包括项目基本信息的 10 个字段：{the ten labels joined by 、}。"
+    2. The protection snapshot: a restore-protection snapshot is saved first, cleanup never deletes it, and it can be restored back.
+    3. What stays unchanged: the project number, its position in the list, the Logo and uploads, the owner and the lifecycle state (for example the recycle bin).
+    4. Browser-local layout and drafts are not in the snapshot.
+    5. `restoreRetirementText(retirement_count)`.
+    6. Editors open in other browsers or tabs keep unsaved input but must reload before saving.
+    7. This restore does not run retention cleanup.
+  - The step closes with "确认后只发送一次恢复请求；结果确认前不能关闭本窗口，页面不会自动重试。".
+  - Focus:
+    - Entering the step focuses 返回审阅, through the button's exposed `ref`.
+    - There is no Enter handler, so Enter activates the focused 返回审阅.
+    - 返回审阅 returns to the review and focuses 确认恢复….
+- **Token hold.**
+  - `{ review_id, token }` lives in one non-reactive closure variable, `held`. It is set when a valid preview is published, and it is never rendered, put in reactive state or persisted.
+  - The apply body is `{ ...held, request_id }`.
+  - `held` is dropped by a new preview, any lifetime end, a definite refusal, an unconfirmed outcome (so nothing can be re-sent) and success. A first-attempt busy keeps it.
+- **Request id (H-1).** Each review gets one request id. `newRequestId()` mints it at the first 确认恢复 click, frozen together with the project, target and review ids. A re-confirmation after a first-attempt busy sends the identical path and body, with the same id. The server replays a committed request rather than restoring twice.
+- **Send.** 确认恢复 sends exactly one POST and enters `sending`. The dialog reads "正在恢复…结果返回前不能关闭本窗口，页面不会自动重试。", and the footer holds only a loading 正在恢复. The page never sends, re-sends or retries an apply by itself.
+- **Outcomes (M-2).**
+  - A 200 is success only when `isOwnRestoreReceipt` holds. Any other 200 (malformed, or naming another request, target or review) is unconfirmed: "恢复请求已返回，但结果与这次恢复不符或格式不正确。"
+  - Failures go through `describeApplyFailure`, which classifies by status first:
+    - any 5xx is unconfirmed, including `RESTORE_APPLY_FAILED` even though its server text says nothing changed, and so are transport loss and unreadable responses;
+    - a 4xx means "not applied" only if it is in the closed table (§4).
+  - `RESTORE_REVIEW_UNUSABLE` and `BASELINE_BUSY` count only on the review's first attempt. On a later attempt with the same id they cannot prove that the earlier attempt did not commit, so they are unconfirmed.
+- **Completed.**
+  - Every confirmed commit runs `api.clearAllCache()` first, whether it came from the POST or a lookup and whether the page is current or late: the restore changed the design and the project row.
+  - In the current lifetime, phase becomes `done`, the review and request are dropped, and the footer offers only 关闭. Then `restored` triggers the host refresh.
+  - The dialog shows five lines:
+    - "项目设计已恢复为{origin}快照 #{capture_seq} 的内容：{actor} 于 {committed_at}（UTC）提交。"
+    - "恢复前的设计已保存为恢复前保护快照 #{protection_capture_seq}，自动清理不会删除它。"
+    - "恢复后的设计版本 {shortRevision}，设计校验值 {shortDigest(logical_result_hash)}；{没有 Agent 共享定义变更提案失效。 | N 条 Agent 共享定义变更提案已失效。}"
+    - the other-tabs reload line;
+    - "请求编号 {request_id}。"
+- **Not applied.**
+  - Phase becomes `refused`, with a warning alert showing the message. The review and request are dropped.
+  - 重新预览 is offered only where `repreview` holds, which excludes a codeless 404 and `RESTORE_PLAN_INVALID`. 关闭 is always offered.
+- **Busy (first attempt).**
+  - The dialog returns to the review (phase `null`) and keeps the review, the token and the request.
+  - A warning alert `restore-busy` reads "{message}。未执行恢复，页面不会自动重试；审阅仍在有效期内时可以再次确认恢复（沿用同一请求编号）。"
+  - The entry button now reads 再次确认恢复… and opens the same confirmation step.
+- **Unconfirmed (M-3).**
+  - Phase becomes `unknown`, and it is sticky. The token is dropped, so nothing can be re-sent; the request is kept.
+  - The panel shows:
+    - the heading 恢复结果未确认, with the message as an error alert;
+    - a note: the page sends no further apply, never reads a server error or a lost connection as 未执行, and counts the outcome as confirmed only when it finds this restore's receipt or the server states there is none; until then the dialog cannot be closed and no other record can be previewed; 查询恢复结果 only reads;
+    - a polite status line: "正在查询恢复结果…" or the last lookup's message.
+  - On entering this phase, the dialog emits `outcome-unknown` (the host re-reads the receipts) and runs one automatic lookup. Each 查询恢复结果 click sends one GET; a click while a lookup is in flight is ignored.
+  - Lookup results:
+    - a matching receipt means completed;
+    - a coded 404 `RESTORE_REQUEST_NOT_FOUND` means not applied: the server's text, with 重新预览 offered;
+    - a 403, or a 401 that did not end the session, means access loss; a 401 for the still-stored token takes the session path (see Access);
+    - a 200 that does not match: "查询到的完成记录与这次恢复不符或格式不正确，恢复结果仍未确认；可以稍后再次查询，或重新加载页面后在恢复回执中核对。";
+    - anything else: "查询未完成（{服务器返回 N：message | message}）。恢复结果仍未确认，可以稍后再次查询；也可以重新加载页面，之后在恢复回执中查看。"
+  - A lookup never sends a POST.
+- **Close lock.** While the phase is `sending` or `unknown`:
+  - there is no header X, and Esc is ignored;
+  - `close()` refuses, whether it comes from the footer, `before-close` or the `update:model-value` fallback, and 关闭 is not rendered;
+  - `preview()` refuses, so 预览恢复 cannot replace the state.
+
+  The modal overlay covers the host, so no host action runs meanwhile. Lifetime ends still apply: a project or `active` change, auth events, a session change and unmount. They are handled as late outcomes.
+- **Late outcomes.** After a lifetime end nothing is published in the page; instead, one toast names the project.
+  - If the POST was still in flight:
+    - completed (the cache is still cleared): "项目 #{id} 的恢复已完成；结果返回前本页已切换或关闭，可在恢复回执中查看";
+    - not applied: "项目 #{id} 的恢复未执行（{failureText}）；结果返回前本页已切换或关闭";
+    - unconfirmed: "项目 #{id} 的恢复结果未确认；结果返回前本页已切换或关闭，可回到该项目在恢复回执中查看是否已完成".
+  - If the phase was `unknown`, the departure itself warns "项目 #{id} 的恢复结果仍未确认；本页已切换或关闭，可回到该项目在恢复回执中查看是否已完成". A late lookup publishes nothing, except that a matching receipt still clears the cache and toasts the completion.
+
+  This resolves the S4c-2a handoff and B3: a cross-tab renewal, or any other reset, can still end the dialog's lifetime, but an apply outcome is never dropped silently.
+- **Access.** A 403, or a 401 that did not end the session (no `crf:auth-expired`), is access loss:
+  - on the apply, only when it carries no code. It means definitely not executed: the dialog is cleared, a toast reads "恢复未执行：{text}", and the dialog emits `access-lost`. A coded 401/403 on the apply is unconfirmed;
+  - on the lookup, with or without a code. The dialog is cleared with the departure toast that the outcome is still unconfirmed, then a toast reads "恢复结果查询被拒绝：{text}", and the dialog emits `access-lost`.
+
+  A 401 for the still-stored token takes the session path instead. `_checkStatus` removes `crf_token` and dispatches `crf:auth-expired` before it rejects, so the dialog's lifetime has already ended when the rejection arrives:
+  - on the apply, the rejection is a late outcome: one toast "项目 #{id} 的恢复未执行（{failureText}）；结果返回前本页已切换或关闭";
+  - on the lookup, only the departure toast appears; there is no "…被拒绝" toast and no `access-lost`.
+- **Classification scope.** Only the failure of the apply POST or the lookup GET itself is classified. Once a response has arrived, an exception while handling it propagates to the caller and is never read as transport loss. This includes an exception from the host's `restored` listener: Vue rethrows it from `emit` in development builds, because no `app.config.errorHandler` is set; production builds log it and continue. The dialog stays 恢复已完成 and no lookup starts. The automatic lookup is started with `void`, so such an exception there surfaces as an unhandled rejection in the console, not as a hidden `checkMessage`. The `outcome-unknown` listener is not isolated in the same way: it runs before the automatic lookup starts, so in a development build a throwing listener skips that lookup, while 查询恢复结果 still works. The host's only listener, the receipts `reload()`, does not throw synchronously: `reset()` only assigns state, and `load()` is `async`, so its failures are rejections.
+- **Host refresh after a confirmed restore.** These run after the cache clear; no host read runs while the POST is in flight.
+  - `comparisonContextVersion` is incremented.
+  - `loadHistory(1)` shows the new protection snapshot.
+  - `loadProjects(projectPage)` re-reads the project list.
+  - The receipts `reload()`: a new lifetime that respects `active`, which amends the S4c-1 click-only clause.
+  - The status card re-reads its current page only if it is expanded.
+- **Host refresh after an unconfirmed outcome.** Only the receipts `reload()`; the dialog's lookup is the other read.
+- **Copy (F-2 and review).**
+  - The host alert reads "…本页可查看快速记录、逐条永久删除，或预览后经二次确认恢复到某条快速记录，实际运行情况…".
+  - The quick detail reads "可恢复设计校验值（不含项目列表位置与 Logo 等文件引用，仅用于核对内容）：". The restorable hash drops only `project.order_index` and `asset_references` (`design_quick_codec._restorable_hash`).
+  - The review note reads "预览不会修改项目设计；只有在二次确认后才会执行恢复。".
+  - The validity line reads "这次审阅约 10 分钟内有效（至 {expires_at}，UTC，以服务器为准），须在有效期内确认恢复；过期后需要重新预览。"
+- **Messages.** All text goes through interpolation (no `v-html`). Refusals, busy and unconfirmed appear inline; only access loss and late outcomes also toast.
+
+##### 4. Validation & Error Matrix
+
+Apply, through `describeApplyFailure`; `attempt` is this review's send count:
+
+| Case | Outcome | Text / behavior |
+|---|---|---|
+| 200 own receipt | completed | Cache cleared; the five lines; `restored` |
+| 200 malformed, or another request, target or review | unconfirmed | "恢复请求已返回，但结果与这次恢复不符或格式不正确。" |
+| 413 `BASELINE_LIMIT_EXCEEDED`, 404 `RESTORE_REVIEW_NOT_FOUND`, 409 `RESTORE_REVIEW_STALE`, codeless 422 (request format) | not applied, 重新预览 | "{message}。未执行恢复，页面不会自动重试。" |
+| 413 `RESTORE_PROPOSAL_LIMIT_EXCEEDED` | not applied, 重新预览 | "{message}。未执行恢复，页面不会自动重试；重新预览后可以先作废过期超过 2 小时的提案。" |
+| 422 `RESTORE_PLAN_INVALID` | not applied, no 重新预览 | "{message}。未执行恢复；原因不是暂时繁忙，页面不会自动重试，也没有强制恢复的途径。" |
+| Codeless 404 | not applied, no 重新预览 | "项目不存在或已进入回收站，未执行恢复。" |
+| 409 `RESTORE_REVIEW_UNUSABLE`, attempt 1 | not applied, 重新预览 | "{message}。未执行恢复，页面不会自动重试。" |
+| 409 `BASELINE_BUSY`, attempt 1 | busy | Back to the review; 再次确认恢复… with the same request |
+| `RESTORE_REVIEW_UNUSABLE` or `BASELINE_BUSY`, attempt ≥ 2 | unconfirmed | "服务器返回 409：{message}。" |
+| Codeless 403, or a codeless 401 without `crf:auth-expired` | access | Dialog cleared; toast "恢复未执行：{message}"; `access-lost` |
+| 401 for the still-stored token | late outcome (session path) | `crf:auth-expired` clears the dialog first; one toast "项目 #{id} 的恢复未执行（{failureText}）；结果返回前本页已切换或关闭"; no `access-lost` |
+| Any 5xx: `RESTORE_APPLY_FAILED`, `RESTORE_APPLY_INVALID`, `RESTORE_OUTCOME_UNKNOWN`, 507 `RESTORE_STORAGE_FULL` and others | unconfirmed | "服务器返回 {status}：{message, or 请求失败}。" |
+| 409 `RESTORE_REQUEST_CONFLICT`; a coded 401 / 403; 400, 429, any unlisted code, or a code under a different status | unconfirmed | Same text |
+| Transport loss, unreadable response, non-JSON 200 | unconfirmed | "连接中断或无法读取服务器响应。" |
+| Double click on 确认恢复 | — | One POST (phase guard) |
+
+Lookup, through `describeOutcomeLookupFailure`:
+
+| Case | Behavior |
+|---|---|
+| 200 own receipt | Completed, as above |
+| 200 malformed or not this request | Stays unconfirmed; the mismatched-lookup text |
+| 404 `RESTORE_REQUEST_NOT_FOUND` | Not applied; the server's text; 重新预览 |
+| 403, or a 401 without `crf:auth-expired` (coded or not) | Departure toast (still unconfirmed), then "恢复结果查询被拒绝：{message}"; `access-lost` |
+| 401 for the still-stored token | `crf:auth-expired` clears the dialog with the departure toast; no "…被拒绝" toast, no `access-lost` |
+| Codeless 404, busy, 5xx, other statuses, transport loss | Stays unconfirmed; "查询未完成（…）。…" |
+| Second click while a lookup is in flight | Ignored; one GET |
+
+Departures:
+
+| When | Behavior |
+|---|---|
+| During the confirmation step | As in the review: cleared silently, nothing sent |
+| Close attempt (header X, Esc, 关闭, `before-close`, `update:model-value`) or 预览恢复 while sending or unknown | Refused; nothing changes |
+| Project change, deactivation, `crf:auth-expired`, cross-tab `crf_token` event, silent session change or unmount while the POST is in flight | One late toast per outcome: completed, not applied or unconfirmed |
+| The same, while unknown | One "…仍未确认…" toast. A late lookup publishes nothing and emits no `access-lost` (a failure, a refusal and a mismatched record alike), except that an own receipt clears the cache and toasts the completion |
+
+Known limits:
+- No live-browser evidence in this slice; the later isolated S4d walk covered two restore round trips and old-page refusals (C6 task `research/s4d-progress.md`), not the post-settle focus.
+- A lookup's 404 `RESTORE_REQUEST_NOT_FOUND` proves only that this request had not committed when the lookup ran. Leases are in-process (`design_baseline_state_service.py`). No read starts while an apply holds the exclusive lease, but a POST that the server has not yet admitted could still commit afterwards. The dialog's 未执行 therefore means "not committed at lookup time"; the receipts list remains the record. This is accepted S3 server behavior that no frontend change can close.
+- After a first-attempt busy, the review stays usable only until it expires (about 10 minutes). A 再次确认恢复… sent after expiry meets 409 `RESTORE_REVIEW_UNUSABLE`. On attempt 2 that reads as unconfirmed, not as 未执行, so the administrator sees 结果未确认 and the automatic lookup, which normally settles as not applied with 重新预览.
+- A page reload or tab close while sending or unknown leaves only server state. The receipts list, and the protection snapshot's detail, show a committed restore, but the page keeps no local record of the request id, so a lookup needs this dialog.
+- The S4a-2 session limit still resets the dialog on a cross-tab renewal. The outcome is then reported by a toast and does not stay in the panel.
+- Request ids are unique per administrator (`uq_design_restore_request_identity`), so the lookup finds only this administrator's request; another administrator's restore appears only in the receipts.
+- Times are the server's UTC strings.
+- The receipts' `reload()` reads nothing while inactive. The host calls it only from a current outcome.
+- A restore from another tab or by another administrator does not refresh this page; outside this page's own outcomes, S4c-1's point-in-time list still applies.
+
+##### 5. Good / Base / Bad Cases
+
+Good: an administrator previews #9, chooses 确认恢复… (focus lands on 返回审阅) and then 确认恢复. One POST later the dialog reads 恢复已完成, naming protection snapshot #10, version r41 and the request id. History page 1 shows the protection snapshot, the receipts list the restore, and the project list is re-read.
+
+Base: the first POST meets `BASELINE_BUSY`, and 再次确认恢复… resends the identical body. Or the POST times out: the dialog stays locked as 结果未确认, and the automatic lookup finds the receipt and shows 恢复已完成.
+
+Bad:
+- treat a 5xx as rolled back;
+- re-POST automatically, or mint a new id on re-confirmation;
+- keep the token in reactive state;
+- let the dialog close while the outcome is unknown;
+- confirm through a message box that focuses the danger button;
+- skip the cache clear on a late commit;
+- refresh receipts with `refresh()`, which a manual read in flight silently swallows.
+
+##### 6. Tests Required
+
+- `quickRestoreApply.test.js` (node, 9 tests):
+  - `isRestoreReceipt` and `isOwnRestoreReceipt`: scheduled and protection targets; each of the three identities must match;
+  - the 26 single-defect receipts of `invalidRestoreReceipts()`;
+  - the `RestoreTable` keys and the `le=5000` cap read from `schemas/design_quick_restore.py`;
+  - `describeApplyFailure` for every row of the matrix, with exact messages, including attempt 2, coded 401/403, 429, 400, code/status mismatches and transport loss;
+  - `describeOutcomeLookupFailure`;
+  - the backend code/status pairs parsed from the services and router;
+  - `RESTORE_PROJECT_FIELD_LABELS`, pinned to `PROJECT_RESTORE_COLUMNS` and to the `ProjectInfoTab.vue` labels.
+- `quickHistoryLabels.test.js` (node):
+  - the number pin includes the proposal-limit apply text;
+  - the source guard now requires, each exactly once, the useApi import, the preview, retirement and apply POSTs, the lookup GET, `api.clearAllCache();` and `held = { review_id: review.id, token: [SECRET] };`, plus exactly one `let held = null;`;
+  - after those are stripped, nothing may reference `useApi`, a bare `api` or any token access;
+  - `held` must never reach reactive state or the returned object.
+- `QuickRestoreApply.spec.js` (86 tests), dialog:
+  - confirmation:
+    - the entry and the full step text, with focus on 返回审阅; Enter does not confirm, and 返回审阅 returns focus to 确认恢复…;
+    - no entry while loading or refused;
+    - the exact retirement count;
+    - a restore-protection target (a re-repair) completes with the same receipt;
+  - sending:
+    - one POST with the review id, the token and a random 32-hex request id, also under a double click. The two clicks are dispatched in the same tick, so the second reaches the phase guard. An awaited second click would land on the old 确认恢复 element after the footer has swapped it for the loading 正在恢复 button, and that unmounted instance no longer emits;
+    - the lock while sending: no header X; Esc, the close events and `preview` refused;
+    - the token absent from the DOM, component state and storage, and never re-sent after an unconfirmed outcome;
+  - results:
+    - success;
+    - a 200 naming another request, target or review, or malformed, is unconfirmed;
+    - every refusal row, with and without 重新预览;
+    - a first-attempt busy with the identical re-confirmation, then busy or unusable on the second attempt reads unconfirmed;
+    - a new preview after a stale refusal, or after a first-attempt busy, brings a new review and a new request id. The id that busy kept for the same review is dropped with it;
+    - 403, and the 401 session path (one late 未执行 toast);
+  - unconfirmed:
+    - six statuses: transport loss, 500, 507, `RESTORE_REQUEST_CONFLICT`, 502 and an unlisted code. Each is locked, runs one automatic lookup, emits `outcome-unknown` and clears no cache;
+    - a lookup that finds the receipt;
+    - not committed;
+    - five unresolved lookups (busy, codeless 404, 500, transport loss, a mismatched receipt), each with one GET per click; a same-tick double click sends one GET (an awaited second click would hit the disabled loading button, which Vue Test Utils skips);
+    - a lookup 403; the lookup's 401 session path, with only the departure toast, no "…被拒绝" toast and no `access-lost`;
+  - lifetime ends, six departures (every lifetime end except 关闭, which is refused while locked):
+    - while the POST is in flight, for each late outcome (completed, not applied, unconfirmed): exactly one toast, with the cache cleared only for completed;
+    - while unknown: one still-unconfirmed toast. A late lookup failure (500), refusal (403) or mismatched record shows nothing, clears no cache and emits no `access-lost`; a late matching receipt still clears the cache and toasts the completion;
+  - result-handling exceptions, with the composable mounted directly: a host refresh error after the apply's own receipt, and after a lookup's own receipt, propagates to the caller. The phase stays `done` and no further lookup is sent; the lookup-side test also checks that `checkMessage` stays empty.
+- `QuickRestoreApplyHost.spec.js` (9 tests):
+  - success: the cache clear before the host GETs; history page 1, projects and receipts each read once; no status read when collapsed; no lookup; the comparison context +1; the receipt listed;
+  - with the status card expanded, a second status GET;
+  - no host GET while the POST is pending;
+  - unconfirmed: only receipts plus one lookup;
+  - after KeepAlive leave/return or A→B→A while unknown, 读取恢复回执 shows the receipt and only one POST was sent;
+  - restoring back through the protection (M-4 c, a re-repair). The first restore, of #9, names protection snapshot #10, and only the refreshed list shows row #10. After 关闭, the administrator previews and confirms #10 from that list. The second POST targets #10 with a new review id and a new request id. Its done text names 恢复前保护快照 #10 as the restored content and #11 as the new protection, and history page 1 is read once more;
+  - the F-2 host copy.
+- `QuickRestoreReceipts.spec.js` (33 tests): `reload()` drops the shown list and a read in flight, then reads page 1 in a new lifetime; while inactive it reads nothing.
+- Updated: `QuickRestoreReview.spec.js` (the review note; the token test now names the closure retention), `QuickHistoryControls.spec.js` (F-2 host alert), `DesignBaselinesView.spec.js` (F-2 detail line).
+- Shared non-spec helpers:
+  - `quickRestoreHarness.js` holds the S4c-2a dialog helpers and the host helpers `quickRow`, `selectProject`, `previewButton` and `REVISION`;
+  - `quickRestoreFixtures.js` holds the receipt builders and `invalidRestoreReceipts()`.
+- Mutation probes (temporary script, all reverted): each must fail at least one suite. They cover:
+  - outcome classification: a 5xx read as not applied; the first-attempt rule dropped, or a second busy kept as busy; each identity check removed;
+  - automatic sends: after an apply 404, or after a lookup 404;
+  - the token in reactive state or rendered;
+  - cache: no clear, or no clear on a late commit;
+  - unconfirmed handling: a reset on unknown; the id regenerated on re-confirmation; the lock removed; the automatic lookup removed; a mismatched lookup accepted;
+  - toasts: the late completion or the still-unconfirmed toast removed;
+  - confirmation: the step skipped; the focus not moved;
+  - refresh wiring: `reload()` ignoring `active`; each host refresh call removed; the outcome-unknown wiring removed; `refreshIfOpen` a no-op;
+  - guards and lifetimes (fix round): the apply phase guard reduced to the token check; the lookup's in-flight guard removed; the request id kept by `discard()`, with or without the reset on completion; a late lookup failure still classified;
+  - classification scope (fix round): the apply's, or the lookup's, result handling moved back inside the request `try`.
+
+  The fix-round run re-ran every probe against the final code (36 in all). After the Opus delta check, the 10 probes that run the host spec were run again with the rewritten re-repair test, plus MF3d. Three mutants are expected to survive and are documented instead of tested:
+  - dropping the request-id reset on completion alone (MF3c), or on a refusal alone (MF3d, added after the Opus delta check): every path out of 恢复已完成 or 未执行 passes through `discard()`, and `request` is read only when a confirmation is sent or while the outcome is unknown;
+  - dropping the lifetime check before the mismatched-lookup text (MF5): the stale text is written after the departing lifetime's reset, while the dialog is not rendered, and the next `preview()` (through `discard()`) or lookup clears it before anything can show it. This mutant is unobservable through the dialog rather than strictly equivalent: the composable's returned `checkMessage` holds the stale text until then.
+- Comparable component coverage must not decrease. Component mounts are not live-browser evidence.
+
+##### 7. Wrong vs Correct
+
+Wrong: trust a 5xx text such as "恢复未完成，未做任何修改" and offer a fresh apply. Correct: classify by status first; only the closed 4xx table means not applied. Everything else is unconfirmed until a receipt or `RESTORE_REQUEST_NOT_FOUND` settles it.
+
+Wrong: mint a new request id when the administrator re-confirms after busy. Correct: one id per review, with an identical path and body, so the server can replay instead of restoring twice.
+
+Wrong: let 关闭, X or Esc discard an unknown outcome, or move it into host state. Correct: lock the dialog while sending or unknown; on a lifetime end, report the outcome in one toast that names the project.
+
+Wrong: ask for the second confirmation with `ElMessageBox.confirm`, which focuses its confirm button, so Enter restores. Correct: an inline step that focuses 返回审阅.
+
+Wrong: clear the read cache only when the page is still current. Correct: every confirmed commit changes the design and the project row; clear the cache before any later read, current or late.
+
+Wrong: refresh the receipts with `refresh()`. A manual read in flight holds the one-read guard, so the refresh is dropped and the older result can publish. Correct: `reload()` starts a new lifetime first.
+
+Wrong: keep the receipt check and the host notification inside the request's `try`. An exception from the host's `restored` listener (rethrown by `emit` in development builds) is then caught as a transport failure, so a completed restore reads 结果未确认 and starts a lookup. Correct: put only the `await` in the `try`, and handle the response after it.
+
 ---
 
 ### 19. Administrator Historical Differences and Word Revision Summary
@@ -1608,13 +3101,13 @@ C3 owns same-project captured-design comparison, the administrator comparison UI
 - `design_history_reader.py`: frozen `CapturedDesignRecord(design, info, column_widths_json)`, `make_captured_record(design, *, record_id, label, created_at, kind, origin, storage_source, column_widths=None, asset_hash=None, artifacts=())`; `CapturedRecordReader.read(record_id) -> CapturedDesignRecord`; `compare_history_records(reader, before_id, after_id, *, project_id, form_id=None, category=None)`.
 - `design_comparison_service.py`: `compare_design_records(before, after, *, form_id=None, category=None) -> ComparisonResult`; no DB, files, capture, rendering or writes. C6 can pass a validated coherent ephemeral current capture; C7 readers can serve the original captured project after live-project purge without querying live Project existence in the pure layer.
 - Dedicated current-admin GET routes under `/api/admin/projects/{project_id}/design-baselines`: `/comparison` and `/comparison/report`, registered before `/{baseline_id}`. Closed query: required `before_id` / `after_id` (lower-hex32), optional `form_id` / `category`, optional `result_hash` (lower-hex64). `/report` requires `result_hash`; both routes reject duplicate/unknown query keys. Category is `semantic|layout|order|delivery`.
-- Frontend `DesignBaselineComparison.vue` / `useDesignBaselineComparison({projectId, active, rows, page, contextVersion}, onAccessLost)` owns selection/result/report state; `comparisonGroups(result)` de-duplicates shared details, `formatComparisonValue(value, present)` preserves null/empty/absent. `DesignBaselinesView` synchronously advances `contextVersion` across every project/active departure, even when A→B→A coalesces before child render.
+- Frontend `DesignBaselineComparison.vue` / `useDesignBaselineComparison({projectId, active, rows, page, contextVersion}, onAccessLost)` owns selection/result/report state; `comparisonGroups(result)` de-duplicates shared details, `formatComparisonValue(value, present)` preserves null/empty/absent. Since C6 S4b-2 the selection admits quick records: a pair with a quick side reads `/design-history/comparison`, the returned kinds must match the selection, and the Word report stays formal-only (§18 C6 S4b-2). `DesignBaselinesView` synchronously advances `contextVersion` across every project/active departure, even when A→B→A coalesces before child render.
 - `design_revision_report_service.py`: `render_revision_report(result) -> bytes`; independent in-memory DOCX text/tables, using existing python-docx and C2's bounded seekable package sink. Response uses fixed safe filename, DOCX media type, SHA-256 in the existing opt-in `X-CRF-Original-SHA256` transport header and `Cache-Control: no-store`. This header does not turn the report into an archived original.
 
 #### 3. Contracts
 
 1. Reuse §18 preflight/fresh protected `archive_scope` admission. GET holds a short physical read snapshot established before current token/admin/project reads and no writer transaction; compare/download repeats authorization per request. `LiveBaselineReader` checks exact project membership, snapshot/layout hashes, complete pair indexes and actual retained-original size/hash through C2's verifier before comparison. It never reads current design/Logo or regenerates originals. Ordinary owner/Agent access stays denied; no product/private exchange inventory changes.
-2. Producer validation preserves schema1 IDs/case/nulls/legacy design values, refuses forged content hashes and incomplete/invalid artifact indexes, and derives capabilities from `kind`, not origin. `layout_mode` is `server_automatic|explicit|uncaptured`. Quick inputs have no independent layout/assets/originals; compare common persisted design including orientation/annotations, but label uncaptured files/independent widths unavailable rather than deletion/corruption. Current live API/UI produces/selects only C2 formal pairs. Synthetic data-only/scheduled/full-set readers establish the handoff, not an implemented C6/C7 producer.
+2. Producer validation preserves schema1 IDs/case/nulls/legacy design values, refuses forged content hashes and incomplete/invalid artifact indexes, and derives capabilities from `kind`, not origin. `layout_mode` is `server_automatic|explicit|uncaptured`. Quick inputs have no independent layout/assets/originals; compare common persisted design including orientation/annotations, but label uncaptured files/independent widths unavailable rather than deletion/corruption. The original C2/C3 API/report routes accept only formal pairs. Since C6 S4b-2 the comparison selection also admits quick records and sends any pair with a quick side to the C6 S1b composed read API (§18 C6 S1b Read Extension; frontend rules in §18 C6 S4b-2); the Word report stays formal-only. The S4a-1 host list and quick details may display both kinds. The dedicated C6 S1b composed read API (§18 read extension) also validates persisted data-only quick records; it is not a quick producer. Pure full-set readers remain the C7 handoff. C6 restore preview (§18 C6 S3a) is a pure adapter caller: `make_captured_record` wraps the current capture and the planned graph as `c6-current`/`c6-planned` with fixed internal labels, an empty created_at, kind `data_only`, placeholder origin `scheduled`/storage `live_history` and no widths/assets/artifacts. Those IDs are nonhex, never persisted and never reader-resolvable, and the placeholders claim no history. The C6 DTO strips C3 record metadata and the display `result_hash`, replaces the uncaptured-layout warning with its exclusions, binds its own logical result hash, and counts its whole DTO against the 20,000-item/8 MiB budget (413).
 3. Same-table/parent row keys are a practical matching basis, always `unverified`, never proof of continuous identity. OID/attribute contradictions are `ambiguous`; remapped IDs stay additions/removals, with same-OID/similar/parent-conflicting candidates flagged rather than merged. A matched row's OID confidence is shared by attribute and relative-move items, so an order-only filter cannot remove its ambiguity or uncertain count. OIDs and labels are context/evidence only, never automatic fallback identity. Unchanged rows still retain the global caveat. Index unmatched evidence once; do not scan all candidate pairs.
 4. Compare semantic and persisted layout attributes through explicit schema descriptors. Relative order uses matched-row increasing-subsequence analysis (O(n log n)), not numeric ordinal equality; inserted/deleted rows do not move every following row. Preserve each existing surface's NULL ordering: units/field definitions follow their SQLite library lists (NULL-first), codelists follow their NULL-last query, forms retain Word's999999 sentinel, and codelist options retain Word's+infinity/NULL-last even when actual ordinals exceed999999. Other compared ordinal columns are non-nullable. Project-list ordinal is separate. Shared library changes occur once and carry the union of before/after affected form IDs, including legacy `field` dependencies and visit-form links. Build only direct graph memberships, freeze them, then share the parent's same immutable `frozenset` for every option; never copy `options × affected forms` before result-budget checks. Form groups reference change IDs, never duplicate global totals.
 5. Closed result: `contract_version=1`, `project_id`, `before`/`after` record metadata (distinct content/layout/asset/original hashes and capabilities), explicit `filters`, filtered `summary`, `overall_summary`, ordered `changes`, union `forms`, `warnings`, `result_hash`. Changes expose entity/key/OID/label, operation/category/attribute, before/after plus presence flags, affected forms, section and matching basis/confidence. Null, empty and absent remain distinct. Form filtering retains no-form/global/unplaced changes; category filtering applies explicitly. Counts measure difference items, not unique objects or sum of form groups. Returned metadata must not alias reader-owned state.

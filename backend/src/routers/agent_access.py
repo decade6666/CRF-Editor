@@ -316,7 +316,8 @@ def get_project_change_detail(
             preview = json.loads(operation.result_json or "{}")
             detail = {
                 "change_id": operation.id,
-                "definition_id": operation.definition_id,
+                # 恢复可能把指向已删除定义的指针置空；与列表一致按 0 呈现
+                "definition_id": operation.definition_id or 0,
                 "tool_name": operation.tool_name,
                 "status": operation.status,
                 "approval_state": operation.approval_state,

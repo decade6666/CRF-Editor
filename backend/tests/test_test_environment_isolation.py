@@ -40,6 +40,14 @@ def test_should_not_inherit_production_env() -> None:
     assert os.environ.get("CRF_ENV") is None
 
 
+def test_should_force_background_jobs_off() -> None:
+    """后台任务开关必须被强制关闭：外部导出的 0／空值不得让 lifespan 启动默认开启的快速历史循环。"""
+    from src.background_jobs import should_enable_background_jobs
+
+    assert os.environ.get("CRF_DISABLE_BACKGROUND_JOBS") == "1"
+    assert should_enable_background_jobs() is False
+
+
 def test_should_redirect_config_file_under_test_root(test_root: Path) -> None:
     """配置文件必须指向测试根目录：仓库根的真实 config.yaml 不得被读取或写入。"""
     config_file = Path(config_module.CONFIG_FILE).resolve()

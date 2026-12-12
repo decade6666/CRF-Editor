@@ -1,8 +1,10 @@
 """Online project invalidation, separate from business versions and Agent hashes.
 
-Only init_db installs this schema/triggers, never an external template/import engine.
-C6 callers must authorize inside their physical transaction, assert the reviewed
-revision, reconcile the graph, and rotate+advance even an empty/no-op replacement.
+Only init_db installs this schema/triggers, never an external template/import engine;
+the C6 restore apply alone may suspend and reinstall the fixed triggers inside its own
+write transaction, before it rotates. C6 callers must authorize inside their physical
+transaction, assert the reviewed revision, reconcile the graph, and rotate+advance even
+an empty/no-op replacement.
 The transaction owns commit/rollback; history bookkeeping must not rotate identity.
 """
 
@@ -191,15 +193,30 @@ def drop_design_triggers(conn: Connection) -> None:
             conn.exec_driver_sql(f'DROP TRIGGER IF EXISTS "{TRIGGER_PREFIX}{table}_{action}"')
 
 
+def suspend_design_triggers(conn: Connection) -> None:
+    """C6 restore only: drop all 30 fixed triggers inside the caller's write transaction.
+
+    No ``IF EXISTS``: a missing trigger fails the restore, which must roll back and never
+    reinstall over an unknown schema; the caller reinstalls before COMMIT.
+    """
+    for table in DESIGN_TABLES:
+        for action in ("insert", "update", "delete"):
+            conn.exec_driver_sql(f'DROP TRIGGER "{TRIGGER_PREFIX}{table}_{action}"')
+
+
+def design_trigger_statements() -> tuple[str, ...]:
+    """The exact fixed trigger definitions in install order; restore planning compares live SQL to these."""
+    return tuple(_trigger_sql(table, action) for table in DESIGN_TABLES for action in ("INSERT", "UPDATE", "DELETE"))
+
+
 def reinstall_design_triggers(conn: Connection) -> None:
     """Recreate fixed definitions after canonical rebuild, without resetting state."""
     exists = conn.exec_driver_sql(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='project_design_state'"
     ).scalar_one_or_none()
     if exists:
-        for table in DESIGN_TABLES:
-            for action in ("INSERT", "UPDATE", "DELETE"):
-                conn.exec_driver_sql(_trigger_sql(table, action))
+        for statement in design_trigger_statements():
+            conn.exec_driver_sql(statement)
 
 
 def initialize_design_state(engine: Engine) -> None:

@@ -9,9 +9,19 @@ import threading
 from enum import Enum
 from pathlib import Path
 from functools import lru_cache
+from typing import Annotated, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictInt,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -214,6 +224,43 @@ class RecycleBinConfig(BaseModel):
         return value
 
 
+MAX_HISTORY_POLICY_INTEGER = 2**53 - 1
+HistoryPolicyInteger = Annotated[StrictInt, Field(ge=1, le=MAX_HISTORY_POLICY_INTEGER)]
+
+
+class QuickHistoryAgeRule(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: StrictBool = True
+    days: HistoryPolicyInteger = 7
+
+
+class QuickHistorySizeRule(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: StrictBool = False
+    bytes: HistoryPolicyInteger | None = None
+
+    @model_validator(mode="after")
+    def require_enabled_capacity(self) -> "QuickHistorySizeRule":
+        if self.enabled and self.bytes is None:
+            raise ValueError("启用快速历史容量规则时必须指定字节数")
+        return self
+
+
+class QuickHistoryPolicy(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    age: QuickHistoryAgeRule = Field(default_factory=QuickHistoryAgeRule)
+    size: QuickHistorySizeRule = Field(default_factory=QuickHistorySizeRule)
+
+
+class DesignHistoryConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    quick: QuickHistoryPolicy = Field(default_factory=QuickHistoryPolicy)
+
+
 class AppConfig(BaseModel):
     database: DatabaseConfig = DatabaseConfig()
     storage: StorageConfig = StorageConfig()
@@ -223,6 +270,7 @@ class AppConfig(BaseModel):
     admin: AdminConfig = AdminConfig()
     docx_screenshot: DocxScreenshotConfig = DocxScreenshotConfig()
     recycle_bin: RecycleBinConfig = RecycleBinConfig()
+    design_history: DesignHistoryConfig = Field(default_factory=DesignHistoryConfig)
 
     @property
     def db_path(self) -> str:
@@ -280,44 +328,110 @@ def save_config(config: AppConfig, path: Path | None = None) -> None:
     get_config.cache_clear()
 
 
-def update_config(updates: dict, path: Path | None = None) -> AppConfig:
-    """线程安全地更新配置文件中的指定字段，返回更新后的 AppConfig。
+class ConfigUpdateError(Exception):
+    """Sanitized opt-in publication failure; raw configuration is never attached."""
 
-    采用「加锁 + 读-改-写 + 原子替换」策略：
-    1. 加 _config_lock，防止并发请求互相覆盖（HIGH-1 fix）
-    2. 读取原始 YAML（保留 Pydantic 模型之外的非标准字段，如 app.title）
-    3. 深合并 updates（不修改其他字段）
-    4. 写入同目录临时文件，成功后 os.replace 原子替换（MEDIUM-4 fix）
-    5. 清除 get_config 缓存
+    def __init__(self, kind: Literal["config_invalid", "write_failed"]) -> None:
+        self.kind = kind
+        super().__init__("配置内容无法安全保存" if kind == "config_invalid" else "配置保存失败")
 
-    写入失败时抛出异常，原配置文件保持完整不受损坏。
-    警告：yaml.safe_dump 会丢失原文件中的注释。
+
+def _config_update_error(
+    kind: Literal["config_invalid", "write_failed"], stage: str, error: Exception
+) -> ConfigUpdateError:
+    position = None
+    if isinstance(error, yaml.MarkedYAMLError) and error.problem_mark is not None:
+        position = (error.problem_mark.line + 1, error.problem_mark.column + 1)
+    types = (
+        sorted({item["type"] for item in error.errors(include_url=False, include_input=False, include_context=False)})
+        if isinstance(error, ValidationError)
+        else []
+    )
+    logger.error(
+        "Config update rejected stage=%s type=%s errno=%s yaml_position=%s validation_types=%s",
+        stage,
+        type(error).__name__,
+        error.errno if isinstance(error, OSError) else None,
+        position,
+        types,
+    )
+    return ConfigUpdateError(kind)
+
+
+def _validated_update_content(config_file: Path, updates: dict) -> tuple[str, AppConfig]:
+    try:
+        raw = None
+        if config_file.exists():
+            with open(config_file, encoding="utf-8") as source:
+                raw = yaml.safe_load(source)
+        if raw is None:
+            raw = {}
+        if not isinstance(raw, dict):
+            raise ValueError("Configuration root must be a mapping")
+        merged = _deep_merge(raw, updates)
+    except (OSError, UnicodeError, yaml.YAMLError, ValueError, TypeError) as exc:
+        raise _config_update_error("config_invalid", "read_merge", exc) from None
+    try:
+        content = yaml.safe_dump(merged, allow_unicode=True, sort_keys=False)
+    except (OSError, UnicodeError, yaml.YAMLError, ValueError, TypeError) as exc:
+        raise _config_update_error("write_failed", "serialize", exc) from None
+    try:
+        # Validate exactly the bytes being published, with runtime-only overlays.
+        serialized = yaml.safe_load(content)
+        candidate = AppConfig(**_deep_merge(serialized, _build_env_overrides()))
+    except (yaml.YAMLError, ValueError, TypeError) as exc:
+        raise _config_update_error("config_invalid", "validate", exc) from None
+    return content, candidate
+
+
+def update_config(updates: dict, path: Path | None = None, *, validate_before_publish: bool = False) -> AppConfig:
+    """Merge raw YAML under the process mutex and atomically replace the file.
+
+    Existing callers keep post-write validation/reload. The opt-in validates the
+    serialized effective candidate before temp creation, fsyncs its file and
+    returns that candidate under the lock. Runtime env fields are never dumped.
+    Replacement does not preserve YAML comments, links or prior file metadata;
+    file fsync alone does not promise directory/power-loss durability.
     """
     config_file = path or CONFIG_FILE
     with _config_lock:
-        raw: dict = {}
-        if config_file.exists():
-            try:
-                with open(config_file, encoding="utf-8") as f:
-                    raw = yaml.safe_load(f) or {}
-            except yaml.YAMLError as exc:
-                raise ValueError(f"配置文件格式错误（{config_file}）: {exc}") from exc
-        merged = _deep_merge(raw, updates)
-        content = yaml.safe_dump(merged, allow_unicode=True, sort_keys=False)
-        # 写到同目录临时文件，再 os.replace 原子替换，避免写到一半崩溃导致配置损坏
-        tmp_fd, tmp_path = tempfile.mkstemp(dir=config_file.parent, suffix=".tmp", prefix=".config_")
+        if validate_before_publish:
+            content, candidate = _validated_update_content(config_file, updates)
+        else:
+            raw: dict = {}
+            if config_file.exists():
+                try:
+                    with open(config_file, encoding="utf-8") as f:
+                        raw = yaml.safe_load(f) or {}
+                except yaml.YAMLError as exc:
+                    raise ValueError(f"配置文件格式错误（{config_file}）: {exc}") from exc
+            content = yaml.safe_dump(_deep_merge(raw, updates), allow_unicode=True, sort_keys=False)
+        tmp_fd, tmp_path = None, None
         try:
-            with os.fdopen(tmp_fd, "w", encoding="utf-8") as f:
+            tmp_fd, tmp_path = tempfile.mkstemp(dir=config_file.parent, suffix=".tmp", prefix=".config_")
+            owned_file = os.fdopen(tmp_fd, "w", encoding="utf-8")
+            tmp_fd = None  # fdopen adopted it; the context owns closure from here.
+            with owned_file as f:
                 f.write(content)
+                if validate_before_publish:
+                    f.flush()
+                    os.fsync(f.fileno())
             os.replace(tmp_path, config_file)
-        except Exception:
-            # 写入失败时清理临时文件，原配置文件不受影响
-            try:
-                os.unlink(tmp_path)
-            except OSError:
-                pass
+        except Exception as exc:
+            if tmp_fd is not None:
+                os.close(tmp_fd)
+            if tmp_path is not None:
+                try:
+                    os.unlink(tmp_path)
+                except OSError as cleanup_error:
+                    if validate_before_publish:
+                        _config_update_error("write_failed", "temp_cleanup", cleanup_error)
+            if validate_before_publish:
+                raise _config_update_error("write_failed", "publish", exc) from None
             raise
         get_config.cache_clear()
+        if validate_before_publish:
+            return candidate
     return load_config(config_file)
 
 

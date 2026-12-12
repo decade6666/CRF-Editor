@@ -15,9 +15,9 @@ This directory contains guidelines for backend development. Fill in each file wi
 | Guide | Description | Status |
 |-------|-------------|--------|
 | [Directory Structure](./directory-structure.md) | Module organization and file layout | ✅ Filled |
-| [Database Guidelines](./database-guidelines.md) | ORM patterns, queries, migrations | ✅ Filled |
+| [Database Guidelines](./database-guidelines.md) | ORM patterns, migrations, C6 private storage, H1 atomic usage accounting and the H2 safety-budget pointer; pointers to read/policy/delete, automatic-job and restore contracts | ✅ Filled |
 | [Error Handling](./error-handling.md) | Error types, handling strategies | ✅ Filled |
-| [Quality Guidelines](./quality-guidelines.md) | Code standards, forbidden patterns | ✅ Filled |
+| [Quality Guidelines](./quality-guidelines.md) | Code standards, hermetic testing and C6 guest-cold observation contracts | ✅ Filled |
 | [Logging Guidelines](./logging-guidelines.md) | Structured logging, log levels | ✅ Filled |
 | [Auth & Security](./auth-security.md) | JWT, rate limiting, authorization | ✅ Filled |
 

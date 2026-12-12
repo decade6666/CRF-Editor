@@ -1,0 +1,161 @@
+# C6 Branch Decision Log
+
+## Archive Index
+
+- `.context/history/archives/c6-session-through-wsl-2026-11-30.log`: exact original log,19905 Unicode chars; SHA256 `48fa079195b45b8b7c7a5cc777a125866bdff881e76953febeb1e033864a05e2`.
+- `.context/history/archives/c6-session-through-s1b-preview-2026-12-01.log`: exact next log,19559 chars/19608 UTF8B; SHA256 `cd4ad04ca910a9549514f0ac66fd7e0468f3f4a07e9b2638cf55da6567c6196d`.
+- `.context/history/archives/c6-session-through-s1b-delete-2026-12-01.log`: exact subsequent log including S1b-3/4 decisions and acceptance,19352 chars/19426 UTF8B; SHA256 `d57205fee56a2cfde2b0773e37c1bf2babdaf7d1820b1a6f08398c395ccba838`. Preserved byte-for-byte before this next decision would exceed20000 chars; no provenance/newline deduplication. This is decision-log preservation, not Trellis task archival, evidence removal or Git lifecycle.
+- `.context/history/archives/c6-session-through-s2a-2026-12-02.log`: exact subsequent log from the S4a-1 read-host decisions through the S2a acceptance, 18263 chars / 18491 UTF-8 bytes; SHA256 `d6f192a4ce7d5c100d78cbe4720db7136a990d2af06ad0044181ae2f89f6222b`. Preserved byte-for-byte before the S2b decision would push the log past 20000 chars; no deduplication. This preserves the decision log; it is not Trellis task archival, evidence removal or a Git lifecycle step.
+- `.context/history/archives/c6-session-through-d8-stop-2026-12-03.log`: exact subsequent log from the S2b acceptance through the D8 STOP entry, 19010 chars / 19096 UTF-8 bytes; SHA256 `0cff3fc7029bbf5bb51c99e4cbf8fd279d532b9b78fb061b1ed31efd30def5b7`. Preserved byte-for-byte before the D8 human-decision entry would push the log past 20000 chars; no deduplication. This preserves the decision log; it is not Trellis task archival, evidence removal or a Git lifecycle step.
+- `.context/history/archives/c6-session-through-s4a2-2026-12-04.log`: exact subsequent log from the human decisions after the D8 STOP through the S4a-2 acceptance, 19938 chars / 20027 UTF-8 bytes; SHA256 `a94bb5a451326ed6d70f98e6004e05179d96d802d42bf1f8ec140c762eaa299f`. Preserved byte-for-byte before the S4b-1 acceptance entry would push the log past 20000 chars; no deduplication. This preserves the decision log; it is not Trellis task archival, evidence removal or a Git lifecycle step.
+
+## 2026-12-04 — S4b-1 explicit quick deletion: decisions, review dispositions and acceptance
+
+- Frontend-only caller of the S1b quick DELETE: `removeQuick` in `useDesignBaselines.js` and a 删除记录 row button in `DesignBaselinesView.vue`; backend, API and schema unchanged. Contract §18 "C6 S4b-1 Explicit Quick Deletion"; evidence board `research/s4b1-progress.md`.
+- Single flight per page scope: `deleting` is shared with the formal delete and reset when the scope ends; the server's per-project removal lease answers 409 to overlapping same-project deletes. Abandoned: a flag that survives departures, because one stalled request would disable every project's delete buttons.
+- Outcomes: a 4xx is a definite refusal ("未执行删除"); a 5xx, transport loss or mismatched 200 is unknown. A 200 counts only when `deleted`, `id`, `capture_seq` and `origin` match the row. Success refreshes page 1; other outcomes refresh the row's click-time page; late outcomes only warn and name the project (owner phrase captured at click time, `项目 #id 的快速记录` when the selected project is not in the loaded list).
+- Root-cause fix from the delta check: the history pager unmounted when a refresh found the list shrunk to 20 or fewer while on page 2, stranding an empty page that 刷新记录 re-read. The pager now stays while `page > 1`, so Element Plus's own correction moves to the last existing page; this also closes the pre-existing 刷新记录 path.
+- Reviews: an Opus review (4 LOW introduced, fixed) and an Opus delta check (3 LOW introduced, fixed), neither with MEDIUM+ introduced; no-write verified both times by status and SHA-256 snapshots, accounting for the lead's own post-snapshot edits. The last fix round is self-reviewed. Backlog: default confirm focus → S4c-2b; generic names on other row buttons; README → S5.
+- Verification: final `npm test` r4 green (node 1172/1172, vitest 1315/1315); lint at baseline; build clean; coverage not decreased (total branches 82.84%). The r1/r2 timeouts were environmental (host slowdown) and did not recur in r3/r4.
+- Accepted 2026-12-04; next S4b-2 (mixed comparison). `/tmp/crf-c6-s4b1-*` logs, coverage directories, backups and hash snapshots await the human's cleanup decision.
+
+## 2026-12-04 — S4b-2 mixed comparison: decisions, review dispositions and acceptance
+
+- **Scope.** Frontend only: `useDesignBaselineComparison.js`, `DesignBaselineComparison.vue` and the new `DesignBaselineMixedComparison.spec.js`. The S1b composed comparison is reused, with backend, API and schema unchanged. Contract §18 "C6 S4b-2 Mixed Comparison"; evidence board `research/s4b2-progress.md`.
+- **Routing.** Requests go by the selected kinds. Two formal sides keep `/design-baselines/comparison`; any quick side uses `/design-history/comparison`. Rejected: one composed route for every pair, because the formal result and Word-report binding should stay untouched.
+- **Result check.** A result is published only when the returned `before.kind`/`after.kind` equal the selection, besides the §19 id/project/filter/hash checks. A pre-existing test that faked a `data_only` side for two formal selections now selects a quick row; the old combination became a rejection case.
+- **Word report.** Formal-only. With a quick side the button stays visible but disabled, with a visible reason linked by `aria-describedby`, and `downloadReport()` refuses on the client.
+- **Naming.** Quick sides read `label #capture_seq` (`historyRecordName`) in options, heading, notes and details headings. The result DTO has no `capture_seq`, so `resultNames` derives from the selected rows. This is sound because every selection change clears the result synchronously; the delta check traced every mutation path.
+- **Reviews.** An Opus review (3 LOW introduced: stale contract sentences, weak tests, constant quick labels; all fixed) and an Opus delta check (2 LOW: ambiguous 记录 wording and two contract slips; fixed). Neither found MEDIUM+ introduced, and no-write was verified both times. The last fix round is self-reviewed.
+- **Backlog.**
+  - P1: a deleted selection survives a page-1 reload.
+  - P2: an auto-cleaned record gives a 404 and the list is not refreshed; goes with S4c-2a.
+  - Terminology and README → S5.
+  - Same-label formal heading: pre-existing, from C3.
+- **Verification.**
+  - Coverage `post4`: nothing decreased (total branches 82.87%).
+  - `npm test` r4: one timeout in the unrelated, unmodified `DeferredResponseIdentityT5.spec.js` (default 5000 ms, under load). It passes alone; r5 was green (node 1172/1172, vitest 1331/1331).
+  - Lint at baseline; build clean.
+- **Accepted** 2026-12-04; next S4c-1 (receipts and protection link, read-only). `/tmp/crf-c6-s4b2-*` artifacts await the human's cleanup decision.
+
+## 2026-12-05 — S4c-1 receipts and protection link: decisions, review dispositions and acceptance
+
+- **Scope.** Frontend only:
+  - the new `useQuickRestoreReceipts.js` and `QuickRestoreReceipts.vue`;
+  - receipt helpers in `quickHistoryLabels.js`;
+  - three helpers exported from `useQuickHistoryControls.js`;
+  - the host mounts the section and shows a protection detail's receipt sentence.
+
+  Backend, API and schema are unchanged. Contract §18 "C6 S4c-1 Receipts and Protection Link"; evidence board `research/s4c1-progress.md`.
+- **Loading and scope.**
+  - Click-only, with keyset paging through a cursor stack: 较早 follows `next_before`, 较新 pops.
+  - One lifetime counter, incremented synchronously by every departure, scopes publication; `loading` admits one read per lifetime.
+  - Rejected: a per-request ticket alone, because after A→B→A the first A read is still the newest ticket.
+- **Links.**
+  - The protection detail shows its receipt inline (no extra read), and only when `protection.id` matches the detail.
+  - The list's 查看目标记录 / 查看保护快照 open rows on the current history page only.
+  - Rejected: a cross-page lookup, which needs extra reads.
+- **Root-cause wording fix (review MEDIUM).**
+  - "撤销的过期提案" was wrong: apply rejects every pending or approved, unapplied shared-definition proposal, unexpired ones included.
+  - The count now reads 失效的 Agent 共享定义变更提案, and a zero count reads "没有提案失效".
+  - Items are keyed by position, because `request_id` is unique only per administrator.
+- **Reviews.**
+  - An Opus review: 1 MEDIUM and 3 LOW introduced, plus 4 optional items. C4's extra guards were declined as unreachable.
+  - An Opus delta check: no MEDIUM+; 2 LOW and 2 optional items.
+  - Everything else was fixed or adopted. No-write was verified both times. The last fix round is self-reviewed.
+- **Backlog.**
+  - The list refresh after restore outcomes goes to S4c-2b, which must start a new lifetime first and respect `active`.
+  - The S4a-2 test file's numeric separators.
+  - README → S5.
+- **Verification.**
+  - `npm test` r3 hit one 5000 ms timeout in the unrelated, unmodified `DeferredResponseIdentityT5.spec.js`, which passes alone. r4 was green (node 1175/1175, vitest 1374/1374).
+  - Coverage `post4` not decreased (total branches 83.06%).
+  - Lint at baseline; build clean.
+- **Accepted** 2026-12-05; next S4c-2a (restore preview and expired-proposal retirement, no apply). `/tmp/crf-c6-s4c1-*` artifacts await the human's cleanup decision.
+
+## 2026-12-05 — S4c-2a restore preview and retirement step: decisions, review dispositions and acceptance
+
+- **Scope.** Frontend only:
+  - the new `useQuickRestoreReview.js`, `QuickRestoreReviewDialog.vue` and `DesignComparisonGroups.vue` (the change groups extracted from the comparison view, behaviour-preserving);
+  - restore-preview and retirement labels, validators and texts in `quickHistoryLabels.js`; shared count labels in `useDesignBaselineComparison.js`;
+  - the host's 预览恢复 row button and the project-keyed dialog mount.
+
+  Backend, API and schema are unchanged; nothing restores yet. Contract §18 "C6 S4c-2a Restore Preview and Expired-Proposal Retirement Step"; evidence board `research/s4c2a-progress.md`.
+- **Token.** The review token is format-checked and dropped; only `expires_at` is kept. Retention arrives in S4c-2b with its only reader, the apply. Abandoned: the plan's non-reactive closure, because an unread stored credential only widens exposure.
+- **Late outcomes.** Late preview results are dropped silently. A retirement outcome or a not-sent warning still appears after the dialog unmounts and names the project, because a write's outcome must not vanish. Abandoned for writes: S4b-2's `if (!disposed)`.
+- **Hidden column.** Element Plus renders each column slot once with an empty row into `.hidden-columns`, so the two quick-row buttons are guarded by `v-else-if="row.kind === 'data_only'"`.
+- **Root-cause fixes from the Opus review.**
+  - A1 (MEDIUM): Element Plus 2.13.2 emits the close only after the leave animation, so a result could land in a closing dialog. X and Esc now go through `before-close`, like the 关闭 button.
+  - A2: each retirement run clears earlier counts when its POST is sent; a cancelled confirmation keeps them.
+  - A3/A4: wording matched to `decide_change` and `_same_identity`; 403 separated from the production 401 path.
+- **Reviews.** An Opus review (1 MEDIUM and 3 LOW introduced, all fixed; B1–B4 pre-existing and backlogged; C2 and C5 declined) and an Opus delta check (no MEDIUM+; 3 doc and bookkeeping LOW fixed, the pre-existing reopen scroll-lock race recorded as a known limit, 2 optional items adopted). No-write was verified both times. The post-delta round (tests and docs only) is self-verified by mutation, not re-reviewed.
+- **S4c-2b handoffs.** Block closing while an apply is pending or unknown, or move that state to the host; a cross-tab token renewal must not drop an apply outcome (B3); retain the review token with the apply. B1, B2, B4, the scroll-lock race and README (→ S5) stay in the board's backlog.
+- **Verification.** Final runs all exit 0: node 1185/1185 and vitest 1500/1500 (`npm test` green, no T5 timeout); lint at baseline; build clean; coverage not decreased (total branches 83.41%); the three new files at 100%.
+- **Accepted** 2026-12-05; next S4c-2b (second confirmation, apply and outcomes). `/tmp/crf-c6-s4c2a-*` artifacts await the human's cleanup decision.
+
+## 2026-12-05 — S4c-2b second confirmation, apply and outcomes: decisions, review dispositions and acceptance
+
+- **Scope.** The restore dialog gains:
+  - an inline second confirmation;
+  - one apply POST;
+  - closed outcomes: completed, not applied, busy, and unconfirmed with a read-only lookup;
+  - host refreshes and the F-2 copy.
+
+  Frontend only; backend, API and schema are unchanged. Contract §18 "C6 S4c-2b Second Confirmation, Apply and Outcomes"; evidence board `research/s4c2b-progress.md`.
+- **Confirmation.** An inline step puts focus on 返回审阅, so Enter never restores. Abandoned: `ElMessageBox.confirm`, which focuses its confirm button.
+- **Request identity (H-1).** One request id per review, minted at the first apply.
+  - A first-attempt `BASELINE_BUSY` keeps it for an identical re-confirmation.
+  - A re-preview or any lifetime end drops it together with the review.
+  - The token lives only in the non-reactive closure `held`. This resolves the S4c-2a token handoff.
+- **Outcomes (M-2, M-3).** Classified by status first. Only the closed 4xx table means not applied; any 5xx, transport loss, an unlisted code, and a busy or unusable refusal on the second attempt are unconfirmed.
+  - Unconfirmed is sticky and locks the dialog. The dialog runs one automatic lookup and the host reloads its receipts with `reload()`; the page never re-POSTs.
+  - Every confirmed commit clears the read cache, late ones included.
+  - A lifetime end reports the outcome in one toast that names the project. This resolves the S4c-2a close-lock and B3 handoffs.
+- **Root-cause fixes from the reviews.**
+  - Classification scope: only the `await` stays in the `try`. A host `restored` listener error had been read as transport loss: Vue's `emit` rethrows it in development builds, and `main.js` sets no `errorHandler`. A completed restore then turned into 结果未确认, and the lookup crashed on a null request. Abandoned: result handling inside the request `try`.
+  - The double-click tests now dispatch both clicks in the same tick. Awaited clicks never reached the guards, because Vue Test Utils awaits `nextTick`. Abandoned: awaited double clicks as evidence for a guard.
+  - 401 wording: a 401 for the still-stored token takes the session path (`crf:auth-expired` first), not the access path.
+  - M-4 c: the sequential host test is faithful. Protection #10 appears only in the refreshed list, and the second restore goes back to it.
+- **Known limits.**
+  - A lookup 404 proves only "not committed at lookup time" (in-process leases).
+  - Expiry after a first-attempt busy reads 结果未确认 until the lookup settles it.
+  - A cross-tab renewal still resets the dialog.
+  - In a development build, a throwing `outcome-unknown` listener skips the automatic lookup (Backlog).
+- **Reviews.**
+  - Opus review: no MEDIUM+. Its 3 LOW findings were all fixed and the optional hardening was implemented; late-toast project names and a11y after settle went to the Backlog.
+  - Opus delta check: no MEDIUM+ introduced. Its 3 LOW findings and 1 earlier LOW were fixed; the optional points were fixed, documented or backlogged.
+  - No-write was verified both times. The post-delta round (one test rewrite and docs) is self-verified by mutation, not re-reviewed.
+- **Verification.** Final runs on the final tree all exit 0:
+  - node 1194/1194 and vitest 1597/1597;
+  - lint at the baseline and a clean build;
+  - coverage not decreased (total branches 83.41→83.71%);
+  - mutation probes, 36 plus 11, all as expected. MF3c and MF3d are equivalent; MF5 is unobservable through the dialog.
+- **Accepted** 2026-12-05. Next is S4d (a human-gated live walk; disposable credentials need a formal AskUserQuestion first), then S5. The `/tmp/crf-c6-s4c2b-*` artifacts await the human's cleanup decision.
+
+## 2026-12-05 — S4d live-browser acceptance walk: decisions, review dispositions and acceptance
+
+- **Scope.** The human-gated live walk of the S4 admin UI. On a throwaway /tmp backend only, per the human's two formal AskUserQuestion answers: one policy save, one quick-record deletion, two restores and the old-owner-page check. No code, test, spec, PRD or AC change. Evidence board `research/s4d-progress.md`.
+- **Decisions.**
+  - Served the built `frontend/dist` from the throwaway backend instead of the Vite dev server, because `vite.config.js` proxies `/api` to the real 8888.
+  - The launcher redirects `CONFIG_FILE` and every `CRF_*` override before `import main`, keeps background jobs on, and runs in production mode (no reload).
+  - Waited for real 300-second rounds; no restart or clock tricks.
+  - Two isolated browser contexts. Logins through the real form via a private CDP script that prints booleans only. An in-page fetch wrapper records method, path, If-Match, status and code, never Authorization.
+  - Two old owner pages: the designer (core writers) and project info (identity-gated management writer).
+  - No third restore to observe a11y after settle: it would exceed the approved scope. The item stays in the backlog.
+  - Abandoned: a script list call to `/api/admin/projects/1/quick-history` (404; the list is `design-history`). The admin UI was used instead.
+- **Result.** C6-AC12's browser half is proven for the walked paths:
+  - old designer undo and save: 409, then `TARGET_CHANGED` with no override and no replay, input kept;
+  - old profile save: 409, input kept;
+  - a reload carrying the receipt's `resulting_revision` (`…0f3424f8…:r7`): 200.
+  Not exercised live: old-ID commands (restore 1 kept every surviving ID), queued or in-flight commands, additive exemptions and the other management writers. No defect found.
+- **Review.** Opus evidence check: no CRITICAL or HIGH; 2 MEDIUM and 6 LOW, all wording or evidence basis, all fixed:
+  - the per-claim basis (saved file or in-session read);
+  - the AC12 scope narrowed;
+  - script sessions listed (404 access lines are suppressed, `main.py:58`);
+  - receipts not re-read after the deletion.
+  The two 设计校验值 hashes differ by design (`logical_result_hash` binds `RESTORE_CONTRACT_VERSION`); this goes to the UI-copy and S5-docs backlog. Rerun requirement: also redirect `DocxImportService.TEMP_DIR` and `DocxScreenshotService.BASE_DIR`, because the shutdown purge clears that directory. The revision is self-reviewed.
+- **Cleanup.**
+  - By the human's choices, moved to the trash with `gio trash`: the C3 browser test database (3 files), 523 leaked `/tmp/tmp*.db` and the S4d credentials file.
+  - Kept: this walk's `/tmp/crf-c6-s4d/` (latest test database, evidence, scripts, browser profile), the C6 probe databases (cited as evidence), the newest F2 root and the S4c-2b artifacts.
+  - Correction: the cleanup question mislabelled the F2 root as "M4". M4 is the separate roughly 2.9 GB hard-delete decision, still pending.
+- **Accepted** 2026-12-05. Next is S5 (README and docs sync).

@@ -40,26 +40,27 @@ Static compatibility evidence is not a substitute for the planned detached-point
 
 ## Mandatory Size-Safe Spec Loading
 
-G0: this routing/evidence index is not a replacement contract. Before implementation/check, relocate the exact heading with a scoped search, then use `Read(offset,limit)` for the whole listed section in chunks ≤32,768 bytes. Contract ranges below were remeasured after RWG's2026-11-29 normative update; unaffected DB/ST ranges retain the dcccf4f measurements. §17 now needs THREE reads: both C17a subranges and C17b. Original planning coordinates/byte counts remain in the RWG execution board/session log as provenance, not current read instructions. Remeasure after further edits. Record the file/heading/range actually loaded in the phase report; check verifies the same manifest. If a required range is unavailable, stop rather than use a truncated prefix. Do not patch hooks/limits or split/copy normative bodies.
+G0: this routing/evidence index is not a replacement contract. Before implementation/check, relocate the exact heading with a scoped search, then use `Read(offset,limit)` for the whole listed section in chunks ≤32,768 bytes. Contract ranges below were remeasured after RWG's2026-11-29 normative update; unaffected DB/ST ranges retain the dcccf4f measurements. §17 now needs THREE reads: both C17a subranges and C17b. After the S4a-1 read-host sync, §18 also needs TWO reads: C18a and C18b; its whole49943-byte body exceeds the cap, so neither a truncated full read nor a raised limit is allowed. Original planning coordinates/byte counts remain in the RWG execution board/session log as provenance, not current read instructions. Remeasure after further edits. Record the file/heading/range actually loaded in the phase report; check verifies the same manifest. If a required range is unavailable, stop rather than use a truncated prefix. Do not patch hooks/limits or split/copy normative bodies.
 
-Contract path for C-ranges: `.trellis/spec/guides/cross-stack-contracts.md`.
+Contract path for C-ranges: `.trellis/spec/guides/cross-stack-contracts.md`. C18/C19/C9m below were remeasured in the C6 worktree after the2026-12-01 S4a-1 read-host contract sync (the earlier S1b C11 exclusion wording changed bytes only, not line coordinates); C17/RWG and other coordinates retain their earlier measurements. The 2026-12-02 export root-cause wording sync changed bytes only in C16, C17a (read2) and C18a, remeasured below; line coordinates are unchanged. These new ranges are uncommitted task-context coordinates, not a claim that main's contract already contains S1b/S4a-1.
 
 | Range key / heading | Inclusive lines | UTF-8 bytes |
 | --- | --- | --- |
 | C2 — Two-Phase Ordering Algorithm | 86–132 | 1481 |
 | C6 — aCRF Annotation Geometry | 565–648 | 6019 |
 | C9 — API Base Path (Subpath Deployment) | 649–668 | 3115 |
-| C9m — Quick Reference / API Base Path mirror (ten sites; former nine-site drift corrected) | 1727–1727 | 386 |
+| C9m — Quick Reference / API Base Path mirror (ten sites; former nine-site drift corrected) | 1830–1830 | 386 |
 | C7 — Form Paper Orientation | 669–722 | 4191 |
 | C10 — OID / Identifier Charset Validation | 811–893 | 8608 |
-| C11 — Recycle-Bin Cleanup Policy | 894–936 | 2127 |
+| C11 — Recycle-Bin Cleanup Policy | 894–936 | 2303 |
 | C15 — Horizontal-Table Edit Guard and Atomic Restoration | 1110–1157 | 5717 |
-| C16 — Agent Tool Boundary and Owner Approval | 1158–1285 | 20841 |
+| C16 — Agent Tool Boundary and Owner Approval | 1158–1285 | 20948 |
 | C17a (read1) — Browser Design-Revision Preconditions, scope/signatures/matrix | 1286–1321 | 8459 |
-| C17a (read2) — Browser Design-Revision Preconditions, contracts incl. import admission and C6 rotate+advance handoff | 1322–1357 | 27730 |
+| C17a (read2) — Browser Design-Revision Preconditions, contracts incl. import admission and C6 rotate+advance handoff | 1322–1357 | 27781 |
 | C17b — Browser Design-Revision Preconditions, validation/tests/examples | 1358–1497 | 22585 |
-| C18 — Administrator Formal Archives and Frozen Rendering | 1498–1599 | 20900 |
-| C19 — Administrator Historical Differences and Word Revision Summary | 1600–1668 | 13001 |
+| C18a — Administrator Formal Archives and Frozen Rendering | 1498–1597 | 23113 |
+| C18b — C6 S1b reads/preview/policy/deletion and S4a-1 read-only host | 1598–1702 | 28744 |
+| C19 — Administrator Historical Differences and Word Revision Summary | 1703–1771 | 13167 |
 
 Other authoritative ranges:
 
@@ -73,7 +74,7 @@ Other authoritative ranges:
 | ST4 — same file, Server State/cache invalidation/manual refresh | 535–592 | 1116 |
 | ST5 — same file, logout/history busy/session/programmatic selection | 664–752 | 5409 |
 
-Phase cuts (add source/call-site tests and the small injected auth/quality documents as needed; do not load all phases at once): S1=C11/C18/C19/DB1/DB2; S2=C11/C17a/C18/DB1/DB2; S3=C2/C6/C7/C10/C15/C16/C17a/C18/C19/DB1/DB2, with C17b additionally mandatory for check; S4=C9/C11/C18/C19/ST1/ST4/ST5. The prerequisite has explicit cuts: **RWG backend=C17a/C17b/C18/DB1/DB2; RWG frontend=C17a/C17b/C9/C9m/ST1/ST2/ST3/ST4/ST5**. Add C2/C16 only when ordering/Agent source is actually changed. RWG does not require C19. Keys beginning C identify contract sections, not child tasks.
+Phase cuts (add source/call-site tests and the small injected auth/quality documents as needed; do not load all phases at once): S1=C11/C18/C19/DB1/DB2; S2=C11/C17a/C18/DB1/DB2; S3=C2/C6/C7/C10/C15/C16/C17a/C18/C19/DB1/DB2, with C17b additionally mandatory for check; S4=C9/C11/C18/C19/ST1/ST4/ST5. The prerequisite has explicit cuts: **RWG backend=C17a/C17b/C18/DB1/DB2; RWG frontend=C17a/C17b/C9/C9m/ST1/ST2/ST3/ST4/ST5**. Add C2/C16 only when ordering/Agent source is actually changed. RWG does not require C19. Keys beginning C identify contract sections, not child tasks. Every C18 occurrence in these phase cuts means both C18a and C18b reads; C17 remains three reads as above.
 
 `.trellis/spec/backend/auth-security.md` covers current administrator versus owner realms, transaction authorization, safe errors and private state. Backend/frontend `quality-guidelines.md` cover RED-first real commands, clock/warning gates and coverage; each is below the injection cap. DB2 also requires typed datetime bound parameters for DateTime writes/cutoffs, never ISO strings mixed with existing SQLite storage.
 

@@ -2,12 +2,63 @@ import { computed, onScopeDispose, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import { api, getApiSessionGeneration } from './useApi.js';
 
+export const HISTORY_ORIGIN_LABELS = Object.freeze({
+  manual: '手动',
+  scheduled: '定时',
+  restore_protection: '恢复前保护',
+});
+
+export function historyCapabilityLabel(record) {
+  if (record.kind === 'formal_pair') return '正式双原件';
+  if (record.kind === 'data_only') return '仅设计数据';
+  return '未知记录类型';
+}
+
+// 快速记录的标签是固定文字，名称里加上采集序号才能区分。
+export function historyRecordName(record) {
+  return record.kind === 'data_only' ? `${record.label} #${record.capture_seq}` : record.label;
+}
+
+export function historyRecordOptionLabel(record) {
+  return `${historyRecordName(record)} · ${historyCapabilityLabel(record)} · ${record.created_at}`;
+}
+
+const HISTORY_KINDS = ['formal_pair', 'data_only'];
+const isFormalPair = (beforeKind, afterKind) => beforeKind === 'formal_pair' && afterKind === 'formal_pair';
+
 const GLOBAL_GROUPS = [
   ['project', '项目'],
   ['visit', '访视'],
   ['library', '字段库、字典与单位'],
   ['delivery', '交付文件'],
 ];
+
+// 差异类别：比较筛选和差异明细共用同一份标签。
+export const COMPARISON_CATEGORIES = Object.freeze([
+  ['semantic', '设计语义'],
+  ['layout', '版式'],
+  ['order', '顺序'],
+  ['delivery', '交付文件'],
+]);
+
+// 差异计数（总数之外的各项）：留档比较和恢复预览共用；计数单位是差异项，不是对象数。
+export const COMPARISON_COUNT_LABELS = Object.freeze({
+  added: '新增',
+  removed: '移除',
+  changed: '属性变化',
+  moved: '移动',
+  semantic: '设计语义',
+  layout: '版式',
+  order: '顺序',
+  delivery: '交付文件',
+  uncertain: '身份待核对',
+});
+
+export function comparisonCountText(counts) {
+  return Object.entries(COMPARISON_COUNT_LABELS)
+    .map(([key, label]) => `${label} ${counts[key]}`)
+    .join('；');
+}
 
 export function formatComparisonValue(value, present) {
   if (!present) return '（不存在）';
@@ -68,7 +119,7 @@ export function useDesignBaselineComparison(
 
   const recordOptions = computed(() => {
     if (!active.value || !projectId.value || blocked.value) return [];
-    const records = [...rows.value, before.value, after.value].filter((row) => row && row.kind !== 'data_only');
+    const records = [...rows.value, before.value, after.value].filter((row) => HISTORY_KINDS.includes(row?.kind));
     return [...new Map(records.map((row) => [row.id, row])).values()];
   });
   const selection = (target) =>
@@ -89,6 +140,12 @@ export function useDesignBaselineComparison(
       Boolean(before.value && after.value && before.value.id !== after.value.id),
   );
   const groups = computed(() => comparisonGroups(result.value));
+  // Word 修订摘要只为两条正式留档生成；含快速记录的结果不提供。
+  const reportAvailable = computed(() => isFormalPair(result.value?.before.kind, result.value?.after.kind));
+  // 比较结果不含采集序号。改选会同步清空结果，所以结果显示期间所选记录不变，两侧名称取自所选记录。
+  const resultNames = computed(
+    () => result.value && { before: historyRecordName(before.value), after: historyRecordName(after.value) },
+  );
 
   function clearResult() {
     generation += 1;
@@ -155,6 +212,8 @@ export function useDesignBaselineComparison(
       ...stamp(),
       beforeId: before.value.id,
       afterId: after.value.id,
+      beforeKind: before.value.kind,
+      afterKind: after.value.kind,
       filters: {
         form_id: formId.value === '' || formId.value == null ? null : formId.value,
         category: category.value || null,
@@ -175,6 +234,8 @@ export function useDesignBaselineComparison(
       value.project_id !== scope.projectId ||
       value.before?.id !== scope.beforeId ||
       value.after?.id !== scope.afterId ||
+      value.before?.kind !== scope.beforeKind ||
+      value.after?.kind !== scope.afterKind ||
       value.filters?.form_id !== scope.filters.form_id ||
       value.filters?.category !== scope.filters.category ||
       !/^[a-f0-9]{64}$/.test(value.result_hash || '')
@@ -191,7 +252,9 @@ export function useDesignBaselineComparison(
     const scope = requestScope();
     loading.value = true;
     try {
-      const value = await api.get(`/api/admin/projects/${scope.projectId}/design-baselines/comparison?${query(scope)}`);
+      // 两条正式留档沿用正式比较；任一侧是快速记录时改用组合历史比较。
+      const resource = isFormalPair(scope.beforeKind, scope.afterKind) ? 'design-baselines' : 'design-history';
+      const value = await api.get(`/api/admin/projects/${scope.projectId}/${resource}/comparison?${query(scope)}`);
       if (!current(scope)) return;
       validateResult(value, scope);
       result.value = value;
@@ -206,7 +269,7 @@ export function useDesignBaselineComparison(
   async function downloadReport() {
     if (disposed) return;
     currentSession();
-    if (!canCompare.value || !result.value || downloading.value) return;
+    if (!canCompare.value || !result.value || !reportAvailable.value || downloading.value) return;
     const scope = requestScope();
     const displayed = result.value;
     const params = query(scope);
@@ -281,6 +344,8 @@ export function useDesignBaselineComparison(
     canCompare,
     groups,
     result,
+    resultNames,
+    reportAvailable,
     loading,
     downloading,
     reportSha256,

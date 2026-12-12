@@ -849,6 +849,27 @@ def _migrate_add_performance_fk_indexes(engine):
         )
 
 
+# C6 恢复 D8 实测（人类 2026-12-03 决定）：删除父行时外键检查会整表扫描的子列。
+_RESTORE_CHILD_FK_INDEXES = (
+    ("ix_agent_operation_definition_id", "agent_operation", "definition_id"),
+    ("ix_visit_form_form_id", "visit_form", "form_id"),
+    ("ix_field_form_id", "field", "form_id"),
+    ("ix_field_codelist_id", "field", "codelist_id"),
+    ("ix_field_unit_id", "field", "unit_id"),
+)
+
+
+def _migrate_add_restore_child_fk_indexes(engine):
+    """为外键子列补建普通非唯一索引，避免恢复与删除时逐行整表扫描。
+
+    必须保持普通单列索引：设计表上的单列唯一索引或任何部分唯一索引都会让恢复计划拒绝整个结构
+    （复合唯一索引须含作用域列，见 design_restore_plan._unique_scope）。幂等（IF NOT EXISTS）。
+    """
+    with engine.begin() as conn:
+        for name, table, column in _RESTORE_CHILD_FK_INDEXES:
+            conn.execute(text(f"CREATE INDEX IF NOT EXISTS {name} ON {table}({column})"))
+
+
 # 与前端 dateFormatOptions.js 的 DATE_FORMAT_OPTIONS 逐项对齐（小写键 → 规范写法）。
 # 旧数据曾由 docx_import_service 写入大写 YYYY-MM-DD，前端下拉只认小写选项。
 _DATE_FORMAT_CANONICALS = {
@@ -970,6 +991,8 @@ def init_db():
 
     _migrate_add_performance_fk_indexes(engine)
 
+    _migrate_add_restore_child_fk_indexes(engine)
+
     _migrate_normalize_date_formats(engine)
 
     # Install after canonical table rebuilds so online invalidation triggers survive upgrades.
@@ -980,6 +1003,10 @@ def init_db():
     from src.services.design_baseline_state_service import initialize_design_baselines
 
     initialize_design_baselines(engine)
+
+    from src.services.design_quick_state_service import initialize_design_quick_history
+
+    initialize_design_quick_history(engine)
 
 
 def get_session():

@@ -14,7 +14,9 @@ from unittest.mock import patch
 
 # 后台任务开关必须在 import main 之前设置：TestClient 会真实执行 lifespan，
 # 若不禁用，循环会连真实 crf_editor.db 执行不可逆删除。
-os.environ.setdefault("CRF_DISABLE_BACKGROUND_JOBS", "1")
+# 强制赋值而非 setdefault：开发者 shell 导出的 0／空值不得启动默认开启的快速历史循环；
+# 需要启用的测试用 monkeypatch 逐个打开。
+os.environ["CRF_DISABLE_BACKGROUND_JOBS"] = "1"
 
 # 测试会话专用根目录：数据库、上传、截图、Word 导入临时文件的运行时路径
 # 全部落在这里，绝不触碰仓库内的真实数据库 / 配置 / 上传目录。
