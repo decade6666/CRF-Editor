@@ -19,10 +19,6 @@
   "pr_url": null,
   "subtasks": [],
   "children": [
-    "11-15-form-domain-authoring",
-    "11-15-design-baselines",
-    "11-15-baseline-diff-report",
-    "11-15-edit-conflict-guard",
     "11-15-browser-delivery-regression",
     "11-15-periodic-design-snapshots",
     "11-15-system-full-backups",
