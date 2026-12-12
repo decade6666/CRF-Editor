@@ -1,9 +1,12 @@
 import { describe, it, expect, vi } from 'vitest';
 import { mount, flushPromises, DOMWrapper } from '@vue/test-utils';
-import { ElCheckbox, ElInputNumber, ElMessage, ElMessageBox, ElSelect } from 'element-plus';
+import { defineComponent, h, KeepAlive, ref } from 'vue';
+import { ElCheckbox, ElInputNumber, ElMessage, ElMessageBox, ElOption, ElPagination, ElSelect } from 'element-plus';
 import { captureDownloads } from './appTestHarness.js';
 import { api } from '../../src/composables/useApi.js';
 import DesignBaselinesView from '../../src/components/DesignBaselinesView.vue';
+import DesignBaselineComparison from '../../src/components/DesignBaselineComparison.vue';
+import DesignBaselinePreview from '../../src/components/DesignBaselinePreview.vue';
 
 const TAG = '"crf-design-v1:p11:original:r0"';
 const ID = 'a'.repeat(32);
@@ -46,6 +49,7 @@ function archive() {
   return {
     id: ID,
     project_id: 11,
+    kind: 'formal_pair',
     label: '已保存留档',
     remark: '不可变备注',
     creator_name: '管理员',
@@ -62,7 +66,55 @@ function archive() {
   };
 }
 
-function setup({ rows = [], capture = context() } = {}) {
+function quick(overrides = {}) {
+  return {
+    id: 'b'.repeat(32),
+    project_id: 11,
+    capture_seq: 12,
+    created_at: '2026-11-19T01:00:00Z',
+    source_revision: TAG,
+    creator_user_id: null,
+    creator_name: '',
+    label: '快速记录12',
+    remark: '',
+    kind: 'data_only',
+    origin: 'scheduled',
+    storage_source: 'live_history',
+    codec: 'quick-zlib-v1',
+    snapshot_schema: 1,
+    restorable_version: 1,
+    stored_bytes: 1024,
+    expanded_bytes: 2048,
+    content_hash: '1'.repeat(64),
+    restorable_hash: '2'.repeat(64),
+    capabilities: {
+      schema_version: 1,
+      kind: 'data_only',
+      origin: 'scheduled',
+      storage_source: 'live_history',
+      design: true,
+      layout: false,
+      assets: false,
+      originals: [],
+    },
+    ...overrides,
+  };
+}
+
+function historyPage(items, overrides = {}) {
+  const formal = items.filter((row) => row.kind === 'formal_pair').length;
+  return {
+    items,
+    total: items.length,
+    formal_total: formal,
+    quick_total: items.length - formal,
+    limit: 20,
+    offset: 0,
+    ...overrides,
+  };
+}
+
+function setup({ rows = [], capture = context(), quickDetail = { ...quick(), snapshot: capture.snapshot } } = {}) {
   const get = vi.spyOn(api, 'get').mockImplementation(async (url) => {
     if (url.startsWith('/api/admin/design-baseline-projects'))
       return {
@@ -73,8 +125,12 @@ function setup({ rows = [], capture = context() } = {}) {
         total: 2,
       };
     if (url.includes('/requests/')) return { status: 'pending', request_id: 'b'.repeat(32), baseline_id: null };
+    if (url.includes('/design-history/')) return quickDetail;
     if (url.endsWith('/' + ID)) return { ...archive(), snapshot: capture.snapshot, column_widths: {} };
-    if (url.includes('design-baselines?')) return { items: rows, total: rows.length };
+    if (url.includes('design-history?')) {
+      const project = Number(url.match(/projects\/(\d+)/)[1]);
+      return historyPage(rows.filter((row) => row.project_id === project));
+    }
     throw new Error(`unexpected GET ${url}`);
   });
   const preview = vi
@@ -113,7 +169,7 @@ describe('管理员正式留档工作台', () => {
     await flushPromises();
     await selected(wrapper);
     expect(wrapper.text()).toContain('正式留档');
-    expect(calls.get).toHaveBeenCalledWith('/api/admin/projects/11/design-baselines?limit=20&offset=0');
+    expect(calls.get).toHaveBeenCalledWith('/api/admin/projects/11/design-history?limit=20&offset=0');
     expect(calls.preview).not.toHaveBeenCalled();
     expect(calls.post).not.toHaveBeenCalled();
     expect(calls.get.mock.calls.every(([url]) => url.startsWith('/api/admin/'))).toBe(true);
@@ -547,5 +603,275 @@ describe('管理员正式留档工作台', () => {
     expect(wrapper.findAll('button').some((item) => item.text() === '显式重试同一请求')).toBe(false);
     expect(ElMessage.warning).toHaveBeenCalledWith(expect.stringContaining('重新预览'));
     expect(calls.post).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('管理员组合历史的快速记录', () => {
+  it('保留服务器分组与序号顺序，快速行可查看或删除，比较可选择正式留档和快速记录', async () => {
+    const protection = quick({
+      id: 'c'.repeat(32),
+      capture_seq: 11,
+      origin: 'restore_protection',
+      label: '恢复前保护11',
+      created_at: '2026-12-01T01:00:00Z',
+    });
+    const calls = setup({ rows: [archive(), quick(), protection] });
+    const original = vi.spyOn(api, 'getOriginal');
+    const wrapper = mount(DesignBaselinesView);
+    await flushPromises();
+    await selected(wrapper);
+    const rows = wrapper.findAll('.archive-table .el-table__body tbody tr');
+    expect(rows.map((row) => row.find('td').text())).toEqual(['已保存留档', '快速记录12', '恢复前保护11']);
+    expect(rows[0].text()).toContain('正式双原件 · 手动');
+    expect(rows[1].text()).toContain('仅设计数据 · 定时');
+    expect(rows[1].text()).toContain('#12');
+    expect(rows[1].text()).toContain('存储 1.0 KB / 展开 2.0 KB');
+    expect(rows[2].text()).toContain('恢复前保护');
+    expect(rows[1].findAll('button').map((item) => item.text())).toEqual(['查看设计', '预览恢复', '删除记录']);
+    expect(rows[2].findAll('button').map((item) => item.text())).toEqual(['查看设计', '预览恢复', '删除记录']);
+    expect(wrapper.text()).toContain('正式 1 条 · 快速 2 条');
+    const comparison = wrapper.findComponent(DesignBaselineComparison);
+    expect(comparison.props('rows')).toHaveLength(3);
+    const choices = comparison
+      .findAllComponents(ElSelect)
+      .filter((select) => ['comparison-before', 'comparison-after'].includes(select.attributes('data-test')))
+      .flatMap((select) => select.findAllComponents(ElOption).map((option) => option.props('value')));
+    const quickIds = ['b'.repeat(32), 'c'.repeat(32)];
+    expect(choices).toEqual([ID, ...quickIds, ID, ...quickIds]);
+    expect(calls.get).toHaveBeenCalledTimes(2);
+    expect(calls.post).not.toHaveBeenCalled();
+    expect(calls.del).not.toHaveBeenCalled();
+    expect(original).not.toHaveBeenCalled();
+  });
+
+  it('快速详情校验身份并只读自动预览，不展示原件或捕获版式，不发修改请求', async () => {
+    const calls = setup({ rows: [quick()] });
+    const original = vi.spyOn(api, 'getOriginal');
+    localStorage.setItem('crf:designer:col-widths:21:normal:fieldIds=51', '[0.1,0.9]');
+    const wrapper = mount(DesignBaselinesView);
+    await flushPromises();
+    await selected(wrapper);
+    await button(wrapper, '查看设计');
+    expect(calls.get).toHaveBeenLastCalledWith(`/api/admin/projects/11/design-history/${quick().id}`);
+    const body = new DOMWrapper(document.body);
+    expect(body.text()).toContain('快速历史设计');
+    expect(body.text()).toContain(quick().content_hash);
+    expect(body.text()).toContain(quick().restorable_hash);
+    expect(body.text()).toContain('可恢复设计校验值（不含项目列表位置与 Logo 等文件引用，仅用于核对内容）');
+    expect(body.text()).not.toContain('不表示本页可执行恢复');
+    expect(body.text()).toContain('原始字段');
+    expect(body.text()).toContain('自动列宽');
+    expect(body.text()).toContain('没有 Word 原件');
+    expect(body.text()).not.toContain('版式校验值');
+    expect(wrapper.findComponent(DesignBaselinePreview).props('columnWidths')).toEqual({});
+    const reads = calls.get.mock.calls.length;
+    await button(body, '关闭');
+    expect(calls.get).toHaveBeenCalledTimes(reads);
+    expect(calls.post).not.toHaveBeenCalled();
+    expect(calls.del).not.toHaveBeenCalled();
+    expect(original).not.toHaveBeenCalled();
+    expect(localStorage.getItem('crf:designer:col-widths:21:normal:fieldIds=51')).toBe('[0.1,0.9]');
+  });
+
+  it.each([
+    ['其他项目', { project_id: 12 }],
+    ['未知类型', { kind: 'unknown' }],
+  ])('列表包含%s时整页拒绝，保留旧列表，不退回正式列表或自动重试', async (_name, changes) => {
+    const calls = setup({ rows: [archive()] });
+    const wrapper = mount(DesignBaselinesView);
+    await flushPromises();
+    await selected(wrapper);
+    calls.get.mockResolvedValue(historyPage([archive(), quick({ label: '不得展示', ...changes })]));
+    const before = calls.get.mock.calls.length;
+    await button(wrapper, '刷新记录');
+    expect(wrapper.find('.archive-table').text()).toContain('已保存留档');
+    expect(wrapper.find('.archive-table').text()).not.toContain('不得展示');
+    expect(ElMessage.error).toHaveBeenCalledWith(expect.stringContaining('历史记录与当前项目或类型不一致'));
+    expect(calls.get).toHaveBeenCalledTimes(before + 1);
+    expect(calls.get.mock.calls.some(([url]) => url.includes('design-baselines?'))).toBe(false);
+  });
+
+  it.each([
+    ['错误编号', { id: 'd'.repeat(32) }],
+    ['其他项目', { project_id: 12 }],
+    ['错误类型', { kind: 'formal_pair' }],
+    ['缺少设计', { snapshot: null }],
+    ['数组设计', { snapshot: [] }],
+  ])('快速详情返回%s时不展示设计，不使用正式详情兜底', async (_name, changes) => {
+    const calls = setup({ rows: [quick()], quickDetail: { ...quick(), snapshot: context().snapshot, ...changes } });
+    const wrapper = mount(DesignBaselinesView);
+    await flushPromises();
+    await selected(wrapper);
+    await button(wrapper, '查看设计');
+    expect(new DOMWrapper(document.body).find('[role="dialog"]').exists()).toBe(false);
+    expect(ElMessage.error).toHaveBeenCalledWith(expect.stringContaining('快速历史详情与请求不一致'));
+    expect(calls.get).toHaveBeenCalledTimes(3);
+    expect(calls.post).not.toHaveBeenCalled();
+    expect(calls.del).not.toHaveBeenCalled();
+  });
+
+  const departures = [
+    [
+      '项目 A→B→A',
+      async (wrapper) => {
+        await selected(wrapper, 12);
+        await selected(wrapper, 11);
+      },
+    ],
+    ['会话失效', async () => window.dispatchEvent(new CustomEvent('crf:auth-expired'))],
+    ['跨标签页退出', async () => window.dispatchEvent(new StorageEvent('storage', { key: 'crf_token' }))],
+    ['静默会话变化', async () => localStorage.setItem('crf_token', 'unit-history-session-change')],
+    ['卸载', async (wrapper) => wrapper.unmount()],
+  ];
+  it.each(departures)('%s后迟到的组合列表不会重新发布', async (_name, depart) => {
+    const calls = setup({ rows: [archive()] });
+    const wrapper = mount(DesignBaselinesView);
+    await flushPromises();
+    await selected(wrapper);
+    const delayed = deferred();
+    calls.get.mockReturnValueOnce(delayed.promise);
+    const reading = button(wrapper, '刷新记录');
+    await depart(wrapper);
+    const reads = calls.get.mock.calls.length;
+    delayed.resolve(historyPage([quick({ label: '迟到历史' })]));
+    await reading;
+    expect(new DOMWrapper(document.body).text()).not.toContain('迟到历史');
+    if (wrapper.exists()) expect(wrapper.text()).not.toContain('迟到历史');
+    expect(calls.get).toHaveBeenCalledTimes(reads);
+    expect(ElMessage.error).not.toHaveBeenCalled();
+  });
+
+  it.each(departures)('%s后迟到的快速详情不会重新打开', async (_name, depart) => {
+    const calls = setup({ rows: [quick()] });
+    const wrapper = mount(DesignBaselinesView);
+    await flushPromises();
+    await selected(wrapper);
+    const delayed = deferred();
+    calls.get.mockReturnValueOnce(delayed.promise);
+    const reading = button(wrapper, '查看设计');
+    await depart(wrapper);
+    const reads = calls.get.mock.calls.length;
+    delayed.resolve({ ...quick(), snapshot: context('迟到设计').snapshot });
+    await reading;
+    expect(new DOMWrapper(document.body).text()).not.toContain('迟到设计');
+    expect(calls.get).toHaveBeenCalledTimes(reads);
+    expect(ElMessage.error).not.toHaveBeenCalled();
+  });
+
+  it.each(['列表', '详情'])('KeepAlive离开再激活后丢弃旧%s，不重挂载宿主', async (stream) => {
+    const calls = setup({ rows: [quick()] });
+    const shown = ref(true);
+    const wrapper = mount(
+      defineComponent({ setup: () => () => h(KeepAlive, () => (shown.value ? h(DesignBaselinesView) : null)) }),
+    );
+    await flushPromises();
+    const host = wrapper.findComponent(DesignBaselinesView);
+    const element = host.element;
+    await selected(host);
+    const delayed = deferred();
+    calls.get.mockReturnValueOnce(delayed.promise);
+    const reading = button(host, stream === '列表' ? '刷新记录' : '查看设计');
+    shown.value = false;
+    await flushPromises();
+    shown.value = true;
+    await flushPromises();
+    expect(wrapper.findComponent(DesignBaselinesView).element === element).toBe(true);
+    delayed.resolve(
+      stream === '列表'
+        ? historyPage([quick({ label: '离开前历史' })])
+        : { ...quick(), snapshot: context('离开前设计').snapshot },
+    );
+    await reading;
+    expect(wrapper.text()).not.toContain('离开前历史');
+    expect(new DOMWrapper(document.body).text()).not.toContain('离开前设计');
+    expect(ElMessage.error).not.toHaveBeenCalled();
+  });
+
+  it.each([401, 403])('组合列表读取被%s拒绝时清空敏感设计和计数', async (status) => {
+    const calls = setup({ rows: [quick()] });
+    const wrapper = mount(DesignBaselinesView);
+    await flushPromises();
+    await selected(wrapper);
+    await button(wrapper, '查看设计');
+    calls.get.mockRejectedValue(Object.assign(new Error('需要重新认证'), { status }));
+    await button(wrapper, '刷新记录');
+    expect(wrapper.find('.archive-table').text()).not.toContain('快速记录12');
+    expect(wrapper.text()).toContain('正式 0 条 · 快速 0 条');
+    expect(wrapper.findComponent(DesignBaselinePreview).exists()).toBe(false);
+    expect(ElMessage.error).toHaveBeenCalledWith(expect.stringContaining('需要重新认证'));
+  });
+
+  it.each([404, 409, 500])('列表读取%s保留旧记录并提示，不兜底或自动重试', async (status) => {
+    const calls = setup({ rows: [quick()] });
+    const wrapper = mount(DesignBaselinesView);
+    await flushPromises();
+    await selected(wrapper);
+    calls.get.mockRejectedValue(Object.assign(new Error('历史读取失败'), { status }));
+    const before = calls.get.mock.calls.length;
+    await button(wrapper, '刷新记录');
+    expect(wrapper.find('.archive-table').text()).toContain('快速记录12');
+    expect(ElMessage.error).toHaveBeenCalledWith(expect.stringContaining('历史读取失败'));
+    expect(calls.get).toHaveBeenCalledTimes(before + 1);
+    expect(calls.post).not.toHaveBeenCalled();
+    expect(calls.del).not.toHaveBeenCalled();
+  });
+
+  it('计数来自服务器全集，第二页按20条偏移请求，保留跨分组页面顺序', async () => {
+    const calls = setup();
+    const ordinaryGet = calls.get.getMockImplementation();
+    calls.get.mockImplementation((url) =>
+      url.includes('design-history?')
+        ? historyPage([quick()], { total: 25, formal_total: 21, quick_total: 4 })
+        : ordinaryGet(url),
+    );
+    const wrapper = mount(DesignBaselinesView);
+    await flushPromises();
+    await selected(wrapper);
+    expect(wrapper.text()).toContain('正式 21 条 · 快速 4 条');
+    wrapper.findComponent(ElPagination).vm.$emit('current-change', 2);
+    await flushPromises();
+    expect(calls.get).toHaveBeenLastCalledWith('/api/admin/projects/11/design-history?limit=20&offset=20');
+    expect(wrapper.findComponent(ElPagination).props('currentPage')).toBe(2);
+  });
+
+  it('在第二页刷新时列表已缩到 20 条以内：分页器仍在并把页码移回第 1 页读取，不停在空页', async () => {
+    const calls = setup();
+    const ordinaryGet = calls.get.getMockImplementation();
+    let shrunk = false;
+    calls.get.mockImplementation((url) => {
+      if (!url.includes('design-history?')) return ordinaryGet(url);
+      if (!shrunk) return historyPage([quick()], { total: 25, formal_total: 21, quick_total: 4 });
+      const items = url.endsWith('offset=20') ? [] : [quick()];
+      return historyPage(items, { total: 20, formal_total: 17, quick_total: 3 });
+    });
+    const wrapper = mount(DesignBaselinesView);
+    await flushPromises();
+    await selected(wrapper);
+    wrapper.findComponent(ElPagination).vm.$emit('current-change', 2);
+    await flushPromises();
+    shrunk = true;
+    await wrapper
+      .findAll('button')
+      .find((node) => node.text() === '刷新记录')
+      .trigger('click');
+    await flushPromises();
+    expect(calls.get).toHaveBeenLastCalledWith('/api/admin/projects/11/design-history?limit=20&offset=0');
+    expect(wrapper.text()).not.toContain('当前无历史记录');
+    expect(wrapper.findComponent(ElPagination).exists()).toBe(false);
+  });
+
+  it('明确分组不是时间轴或完整性验证，未开放自动采集、执行恢复和快速清理入口', async () => {
+    setup({ rows: [quick()] });
+    const wrapper = mount(DesignBaselinesView);
+    await flushPromises();
+    await selected(wrapper);
+    expect(wrapper.text()).toContain('正式留档在前');
+    expect(wrapper.text()).toContain('按采集序号倒序');
+    expect(wrapper.text()).toContain('不是时间轴');
+    expect(wrapper.text()).toContain('不代表完整性已验证');
+    expect(wrapper.text()).toContain('快速记录由服务器后台的自动快照任务生成');
+    expect(wrapper.findAll('button').some((node) => /^(恢复|确认恢复|清理快速|保存策略)/.test(node.text()))).toBe(
+      false,
+    );
   });
 });

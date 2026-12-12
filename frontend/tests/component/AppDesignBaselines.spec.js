@@ -24,6 +24,7 @@ describe('App 管理员留档入口', () => {
     await chooseAdminPage(wrapper, '备份与留档');
     expect(wrapper.findComponent(DesignBaselinesView).exists()).toBe(true);
     expect(api.get).toHaveBeenCalledWith('/api/admin/design-baseline-projects?limit=100&offset=0');
+    expect(api.get.mock.calls.some(([url]) => url.includes('quick-history'))).toBe(false);
     expect(wrapper.find('.project-workspace').exists()).toBe(false);
   });
 
@@ -32,6 +33,8 @@ describe('App 管理员留档入口', () => {
     expect(wrapper.findComponent(DesignBaselinesView).exists()).toBe(false);
     expect(wrapper.find('.admin-nav').exists()).toBe(false);
     expect(api.get.mock.calls.some(([url]) => url.includes('design-baseline'))).toBe(false);
+    expect(api.get.mock.calls.some(([url]) => url.startsWith('/api/admin/quick-history'))).toBe(false);
+    expect(api.put.mock.calls.some(([url]) => url.startsWith('/api/admin/quick-history'))).toBe(false);
   });
 
   it('切出留档页使其停止活动，返回时显式重新读取列表', async () => {

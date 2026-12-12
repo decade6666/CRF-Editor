@@ -167,7 +167,7 @@ describe('管理员留档历史差异', () => {
     expect(wrapper.text()).toContain('行键和 OID');
     expect(wrapper.text()).toContain('删除、导入或恢复');
     expect(wrapper.text()).toContain('不会猜测重命名');
-    expect(wrapper.text()).toContain('仅可选择当前正式留档');
+    expect(wrapper.text()).toContain('可选择当前项目的正式留档或快速记录');
     expect(wrapper.find('[data-test="comparison-form"]').text()).toContain('全部表单');
     expect(wrapper.find('[data-test="comparison-category"]').text()).toContain('全部类别');
     expect(wrapper.find('[data-test="comparison-run"]').attributes('disabled')).toBeDefined();
@@ -297,12 +297,22 @@ describe('管理员留档历史差异', () => {
 
   it('没有差异和缺少快照能力均按服务端说明展示，不伪造原件损坏或删除', async () => {
     const { wrapper, get } = setup();
+    // 与服务器能给出的快速记录形状一致：定时采集、只含设计数据。
     const quick = {
-      ...record(),
+      ...record(BEFORE, '自动快照'),
       kind: 'data_only',
+      origin: 'scheduled',
       layout_hash: null,
+      layout_mode: 'uncaptured',
       artifacts: [],
-      capabilities: { ...record().capabilities, layout: false, assets: false, originals: [] },
+      capabilities: {
+        ...record().capabilities,
+        kind: 'data_only',
+        origin: 'scheduled',
+        layout: false,
+        assets: false,
+        originals: [],
+      },
     };
     get.mockResolvedValue(
       result({
@@ -313,6 +323,7 @@ describe('管理员留档历史差异', () => {
         warnings: ['快速快照未捕获版式和原件，相关区域不可比较。'],
       }),
     );
+    await wrapper.setProps({ rows: [{ ...quick, capture_seq: 3 }, record(AFTER, '新留档')] });
     await pair(wrapper);
     await click(wrapper, 'comparison-run');
     expect(wrapper.text()).toContain('无差异');
@@ -321,12 +332,12 @@ describe('管理员留档历史差异', () => {
     expect(wrapper.text()).not.toContain('原件已删除');
   });
 
-  it('只允许当前生产者的正式留档作为选项，不冒充未来快速快照入口', async () => {
+  it('快速记录也作为比较选项，选中后与正式留档一样可以比较', async () => {
     const { wrapper } = setup();
-    await wrapper.setProps({ rows: [record(), { ...record(AFTER, '快速数据'), kind: 'data_only' }] });
-    await select(wrapper, 'comparison-after', AFTER);
-    expect(wrapper.find('[data-test="comparison-run"]').attributes('disabled')).toBeDefined();
-    expect(wrapper.find('[data-test="comparison-after"]').text()).not.toContain('快速数据');
+    await wrapper.setProps({ rows: [record(), { ...record(AFTER, '快速数据'), kind: 'data_only', capture_seq: 12 }] });
+    await pair(wrapper);
+    expect(wrapper.find('[data-test="comparison-run"]').attributes('disabled')).toBeUndefined();
+    expect(wrapper.find('[data-test="comparison-after"]').text()).toContain('快速数据 #12');
   });
 
   it.each([
@@ -684,7 +695,16 @@ describe('管理员留档历史差异', () => {
           ],
           total: 2,
         };
-      if (url.includes('design-baselines?')) return { items: [record(), record(AFTER, '新留档')], total: 40 };
+      const history = url.match(/^\/api\/admin\/projects\/(\d+)\/design-history\?limit=20&offset=(\d+)$/);
+      if (history)
+        return {
+          items: [record(), record(AFTER, '新留档')].map((row) => ({ ...row, project_id: Number(history[1]) })),
+          total: 40,
+          formal_total: 40,
+          quick_total: 0,
+          limit: 20,
+          offset: Number(history[2]),
+        };
       throw new Error(`unexpected GET ${url}`);
     });
     const wrapper = mount(DesignBaselinesView);

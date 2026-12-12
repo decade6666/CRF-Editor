@@ -68,6 +68,10 @@ claude mcp add-json crf-editor '{"type":"stdio","command":"/path/to/CRF-Editor/a
   `STALE_STATE` / `IDENTITY_REUSED` / `CONFLICT` / `APPROVAL_REQUIRED` /
   `APPROVAL_REJECTED` / `PROPOSAL_EXPIRED` / `INCOMPATIBLE_DATA` / `LIMIT_EXCEEDED` /
   `RATE_LIMITED` / `INTERNAL`。
+- `APPROVAL_REJECTED` 不一定来自属主驳回：管理员作废过期已满 2 小时（或无有效期）的提案，
+  或执行项目恢复（作废该项目全部未应用提案）时，也会把提案置为已驳回；Agent 看到的提示
+  与属主驳回相同。此后不要用同一 `change_id` 重试；需读取最新项目指纹，
+  并用新的 `request_id` 重新预览生成新提案。
 - MCP 编辑后已打开的网页工作台不会自动更新（无推送/轮询），需点击顶栏「刷新数据」。
 
 ## 测试

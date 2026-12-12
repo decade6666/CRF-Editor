@@ -2,8 +2,8 @@
   "id": "periodic-design-snapshots",
   "name": "periodic-design-snapshots",
   "title": "管理员5分钟数据快照与项目恢复",
-  "description": "仅规划：每5分钟变化时保存已提交设计，不含文件；默认自动快照保留7天、容量规则可独立启用，手动保护记录不自动清理；管理员查看对比、确认原子恢复项目数据，保留私有审计与当前文件，不启动实现。",
-  "status": "planning",
+  "description": "2026-12-12 按用户明确要求将本任务标记 completed：跳过当前浏览器测试，待全部完成后统一测试。H2/F7 R4 已完成自动验证及最终两路只读审查，所审范围无新增阻塞；这不是生产验收或全部 C6 条件通过。H3/H4 尚未实施，H5、统一浏览器及其他历史证据缺口仍保留；子任务和父任务状态不随本次修改。收尾依据与实际命令结果见 research/h2-completion.md。未提交、未归档、未部署。以下为之前各阶段的原始历史描述，旧 in_progress／未授权文字仅表示当时状态：当前继续项为已正式授权的 H2 接力实施：2026-12-07 人类选择“批准并实施 H2（推荐）”，采用限定预算／暂停／准入／界面及独立保留清理合同；允许隔离测试认证材料、隔离浏览器与可恢复一份最新测试库清理。Sonnet 单写者及全新独立测试、Fable 主审与默认第二视角，最多两轮修复；主会话先同步需求后派发 B，尚无实施验收。历史规划与静态复核：research/post-s5-h2-contract.md 与 implement.md 的 H2 小节规定已批准范围；模型政策为 Sonnet 实现／全新独立测试、请求 Opus 主导、Fable 主审，实际身份未暴露时如实注明。两个并发只读初审均返回规划 FAIL；已核实暂停状态 CHECK／可见性、容量暂停导致保留清理停滞，以及暂停时清理预估不一致，两路限项静态复核均 PASS，三项非阻塞文字细化已补齐，H2 正式授权已单独记录，代码／运行验收仍待完成；上述规划阶段未改产品或执行测试，当前实施进度以 relay-state.md／relay-progress.md 为准。本轮只开放该 H2 限定实现，不授予 H3–H5、生产配额或部署／Git 生命周期。既有 H1 批准与证据：人类已正式选择“批准并实施H1（推荐）”，限定合同 research/post-s5-h1-contract.md。H1 私有全局账本、项目四项计数、原子启动回填及计数守卫已实现并完成修正后的隔离回归、独立代码／安全审阅与必要文档规范同步：定向 139 passed，后端全量 4207 passed／32 skipped，总覆盖率 15315/16504=92.795686%，src 15132/16287=92.908455%，均不下降；列定义校验发现已先 RED 复现再修正并独立复查闭合。Ruff 格式通过；F 检查仅覆盖四个 H1 源文件和新测试；Bandit 环境缺模块／CLI，未执行扫描。完整结果、失败／停止记录、最终检查与扫描凭据指针见 research/h1-progress.md。H1 基线只建立内部用量账本，默认采集且 NULL 预算不暂停；该行为由本次已批准 H2 修改，不能据 H1 旧结果部署。H3–H5、生产容量／删除／公平性数值、新压力测量、真实数据／凭据、真实服务与 Git／任务生命周期均未授权；H2 隔离测试／浏览器权限仅按已批准合同执行。四项安全规划原则与后续草案见 research/post-s5-risk-decision.md、research/post-s5-safety-design.md。H0 原单轮校准仍为失败，保留 33 个有效 purge 样本；另行授权的第 12 组补测完成 3 样本，不改写为连续 36/36 全绿，也不证明 H1 开销或生产容量；证据见 research/post-s5-calibration-results.md 与 research/post-s5-calibration-continuation.md。S1a–S4d 及 S5 的既有局部验收记录保持；S5 证据、需求矩阵与 C5 交接见 research/s5-progress.md、research/c6-evidence-matrix.md，不代表生产验收。C6 整体仍 in_progress：M4 与 SEC-M1／L1／L2 的安全补强及 R10b／AC11b 组合测试、R1／AC1a 文件观察等剩余证据未闭合；C5／C7 未自动启动。已按授权将 1512 个旧测试主库路径及 55 个 sidecars 移到回收站，只保留一份最新测试库，当前路径与清单见 H1 证据板；不宣称回收物理空间，原始日志／报告／备份保留。无真实数据、8888、systemd、提交、合并、推送、部署、任务归档或 worktree／分支删除。",
+  "status": "completed",
   "dev_type": null,
   "scope": null,
   "package": null,
@@ -11,10 +11,10 @@
   "creator": "decade",
   "assignee": "decade",
   "createdAt": "2026-11-15",
-  "completedAt": null,
-  "branch": null,
+  "completedAt": "2026-12-12",
+  "branch": "task/periodic-design-snapshots",
   "base_branch": "main",
-  "worktree_path": null,
+  "worktree_path": "/home/decade/crf-editor-c6-s1a",
   "commit": null,
   "pr_url": null,
   "subtasks": [],
@@ -23,6 +23,23 @@
   ],
   "parent": "11-15-crf-versioned-delivery",
   "relatedFiles": [],
-  "notes": "Current C6 authority is planning-document convergence only: on2026-11-29 the human asked to continue with judgments delegated to Fable. C4/C2/C3 are integrated; RWG code/API/component/synthetic-WAL verification passed (backend2944,91.1163%,Ruff240,hashes236/236), but RWG remains uncommitted/unmerged and C6 runtime acceptance is unrun. Main owns C6 document writes; Fable decides routine F1–F9 details and reviews the frozen delta read-only. Prior planning-ready GO A1–A6/B1–B4/C is historical evidence, not current implementation/start authority. Human choices: stale-write protection before C6 restoration and strict existing-tag/old-client428 compatibility for26 additional identity-sensitive management writers. Child 11-29-restore-write-guard is the hard restore prerequisite, supplying atomic fresh incarnation+counter and frozen seeds; preserves additive exemptions. Planning provenance: docs/crf-c6-safety-plan. Current artifact-only edits stay in /home/decade/crf-editor-c6-safety-plan on task/restore-write-guard; no branch switch, task creation or start. Before C6 implementation, separately authorize RWG integration/lifecycle and a fresh C6 worktree/branch from the resulting verified baseline. On2026-11-29 the human separately authorized implementing/starting ONLY child11-29-restore-write-guard on task/restore-write-guard; C6 itself remains planning and unstarted. No C6 engine/scheduling/restore, deployment/8888/real-data/config/credentials, separately provisioned browser runtime, cleanup or Git lifecycle approval. Original C4 acceptance gaps remain unchanged. F1–F9 routine plan decisions and corrections are consolidated in research/plan-convergence.md; seven core C6 artifacts will receive one frozen-delta Fable review. S1a is storage/codec/sequence/exchange/tests/scale evidence only, with no routes/job/restore/frontend. Any measured stop or new scope decision returns to the human, never automatic code or lifecycle work.",
-  "meta": {}
+  "notes": "2026-12-12 CURRENT CLOSURE: Explicit human instruction marks this task completed administratively and defers browser/integrated testing until all work is ready. See research/h2-completion.md for final H2 automatic verification, completed fresh Fable/default read-only audits (no new supported blockers within scope), and open H3/H4/H5/C6 evidence. Ruff stays FAIL with zero pre-R4 delta; Bandit NOT RUN; historical evidence losses remain. completedAt is the closure date, not production acceptance. commit/pr remain null; no auto-commit/archive/merge/push/deployment or child-task status change. The text below is preserved dated history, including superseded task-status/permission statements. S5 implementation/documentation verification remains locally closed only within its authorized scope; current S5 evidence and C5 handoff are research/s5-progress.md and research/c6-evidence-matrix.md. The pre-S5 task record, including the 22,830-character historical notes and provenance, is preserved byte-for-byte at .context/history/archives/c6-task-through-s4d-2026-12-05.json (SHA-256 bd80af3f4244f2faa7c871636016abffb5fd4da7052fe09631d67105e541047c, 25,275 Unicode characters / 27,078 UTF-8 bytes). Older HOLD/authority statements are dated history, not current permissions. Preserve export-H1's distinct fail-closed known limit and guest-only F2 evidence class; all five-second gates remain unchanged. The original H0 run remains failed after33 valid purge samples; the separately authorized profile-12 continuation completed3 fresh samples. Keep both reports/scripts/logs unchanged and never describe one continuous36/36 pass. Those pre-H1 timings do not measure accounting overhead or select production quotas/purge/window values. The preceding18790-character decision log and full older index remain exact at .context/history/archives/c6-session-through-h0-stop-2026-12-06.log. Subsequent formal approval covers only the private accounting H1 contract, ordinary isolated tests/disposable fixture auth, necessary docs/spec sync and recoverable one-latest-DB cleanup. Corrected backend4207 passed/32 skipped, exact coverage ratios and review closure are in research/h1-progress.md; full1 was stopped/superseded, not passed, and Bandit was environment-blocked. That board also owns final-check/secret-scan evidence pointers. H1 cleanup supersedes the profile-12 phase's retained baseline DB/sidecars:1512 older primary paths+55 sidecars,520.162 MiB logical, moved through gio trash after link/inode/open-handle checks. Only /tmp/pytest-of-decade/pytest-682/test_concurrent_writes_no_busy0/test_wal.db remains, with0 sidecars; manifest /tmp/crf-c6-h1-tools-kEq6VF/cleanup.json is completed and source-path absence/keep checks passed. Logs/scripts/source backups/reports remain; no permanent removal or physical-space-reclaimed claim. H1 is a non-deployable intermediate slice; NULL budgets do not pause current default-on capture/apply. H2 admission/API/UI, H3 bounded final purge/pre-cleanup, H4 fairness and H5 outstanding evidence remain separately gated. C6 stays in_progress with completedAt/commit null. Those are historical H1-phase boundaries. On2026-12-07 AskUserQuestion returned 批准并实施 H2（推荐）, adopting research/post-s5-h2-contract.md and implement.md: bounded budget/default/admission/UI plus explicitly approved independent old-policy retention on valid configured quota/reserve pause, ordinary isolated tests/disposable test-auth, main-owned isolated non8888 loopback browser service/accounts and checked recoverable one-latest-DB cleanup. Requested Sonnet B/fresh T, Fable primary R and inherited-main second/availability-only reviewer fallback; actual model identity is not assumed. Main updates owning requirements before sole B dispatch, then fresh T/A/full final review and at most2 logical repair rounds. Progress/handles/snapshots at relay-state.md; initial FAIL/correction PASS remains static evidence, not code/runtime acceptance. No H3–H5, production quota/purge/window choice, further measurement, real data/credentials/services/8888/systemd, dependency/framework expansion, deployment, Git/task/branch/worktree lifecycle/removal or C5/C7 start. H2 is not independently deployable.",
+  "meta": {
+    "completion": {
+      "type": "user_directed_administrative_closure",
+      "date": "2026-12-12",
+      "human_request": "跳过浏览器测试，全部完成后一起测试，将当前任务标记为已完成",
+      "delivered_scope": "H2 safety budgets and F7 dedicated R4 correction; prior accepted slices retain their individual limits",
+      "record": "research/h2-completion.md",
+      "automatic_verification": "PASS for scoped runtime suites, builds and exact coverage gates; Ruff F remains FAIL with 58 unchanged pre-R4 findings",
+      "final_read_only_audits": "completed, no supported new blockers within reviewed H2 scope; requested model identities unverified",
+      "browser_acceptance": "deferred_by_user_not_run",
+      "production_acceptance": false,
+      "all_c6_acceptance_criteria_passed": false,
+      "unimplemented_or_open": ["H3 purge/pre-cleanup", "H4 fairness", "H5 whole-C6 evidence and acceptance", "browser/integrated testing", "historical evidence-matrix gaps"],
+      "future_browser_task": "11-15-browser-delivery-regression",
+      "commit_archive_deploy_performed": false,
+      "child_task_statuses_changed": false
+    }
+  }
 }

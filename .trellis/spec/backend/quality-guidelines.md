@@ -286,7 +286,7 @@ Apply to every backend pytest invocation. Tests must not read or write repo-owne
 
 #### 3. Contracts
 
-- Before importing `main`, conftest forcibly assigns `CRF_DATABASE_PATH = TEST_ROOT / "crf_editor.db"` and `CRF_STORAGE_UPLOAD_PATH = UPLOAD_DIR`, regardless of inherited values. `CRF_AUTH_SECRET_KEY` is always re-generated randomly per session (a shell value must not leak in); inherited `CRF_ENV` is removed so production mode is enabled only by individual tests.
+- Before importing `main`, conftest forcibly assigns `CRF_DATABASE_PATH = TEST_ROOT / "crf_editor.db"` and `CRF_STORAGE_UPLOAD_PATH = UPLOAD_DIR`, regardless of inherited values. `CRF_AUTH_SECRET_KEY` is always re-generated randomly per session (a shell value must not leak in); inherited `CRF_ENV` is removed so production mode is enabled only by individual tests. `CRF_DISABLE_BACKGROUND_JOBS` is forcibly `"1"` (not `setdefault`): an exported `0`/empty value must not let TestClient lifespans start the recycle/docx/quick-history loops, the last of which writes history every 300 s; tests that need jobs enable them per test with `monkeypatch`.
 - After the `sys.path` insert and still before `import main`, conftest pops every `_ENV_OVERRIDE_MAP` variable except the three forced keys (`CRF_DATABASE_PATH`, `CRF_STORAGE_UPLOAD_PATH`, `CRF_AUTH_SECRET_KEY`) and rebinds `src.config.CONFIG_FILE = TEST_ROOT / "config.yaml"` — a path that does not exist at session start, so reads return defaults and unpatched writes land in the temp root. Both changes must precede `import main` because `get_config` caches on first evaluation there.
 - The session fixture redirects both `DocxScreenshotService.BASE_DIR` and `DocxImportService.TEMP_DIR` to `TEST_ROOT / "docx_temp"`. `_TEST_CONFIG.storage.upload_path` uses the same `UPLOAD_DIR` constant.
 - `test_root` removes `TEST_ROOT` on session teardown; an `atexit` handler is the fallback for normal process exits that never request the fixture (e.g. `--collect-only` or partial selections). A fresh worktree needs no `config.yaml` or seeded database.
@@ -299,6 +299,7 @@ Apply to every backend pytest invocation. Tests must not read or write repo-owne
 | Developer shell points DB/upload paths outside the temp root | conftest overwrites both paths before `main` loads cached config |
 | `CRF_AUTH_SECRET_KEY` is set in the shell | conftest overwrites it with a session-random value before import-time app validation |
 | Shell exports `CRF_ENV=production` | conftest removes it; production-only tests must opt in with `monkeypatch.setenv` |
+| Shell exports `CRF_DISABLE_BACKGROUND_JOBS=0` or an empty value | conftest overwrites it with `1`; the guard `test_should_force_background_jobs_off` fails otherwise |
 | Any guarded runtime path resolves outside `TEST_ROOT` | `tests/test_test_environment_isolation.py` fails with the offending path |
 | `CONFIG_FILE` no longer resolves under the test root | the path guard `test_should_redirect_config_file_under_test_root` fails |
 | An unforced `_ENV_OVERRIDE_MAP` variable is inherited from the shell | the env guard `test_should_not_inherit_config_override_env` fails, listing variable names only (never values — they may be secrets) |
@@ -311,7 +312,7 @@ Apply to every backend pytest invocation. Tests must not read or write repo-owne
 
 #### 6. Tests Required
 
-Keep `tests/test_test_environment_isolation.py` green. It must assert that resolved `load_config().db_path`, `load_config().upload_path`, `DocxScreenshotService.BASE_DIR`, and `DocxImportService.TEMP_DIR` are all below `test_root`, that inherited `CRF_ENV` is absent, that `CONFIG_FILE` resolves under `test_root`, and that no unforced `_ENV_OVERRIDE_MAP` variable is present in the session environment. Add regressions whenever a new test path can bypass these redirects. Coverage output is recorded for comparison but is not a pass/fail gate.
+Keep `tests/test_test_environment_isolation.py` green. It must assert that resolved `load_config().db_path`, `load_config().upload_path`, `DocxScreenshotService.BASE_DIR`, and `DocxImportService.TEMP_DIR` are all below `test_root`, that inherited `CRF_ENV` is absent, that background jobs are forced off (`CRF_DISABLE_BACKGROUND_JOBS == "1"` and `should_enable_background_jobs()` is false), that `CONFIG_FILE` resolves under `test_root`, and that no unforced `_ENV_OVERRIDE_MAP` variable is present in the session environment. Add regressions whenever a new test path can bypass these redirects. Coverage output is recorded for comparison but is not a pass/fail gate.
 
 #### 7. Wrong vs Correct
 
@@ -404,3 +405,71 @@ def test_legacy_layout_column_alignment():
 - [ ] Database operations use transactions correctly
 - [ ] Type annotations complete
 - [ ] Tests cover edge cases
+
+## C6 Observation Tools — Guest-Cold Is Not Host-Cold
+
+### 1. Scope / Trigger
+
+Applies only to `tests/test_design_quick_scale.py`, `tests/test_design_quick_measurement.py`, `tests/quick_cold_helpers.py` and `tests/test_design_quick_cold.py`. These are stdlib-only observation tools under existing pytest, not a runtime producer, retention job, restore engine or new runner. Small kernel tests are not the required three-profile F2 evidence. C6's unchanged requirements and human pre-S2 cold/production-like gate remain task-owned; no environment marker supplies consent.
+
+### 2. Signatures
+
+- `evict_file(root: Path, path: Path) -> dict[str, Any]`, `file_residency(root, path)` and `read_counters(root)`; filesystem-touching operations take an explicit root, with fixed `/proc`/`/sys` metadata as the documented OS-query exception.
+- `classify_cold(files, before, after, expected: int) -> dict`; `virtual_capacity(root)`; `check_space(root, required, *, host_root, confirmed, virtual_capacity, reserve=1GiB)`.
+- `source_manifest(source_root, paths)` and `verify_sources(source_root, before)` hash only bounded `.py` files, never DB data; source/evidence roots are explicit and distinct from newly generated run data.
+- `write_evidence(root, name, data, *, temp_roots=None, limit=1MiB)`; `observe_operation(root, source, expected, *, enabled)` returns a prepared mutable local record and completes its read-counter classification on exit. Disabled mode performs no cold I/O.
+
+### 3. Contracts
+
+- Default scale skip remains. `CRF_C6_F2_SCALE=1` is warm; `guest-cold` selects guest-only observation of every M1/M2/M4/M5 baseline/history operation. Warm results cannot satisfy the cold validity branch.
+- Cold preconditions: `CRF_C6_F2_EVIDENCE_CLASS=diagnostic-only|guest-only-accepted`, explicit absolute `CRF_C6_F2_CONFIRMED_HOST_MOUNT` (no default), explicit absolute `CRF_C6_F2_EVIDENCE_DIR`, and `CRF_C6_F2_QUIET_GUEST=1`. Human decisions and actual-diff approval precede these operator markers. Missing premises block before creating a scale fixture; bad geometry/evidence/space blocks before seeding data.
+- Evict only newly owned same-device regular files confined by realpath to the run root; reject foreign ownership/hard links. Caller closes all SQLite connections before eviction. Use fsync then advisory DONTNEED; at most one recorded retry for still-resident pages, not for a query error. Never evict `-shm`, global cache, production files or earlier evidence.
+- `mincore` uses lazy libc mmap(PROT_READ, MAP_SHARED), never dereferences/populates the mapping, checks only vector bit0 and always unmaps. Owned-file `cachestat` is cross-checked; only ENOSYS records an unavailable fallback. Raw syscall451 is verified only for x86_64; other unverified ABIs fail closed. No import-time libc calls, subprocess, fincore, interop, cache pollution or global cache clearing.
+- Match `st_dev` major:minor through mountinfo and diskstats, never a hard-coded disk name. ext4/xfs/btrfs require a matching block counter; tmpfs/9p/overlay are invalid. Process `read_bytes` excludes child processes. Require zero resident pages, process delta≥90% expected bytes, device delta≥process delta, same device and nonnegative deltas.
+- Expected cold bytes are operation-specific.
+  - M5 exports expect the product read floor: `dbstat` page bytes of `sqlite_schema` plus every `exports.plan_product_copy` table. The floor is read through a closed `mode=ro`, `mmap_size=0` connection before eviction.
+  - Index bytes are info-only, because SQLite's transfer path decides whether source index B-trees are read. A missing or empty component fails closed before the operation.
+  - Each guest-cold export records `cold_expectation` (basis, composition, page size, source bytes).
+  - M4 history purges keep retained quick bytes; M4 baselines expect 0.
+  - The export proof covers product reads only, never the whole history file.
+- Guest free space includes observed temp/evidence devices. Host capacity is queried only after an explicit human-confirmed mount; bound growth by the whole backing device size minus guest used bytes plus reserve. Parent disk geometry handles partitions; unresolved virtual mappings are blocked. This is a conditional bound, not proof of the VHDX location or a physical-space guarantee.
+- Record start/end SHAs of scale/helpers/loaded measured production sources, per-operation load, kernel/boot/MemAvailable/PSI, settings, absolute export times and same-kind minimum-baseline sensitivity. Any loaded `main`/`src.*` module resolving outside the explicit source root is INVALID before manifest creation, including non-`.py` paths; never silently omit a foreign checkout. Source mismatch is invalid. Environment/result/SHA-manifest JSON uses bounded exclusive creation, mode0600 and file+directory fsync in an existing non-temp directory. Never overwrite prior evidence; OS-temp deny roots are injectable only for hermetic tests. Full console logging remains the explicitly authorized caller's responsibility.
+- Label WSL2 results guest-cold/host-uncontrolled. A tool pass or guest-only pass never automatically opens S2. No new storage/export algorithm, dependency, C2 codec bound, timeout or F2 threshold change.
+
+### 4. Validation & Error Matrix
+
+| Condition | Required outcome |
+| --- | --- |
+| Missing evidence-class/drive/quiet/path premise | BLOCKED / `F2 NOT RUN`, no large fixture |
+| Wrong path/owner/link/device, mmap/mincore/cachestat error or disagreement, residual residency, inadequate block reads, unmeasurable export read floor | INVALID; no cold pass |
+| Probe non-busy error, non-bool busy/missing wait, sample error or gap>100ms, cold result missing/warm, source change | `F2 invalid`; no performance pass |
+| Writer hold/probe wait≥5s or BUSY; any export failure; paired export increment≥5s; positive-device temp increments sum>1.5× retained bytes | `F2 STOP`, even if another observation is invalid; return to human, never rerun to fish for a pass |
+| Missing/temp/oversize/existing evidence target or fsync failure | Invalid persistence; never overwrite or silently accept stdout-only evidence |
+
+### 5. Good / Base / Bad Cases
+
+- Good: an owned small ext4 file is resident after writing, independently zero after eviction, then measured process/device reads cover the expected bytes; disclose that Windows cache is uncontrolled.
+- Base: ordinary unit/integration tests run without a scale flag; only small fixture files are touched. Warm scale mode retains its prior measurement path and cannot claim cold evidence.
+- Bad: treat a successful fadvise call, a warm export, helper coverage or a fabricated drive premise as the pre-S2 gate. A STOP and an INVALID result are different; neither passes.
+
+### 6. Tests Required
+
+- RED-first helper/entry/gate tests; probe errors at connect/pragma/update/commit, actual IMMEDIATE overlap/handshake, separate unit/integration markers, idle sampler and same-kind baseline routing.
+- Mock OS syscalls, not code under test: mmap/mincore/unmap failure cleanup, cache ENOSYS/error/disagreement, bounded retry, root/owner/hard-link confinement, counters/mount parsing and positive-device increments, confirmed host-space boundary, source drift, bounded/exclusive evidence and cold-entry rejection before allocation.
+- Small real-kernel integration cases independently recheck residency and process/device reads. Unsupported Linux filesystems must assert INVALID; only non-Linux skips. Persist their properties separately from large F2 performance evidence. Keep source coverage comparable≥80%/nondecreasing and measure helper coverage separately; source coverage does not show test-tool branches executed.
+- The export read floor needs four kinds of test:
+  - composition: schema plus planned product tables only, with case-variant private tables excluded, index bytes info-only and the source unchanged;
+  - fail-closed cases: not a database, wrong schema stat name, no product table;
+  - wiring through the real `_observe_export` for full, user and project exports;
+  - a small real guest-cold product-export smoke: valid observation, process≥0.9×floor, device≥process, far below the file size.
+- Before any large cold run, review the actual helper/test/scale diff and satisfy the human preconditions. Preserve every attempt, STOP, invalidity and source/evidence hash; report not-run profiles honestly.
+
+### 7. Wrong vs Correct
+
+Wrong: `posix_fadvise(..., DONTNEED)` returned successfully, therefore the source is cold and S2 may start.
+
+Correct: close readers, confine/fsync/evict owned files, verify zero residency and actual independent read counters, enforce unchanged STOP-before-INVALID logic, bind stable source SHAs and durable bounded evidence, disclose host-cache limits, then obey the separately recorded human gate and S2 authority.
+
+Wrong: keep `source.stat().st_size` as M5's expected cold bytes after exports became product-only. Every history export then turns INVALID whatever its timing.
+
+Correct: expect the product read floor, record its basis per export, and report that the export proof covers product reads only.

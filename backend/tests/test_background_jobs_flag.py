@@ -70,7 +70,7 @@ def test_start_background_jobs_noop_when_disabled(monkeypatch):
 
 
 def test_start_background_jobs_creates_task_when_enabled(monkeypatch):
-    from src.background_jobs import start_background_jobs
+    from src.background_jobs import start_background_jobs, stop_background_jobs
 
     async def _run():
         app = _FakeApp()
@@ -81,6 +81,8 @@ def test_start_background_jobs_creates_task_when_enabled(monkeypatch):
         # 不 patch 的话，启用分支会真实执行 purge_expired_uploads，
         # 删掉 cwd 相对路径 uploads/docx_temp 下的真实上传文件。
         monkeypatch.setattr(bj, "_run_docx_temp_sweep_once_sync", lambda: 0)
+        # 快速历史轮次同样替换为空跑，避免真实 DB 读写
+        monkeypatch.setattr(bj, "_run_quick_round_sync", lambda _stop: None)
         # 缩短 sleep 以便快速取消
         import src.config as cfg
 
@@ -96,10 +98,8 @@ def test_start_background_jobs_creates_task_when_enabled(monkeypatch):
         start_background_jobs(app)
         task = getattr(app.state, "recycle_bin_cleanup_task", None)
         assert task is not None
-        task.cancel()
-        try:
-            await task
-        except asyncio.CancelledError:
-            pass
+        assert app.state.quick_history_task is not None
+        await stop_background_jobs(app)
+        assert (app.state.recycle_bin_cleanup_task, app.state.quick_history_task) == (None, None)
 
     asyncio.run(_run())

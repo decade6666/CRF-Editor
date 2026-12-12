@@ -1,0 +1,112 @@
+# C6 Branch Decision Log
+
+## Archive Index
+
+- `.context/history/archives/c6-session-through-wsl-2026-11-30.log`: exact original log,19905 Unicode chars; SHA256 `48fa079195b45b8b7c7a5cc777a125866bdff881e76953febeb1e033864a05e2`.
+- `.context/history/archives/c6-session-through-s1b-preview-2026-12-01.log`: exact next log,19559 chars/19608 UTF8B; SHA256 `cd4ad04ca910a9549514f0ac66fd7e0468f3f4a07e9b2638cf55da6567c6196d`.
+- `.context/history/archives/c6-session-through-s1b-delete-2026-12-01.log`: exact subsequent log including S1b-3/4 decisions and acceptance,19352 chars/19426 UTF8B; SHA256 `d57205fee56a2cfde2b0773e37c1bf2babdaf7d1820b1a6f08398c395ccba838`. Preserved byte-for-byte before this next decision would exceed20000 chars; no provenance/newline deduplication. This is decision-log preservation, not Trellis task archival, evidence removal or Git lifecycle.
+
+## 2026-12-01 — Accept only the bounded S4a-1 read host before RED
+
+**Decision**: Accept Fable ad35bdbe's concrete S4a-1 plan under the existing human review-gated C6 continuation. Extend the existing admin host with accepted composed history list/quick detail reads only. Keep server formal-first/sequence order, truthful kind/origin/sequence/size/count labels, strict project/kind/detail identity validation, no-original/no-layout quick preview and existing lifetime/ticket/auth guards. Preserve formal capture/download/whole-pair deletion and formal-only comparison behavior. Exact six source/test files and RED plan live in research/s4a1-read-host-progress.md; main is sole writer.
+**Alternatives**: Reject a new admin subsystem, client-side timeline sorting, formal-list fallback on integrity errors, fake producer/status claims, quick mutation/policy/cleanup/restore controls, backend/useApi/App/Admin/preview changes or comparison-query refactoring. Other S4 slices and all S2/S3 work remain HOLD; peer review is not runtime/operational authorization.
+**Reason**: Accepted S1b composed reads already provide the independent capability without a scheduler or restore engine. Same worktree/task/base ef40884 verified, main clean/no staging. Original-lock npm ci succeeded with disclosed Node engine/deprecation warnings, no dependency declaration changes. Prechange component baseline is62files/1163passed, raw lines7483/8063, statements8729/9786, functions2486/2737, branches6608/8039. Private28-payload prewrite capture935232B has manifest `2bd7ba6d3cd6596186a96a4a250d597ae8a4c9299ff31c2ec5675a4c221d8a55`; source/copy hashes,0600/0700 and fsync verified. No source/test write occurred during that baseline run.
+**Risk**: RED/GREEN/regressions/full comparable coverage/lint/build, actual security/diff/Fable delta review and docs/G0/evidence closure remain pending. Mount tests are not authenticated browser evidence; no unconfirmed disposable credential or fixture-token bypass, real config/DB/service/8888, old large evidence, F2 rerun/clock substitution, dependency/runner/CI change or Git lifecycle. S2 STOP/evidence/start gates remain unchanged. C6 remains in_progress, not complete.
+
+## 2026-12-01 — Correct only the two direct test assumptions, freeze the source candidate
+
+**Decision**: Preserve strict composed-list validation and formal/comparison runtime behavior. Correct the new KeepAlive test to compare the same real DOM root, not distinct VTU wrapper.vm proxies; keep warning/clock gates unchanged. Accept Fable201b61cb's minimal seventh-file scope correction: adapt only the old real-host list mock in DesignBaselineComparison.spec.js:687 to the composed URL/required project/count DTO fields, retaining all shared fixtures/assertions and the unexpected-URL throw. Original seventh file matches HEAD/SHA3fcf1a44 and is backed up outside the worktree.
+**Alternatives**: Reject loosening response validation, adding old-list fallback, comparing proxies deeply, suppressing Vue warnings, rewriting comparison selection or changing timeouts/runner/old editor tests. Fable4c9af44d's O1–O3 are future optional hardening, not current supported defects; keep this reviewed seven-file candidate frozen.
+**Reason**: Actual first GREEN55/2 isolates proxy Object.is failure; installed VTU2.5.1 source creates new Proxy per wrapper and official versioned docs favor DOM effects. Actual next122/1 isolates the stale host mock. Corrected4spec123pass and node21pass, full component1191pass with exact nondecreasing >=80% raw fractions, match unchanged seven candidate hashes. Fable actual31919B/677-line diff/security review reports0supported introduced/source defects and verifies hashes before/after. Initial parallel npm test's unrelated5000ms editor timeout remains recorded; original case passes alone, then unchanged serial npm test passes1152node/1191component. Resource contention is only a hypothesis, not a proved fix.
+**Risk**: Output is not warning-free: Vite retains the unchanged table compiler warning; global lint has3185warnings/0errors, while four changed production files have0/0. Source tests/build are not authenticated browser/native/producer/restore/F2 evidence. Docs/quality/G0/scans/private closure and independent artifact review remain pending. No real config/DB/services/8888/credentials, old large evidence, timeout or dependency upgrade, S2/S3 opening or Git lifecycle; main remains sole writer.
+
+## 2026-12-01 — Accept only S4a-1 after closed reviews and small evidence
+
+**Decision**: Accept the read-only quick-history host's code/test/docs scope after actual RED/GREEN, standalone npm test1152node/1191component, exact nondecreasing >=80% coverage, lint/build, main diff/security and closed Fable4c9af44d/9a618898/4911d241 source/doc/wording reviews. Preserve seven frozen source/test hashes and four S1b-4 backend hashes. D1–D3 clarify completed scans, vitest-only compiler warnings and concurrent separate commands; O5–O7 clarify provenance/audience/rows versus totals. O1–O4 remain optional future hardening, not supported current defects.
+**Alternatives**: No new code/tests for documentation-only corrections, old-list fallback, comparison/formal rewrite, weakened timeouts/warning gates, broad lint/dependency fixes, fabricated browser or independent runtime proof. The original concurrent-run timeout stays in evidence; resource contention is only a hypothesis. Root context32675B remains below32768, not room for another narrative.
+**Reason**: Final source/doc/quality facts and PRD23owning rows are corroborated independently. Private2026-12-01-s4a1-closure-v1 contains66payloads3745038B/max1329887B, manifest7f7e295b3238d39db41e158cc243055ef542d889c28aa732891f9276f2eca5a7. Exclusive creation, source/copy hashes/sizes,0600/0700, file+directory fsync and final66-copy checks pass. Raw coverage line-mapping JSONs remain untouched in/tmp with hashes; exact summaries/logs/source binding are copied. Final acceptance/manifest/task notes follow capture and are not retroactively included.
+**Risk**: This is not whole S4/C6 or browser acceptance. C6 remains in_progress with null completion/commit/PR fields. S2 retains original5.120219s/5s STOP, incomplete evidence and evidence-class/start limits; no rerun, clock/threshold substitution, producer/restore or other S4 progression. No real config/DB/credentials/services/8888, old large evidence, Git lifecycle/deployment/removal or new task/worktree. Main stops at the existing concrete gates, not a new peer-supplied operational authorization.
+
+## 2026-12-02 — Human selects export root-cause remediation before any S2 retest
+
+**Decision**: After accepted S4a-1, existing Fable review 442c7eb6 returned NO-GO for the four remaining candidates and classified the S2 blockers; main verified its anchors (wsl-cold-diagnostic.md:5/52/54/83–85, f2-measurements.md:26/74, contract:1525/1622/1623, design.md:32, design_baselines.py:318–356, config.py:321). The human answered AskUserQuestion with option A “先修导出根因（推荐）”: unchanged 5s gate; first a pre-S2 backend slice so full/user/project exports copy only product data instead of whole-DB backup then private stripping, with unchanged export content/import compatibility, Fable approach review and full regression; then one 36/36 cold retest under the original thresholds, whose environment/cache/~16GiB temp space are confirmed separately. Fable approach review 4000ac1f is pending; main remains sole writer.
+**Alternatives**: Not chosen: retest without code change (thin margin; WSL evidence-class reversal), accepting the overrun or relaxing the threshold, or pausing. Cleanup/policy/status display, policy-save UI, single quick-delete UI and S3a stay HOLD: S2/S3 semantic dependency, misleading state for a nonexistent producer, browser-driven config.yaml rewrite, unreachable rows and ordered restore gates.
+**Reason**: The 5.120219s paired increment at the 5s boundary (within the ~2–2.5% clock discrepancy) comes from exports that back up the whole DB, then strip and VACUUM, so cost scales with retained history (2041408698B). secure_delete is already 0, leaving no cheap pragma. The four largest user/project exports were never measured.
+**Risk**: Changes the core product export path and contract §18 rule 8; equivalence, import round-trip, WAL concurrency and failure cleanup must be proven RED-first. This opens no S2 work and authorizes no retest environment, cache clearing, temp-space use, threshold change, real data/config/credentials or Git lifecycle. C6 remains in_progress.
+
+## 2026-12-02 — Product-only export copy accepted (pre-S2 slice)
+
+**Decision**: Fable approach review 4000ac1f (pending in the entry above) returned conditional GO. Main implemented it in `database_export_service.py`: a fresh temp DB attaches the source `mode=ro`, pins one snapshot with the first `src.sqlite_master` read, and recreates tables → explicit indexes → same-name row copies → `sqlite_sequence` alignment → triggers/views in VACUUM order. One ASCII-case-folded registry is skipped by the planner and DENYed by the authorizer; unsupported objects fail closed with 400 `EXPORT_SCHEMA_INCOMPATIBLE`; every failure removes temp files. User/project keep prune+VACUUM on that copy. Accepted on `research/export-root-cause-progress.md`: RED 29/9, final full 3566 passed/1 skipped, coverage 91.7778% (prechange 91.7098%), module 204/208, Fable delta GO plus fix re-check GO.
+**Alternatives**: Not chosen: keeping backup→strip→VACUUM (cost scales with retained history); an IGNORE authorizer (silent NULL reads); trusting authorizer READ events alone. Probes on SQLite 3.53.1 showed the transfer copy can skip the source READ check when the destination needs no empty-table check, so the same-name invariant is enforced and asserted on traced statements. Skipping `sqlite_stat*` or exporting unsupported objects is left to the human's H1 decision.
+**Reason**: Removes the whole-DB backup and private strip that made export cost scale with history, with logical equality to the frozen legacy oracle for supported schemas and unchanged import compatibility.
+**Risk**: H1 before any merge/deploy: manual ANALYZE stats make all exports return 400; Windows UNC sources and generated-column fallback copies return a generic 500 where the old path worked; case-variant private tables are now excluded. The doc sync went beyond the literal §18 rule 8 (§16/§17/READMEs/module notes). No retest, cache clearing, temp space, S2, threshold change, real data or Git lifecycle is authorized. C6 remains in_progress.
+
+## 2026-12-02 — Human decides H1 and the retest setup
+
+**Decision**: AskUserQuestion answers (human): (1) run the single 36/36 retest in the current WSL; **if all 36 pass, the result counts as qualifying pre-S2 evidence**, which supersedes the earlier "WSL is diagnostic-only" stance for this retest, while the S2 approach still needs separate review and human confirmation; (2) per-file guest-cold reads as before, no global cache clearing; (3) Other: “完成测试后清理之前的测试数据库，每次只保留1份最近测试的数据库” — temp space is allowed, and after the retest the earlier large test-database roots are removed so only the newest run's databases remain (small private evidence is not a test database and stays); (4) H1 = keep fail-closed and document the known limitations (manual ANALYZE stats → 400; Windows UNC source and generated-column fallback → generic 500), with Windows UNC confirmed at desktop acceptance.
+**Alternatives**: Not chosen: WSL diagnostic-only, native Linux host, global WSL cache clearing (harness change + sudo), keeping every earlier test root, skipping `sqlite_stat*`, deferring H1.
+**Reason**: Same environment and cold method keep the retest comparable with the 5.120219s STOP; the human accepts WSL as the evidence class for this decision; disk use stays bounded to one retained run.
+**Risk**: One attempt only; STOP stays final and the 5s threshold is unchanged. Removing earlier roots is irreversible and happens only after the retest finishes, with targets enumerated and verified first (regular test-database roots, no links). No S2 implementation, production/8888, real data or Git lifecycle is authorized.
+
+
+## 2026-12-02 — Retest harness expects the product read floor for exports
+
+**Decision**: Preflight found that the frozen F2 harness would mark every product-only history export INVALID. It expected cold reads of `source.stat().st_size`, while the fixed export never reads private history pages. The run was not started. The test-only adaptation passes a product read floor as each M5 export's expected cold bytes:
+- `dbstat` page bytes of `sqlite_schema` plus every `exports.plan_product_copy` table, read through a closed `mode=ro`/`mmap_size=0` connection before eviction;
+- index bytes are info-only;
+- fail closed when unmeasurable;
+- the basis is recorded per export.
+It was built RED-first (6/29 → 35 passed). A real guest-cold smoke on product data plus ~6 MB of private payload gave floor 110592 B and process = device ≈ 0.3 MB, all valid. Focused suites: 144 passed / 1 skipped. Fable gave conditional GO (C1–C8), then a delta GO. The tools were re-frozen: scale `b032114f…`, measurement `14c0ef19…`.
+**Alternatives**: Not chosen:
+- run unchanged (guaranteed INVALID, wasting the single attempt);
+- count index pages (a false INVALID if SQLite takes the fallback copy);
+- drop the read-ratio check (weaker proof);
+- reuse the baseline file size (fragile with readahead).
+**Reason**: The cold method, 90% ratio, eviction and all STOP thresholds stay unchanged. Only the expected-read basis follows the human-approved export change, so the retest can answer the 5 s question.
+**Risk**: Export cold proofs now cover only the product read set (schema plus product tables, no indexes), not the whole history file; this must be disclosed when reporting (C4). An unsupported schema would end the run incomplete rather than with an export-failure STOP, which the fixed fixture schema cannot trigger. No threshold, production, S2 or Git lifecycle change.
+
+
+## 2026-12-02 — F2 retest passes 36/36; earlier test databases removed
+
+**Decision**: Accept the single guest-cold F2 retest (`guest-only-accepted`) as a PASS:
+- 36/36 operations, with no STOP, INVALID or incomplete operation;
+- max paired export increment 0.1149 s, against the previous STOP of +5.120219 s;
+- writer max hold/wait 3.4804/3.5372 s, below 5 s;
+- a valid evidence, manifest and source chain.
+
+Main and Fable parsed it independently and got identical numbers. Per the human instruction, the seven earlier test roots and the 14 attributed diagnostic outputs (158 files, 84.589 GiB) were then permanently removed, each after per-target re-verification. Only the newest run's root and outputs remain. Board: `research/f2-retest-progress.md`.
+**Alternatives**: Not chosen:
+- moving the databases to trash: it frees no space and contradicts “只保留1份”;
+- removing the 313 unattributed `/tmp/tmp*.db`: they are not provably F2 outputs;
+- any second run: one attempt only.
+**Reason**: The human accepted a full 36/36 pass in the current WSL as qualifying pre-S2 evidence. The synthetic databases are regenerable, and their results stay in private evidence.
+**Risk**:
+- Export cold proofs cover only the product read set (C4).
+- The writer margin is 1.46 s (29%). Fable's S2 input: a hard delete over about 2.9 GB of history could reach 5 s.
+- The host cache is uncontrolled, and the `/mnt/c` check is reused.
+- The removal is irreversible.
+
+S2 still needs a Fable approach review and a recorded human confirmation. No S2 implementation or Git lifecycle step is authorized.
+
+
+## 2026-12-02 — S2 started under delegation; S2a quick-capture unit accepted
+
+**Decision**: The human delegated on 2026-12-02: “后面的任务由你fable主导，需要审阅的交给opus，opus给出的意见仅作为参考”. On that basis the lead started S2 after the advisory Opus approach review (D1–D14 amended) and accepted S2a. S2a delivers:
+- `design_quick_capture_service.run_quick_project_unit`: one coherent read, then encode outside any writer, then publish, cleanup and status in one BEGIN IMMEDIATE writer;
+- the D12 reader refactor and `c6_heavy_slot`;
+- 81 focused tests.
+
+Delta-review fixes:
+- every handled failure is reduced to codes before any follow-up, so no traceback keeps a captured design alive;
+- the standalone failure record skips a moved latest, like the publish path.
+
+Final full regression: 3653 passed, 1 skipped, exit 0. Coverage 91.9621% all / 92.0742% src against the 91.7778% / 91.8900% baseline. All 22 mutation probes were caught. Board: `research/s2-plan.md` ("S2a Progress").
+**Alternatives**: Not chosen:
+- removing the `_record_lifecycle` stop branch: kept for consistent stop outcomes, now tested;
+- restructuring to release the ≤32 MiB encoded payload earlier: bounded, and the peak is unchanged;
+- guarding two theoretical double-fault relabels: they self-correct on the next unit.
+**Reason**: Opus is advisory. The lead verified each finding against the code and adopted every evidence-backed defect or test gap RED-first. Declined items are pre-existing, bounded and self-healing.
+**Risk**:
+- M4 (a hard delete over about 2.9 GB taking about 5 s) remains a human-owned decision before any non-test enablement. Nothing runs outside hermetic tests.
+- S2b (round, 300 s loop, flags, docs, measurements) has not started.
+- No commit, merge, push or deployment. Temp residue cleanup still awaits the human.

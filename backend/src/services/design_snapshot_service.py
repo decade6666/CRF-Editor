@@ -382,6 +382,25 @@ def capture_project_design(session: Session, project_id: int) -> FrozenProjectDe
         return _validated_snapshot(_read_payload(session, project_id))
 
 
+def read_project_design_payload(session: Session, project_id: int) -> dict[str, Any]:
+    """The unvalidated design payload under the caller's open transaction (C6 restore proof only).
+
+    The restore apply maps fresh IDs back to logical keys before hashing, so it needs the raw
+    graph; it never stores, returns or renders this value.
+    """
+    _verify_registry()
+    with session.no_autoflush:
+        return _read_payload(session, project_id)
+
+
+def check_design_links(payload: dict[str, Any]) -> None:
+    """Forward closure of a raw payload: every non-NULL FK points at a row of the same project (C6 restore proof).
+
+    An FK that left the project would otherwise read back as an unmapped logical key.
+    """
+    _validate_links({"project": [payload["project"]], **payload["tables"]})
+
+
 def decode_project_design(payload_json: str) -> FrozenProjectDesign:
     """Validate a stored versioned representation without any database/file access."""
     if not isinstance(payload_json, str):

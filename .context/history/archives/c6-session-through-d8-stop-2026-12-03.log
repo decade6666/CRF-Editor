@@ -1,0 +1,187 @@
+# C6 Branch Decision Log
+
+## Archive Index
+
+- `.context/history/archives/c6-session-through-wsl-2026-11-30.log`: exact original log,19905 Unicode chars; SHA256 `48fa079195b45b8b7c7a5cc777a125866bdff881e76953febeb1e033864a05e2`.
+- `.context/history/archives/c6-session-through-s1b-preview-2026-12-01.log`: exact next log,19559 chars/19608 UTF8B; SHA256 `cd4ad04ca910a9549514f0ac66fd7e0468f3f4a07e9b2638cf55da6567c6196d`.
+- `.context/history/archives/c6-session-through-s1b-delete-2026-12-01.log`: exact subsequent log including S1b-3/4 decisions and acceptance,19352 chars/19426 UTF8B; SHA256 `d57205fee56a2cfde2b0773e37c1bf2babdaf7d1820b1a6f08398c395ccba838`. Preserved byte-for-byte before this next decision would exceed20000 chars; no provenance/newline deduplication. This is decision-log preservation, not Trellis task archival, evidence removal or Git lifecycle.
+- `.context/history/archives/c6-session-through-s2a-2026-12-02.log`: exact subsequent log from the S4a-1 read-host decisions through the S2a acceptance, 18263 chars / 18491 UTF-8 bytes; SHA256 `d6f192a4ce7d5c100d78cbe4720db7136a990d2af06ad0044181ae2f89f6222b`. Preserved byte-for-byte before the S2b decision would push the log past 20000 chars; no deduplication. This preserves the decision log; it is not Trellis task archival, evidence removal or a Git lifecycle step.
+
+## 2026-12-02 — S2b round, loop and flags accepted; S2 complete
+
+**Decision**: Under the same 2026-12-02 delegation the lead accepted S2b, which completes S2. S2b delivers:
+- `design_quick_round_service.run_quick_round`: one uncached policy load per round (M1), keyset project pages, per-unit isolation with codes-only logs, and one best-effort `key='round'` row;
+- the round rule: stop is honored before every page and unit, and a round is `completed` only if no stop arrived before it finished, even during its last unit. Delta review #1 replaced the first per-unit `stopped` check with this rule, which leaves the accepted S2a unit unchanged;
+- the 300 s slot loop: each round runs on an executor-thread Future rather than a Task, so a forced-exit `asyncio.run` teardown cannot cancel it, and any cancel sets stop and drains the in-flight phase. Delta review #2 corrected the M2 premise: on a forced exit the lifespan `finally` still runs `stop_background_jobs`, but the teardown cancelled the `to_thread` Task, so later cleanup ran before the round finished;
+- `stop_background_jobs` sets stop before any cancel; the live `automatic` flags come from the task; `conftest.py` forces `CRF_DISABLE_BACKGROUND_JOBS=1`;
+- cleanup faults count as failed units, once per unit (delta review #4 and the re-check row);
+- docs and contract: README zh/en, module docs, `.claude/index.json`, the "C6 S2 Automatic Quick History" contract subsection and spec pointers.
+
+Final full regression: 3709 passed, 6 skipped, exit 0, in 681.76 s. Coverage 92.1171% all / 92.2303% src against S2a's 91.9621% / 92.0742%. Mutation probes were all caught: 16/16, then 23/23, then the round-3 tally probe. E5 measurements are recorded; the drain behind a held writer took 10.017 s, within `TimeoutStopSec=30`. The Opus re-check found no regression and one optional LOW test gap. Its new test row fails under the surviving mutant, and a focused run gave 175 passed. Board: `research/s2-plan.md` ("S2b Progress").
+**Alternatives**: Not chosen:
+- a unit-level `stopped` flag as the round rule: it misses a stop that only suppressed the last unit's record;
+- a docs-only fix for the forced-exit drain: the RED teardown test showed later lifespan cleanup running before the round finished;
+- a loop-owned thread-safe running flag instead of reading `Task.done()`: the read is benign in CPython;
+- rerunning the full regression after the one-row test addition: the source is unchanged and the row tests an already-covered line.
+**Reason**: Opus is advisory. The lead verified each finding against the code. Defects were fixed RED-first, and the test gap was closed with a mutant shown to survive before the new row and fail after it. Declined items are benign or already covered.
+**Risk**:
+- M4 (a hard delete over about 2.9 GB taking about 5 s; the loop is default-on outside tests) remains a human-owned decision before any non-test enablement. Nothing has run outside hermetic tests.
+- Not verified: a real uvicorn process with real signals (the reviewer emulated it on asyncio and uvloop), the Windows desktop, and Python >=3.12 executor shutdown. The desktop tray quit (`os._exit(0)`) has no drain; only SQLite atomicity protects it.
+- Pre-existing and unchanged: `stop_background_jobs` stops at an earlier task's non-cancel exception, which is unreachable in practice.
+- S3a has not started; it begins with an approach review. No commit, merge, push or deployment. Temp residue cleanup still awaits the human.
+
+## 2026-12-03 — S3a-1 restore-plan module accepted
+
+**Decision**: Under the same 2026-12-02 delegation the lead accepted S3a-1. It delivers:
+- `backend/src/services/design_restore_plan.py`, a pure module with no route and no writes;
+- its 116 tests;
+- `design_trigger_statements()`, extracted in `design_revision_service.py`.
+
+Decisions taken during the slice:
+- The live-schema inventory fails closed with 500 `RESTORE_SCHEMA_UNSUPPORTED` unless all of these hold:
+  - the registry columns are exact, with none hidden;
+  - `id` alone is an INTEGER rowid alias (any pk-origin index refuses);
+  - uniques are non-partial, scoped and parkable;
+  - the FKs equal the registry;
+  - the triggers on the ten tables plus `project_design_state`, matched by lower-cased table name, are byte-equal to the 30 revision statements;
+  - the TEMP schema is empty;
+  - the DDL replays in a bare connection.
+- Shadow and parking-probe inserts use `INSERT OR ABORT`.
+- The digest binds the trigger SQL and the per-scope parking choices.
+- Refusals are fixed text without table, column or value detail (D6 amended).
+- An infeasible ID space refuses at preview with 422 (L7 amended).
+
+Final full regression: 3826 passed, 6 skipped, exit 0, in 571.94 s. Coverage 92.3137% all / 92.4271% src against S2b's 92.1171% / 92.2303%. Board: `research/s3a-plan.md` ("S3a-1 Progress").
+**Alternatives**: Not chosen:
+- a detailed refusal naming table and constraint columns: it gives an administrator nothing to act on for a stored target and adds a leak surface. An additive hint can come later;
+- reporting ID space as an advisory: IDs only grow, so an infeasible plan can never apply;
+- refusing table-level conflict clauses outright: `OR ABORT` already neutralizes them in the shadow, and S3b inherits the same rule;
+- probing every DEFAULT expression (LOW-2): the app registers no SQLite functions, and the case still fails closed, only with 422 instead of 500;
+- allowing triggers by name prefix: it let rogue or drifted bodies through with an unchanged digest.
+**Reason**: Opus is advisory. The lead verified each finding against the code and the reviewer's probes. Fixes were written RED-first, and five mutation rounds prove each new guard has a test that fails without it. Some first-pass branch tests were coverage additions rather than RED-first; mutation rounds 1–2 cover them.
+**Risk**:
+- The final small delta (the LOW-1, LOW-4 and LOW-5 fixes) was self-reviewed and mutation-verified, not independently re-reviewed.
+- A round-5 harness bug (eager trigger-name evaluation) produced 3 false replica failures. The harness was fixed, and the evidence file records the rerun.
+- Not verified:
+  - file-backed WAL, and the 32 MiB / 50,000-row maximum;
+  - real legacy databases, SQLite below 3.45.1, and Windows;
+  - planner reads running concurrently with `init_db`;
+  - performance after the fixes (the D14 measurement belongs to S3a-2).
+- Handoffs:
+  - S3b must use `OR ABORT` on all apply DML (LOW-3) and owns O-1 and O-8;
+  - S3a-2 owns L-4c, O-3, O-4, O-6, and D14 with O-5.
+- M4 stays with the human. No commit, merge, push or deployment. Temp residue cleanup still awaits the human.
+
+## 2026-12-03 — S3a-2 restore preview accepted; S3a complete
+
+**Decision**: Under the same 2026-12-02 delegation the lead accepted S3a-2, which completes S3a. It delivers the current-admin restore-preview POST (`design_restore_preview_service.py`, `schemas/design_quick_restore.py`, and the route and scope in `routers/design_baselines.py`), the planner's O-3 guard and O-6 mapping, and the shared `is_sqlite_busy`:
+- one read `BEGIN` derives every input, and the pure C3 diff runs with no transaction open;
+- a short `BEGIN IMMEDIATE` reauthorizes, rechecks owner, target, revision and proposal set, supersedes the actor's live review, caps live reviews at 100, sweeps at most 100 expired reviews earliest first, and pins one 10-minute review;
+- the token is returned once, after a confirmed COMMIT, and stored only as its SHA-256.
+
+Final full regression: 3896 passed, 10 skipped, exit 0, in 588.47 s. Coverage 92.4440% all / 92.5573% src against S3a-1's 92.3137% / 92.4271%. Board: `research/s3a-plan.md` ("S3a-2 Progress").
+**Alternatives**: Not chosen:
+- running the preview through `archive_scope`: its POST would hold `BEGIN IMMEDIATE` while C3 compares up to 50,000 rows;
+- converting busy inside the shared `archive_scope`: that remains a separate C2 scope decision;
+- truncating the diff or the proposal set: the design refuses with 413 instead;
+- an early review-cap check, a public C3 limit error and a descriptor type guard (O1, O3, O4): a rare case, a deliberate reuse and an impossible state.
+**Reason**: Opus is advisory. The lead verified every finding against the code and the reviewer's probes. Test gaps were proven by mutants that survived first (rounds 1, 4 and 5). The final complete round kills every mutant except one recorded equivalent, and round 5 kills every mutant of the re-check fixes.
+**Risk**:
+- Open human decision before S3b planning: more than 5000 retirable Agent proposals lock a project out of restore. No product path retires an expired proposal, and rows vanish only as FK side effects. A read_write credential can add 60 a minute in production.
+- The last re-check delta (three LOW fixes) was mutation-verified, not independently re-reviewed.
+- Not verified: real or legacy databases, SQLite below 3.45.1, Windows and multi-process deployment; D14 is one synthetic run.
+- Handoffs to S3b:
+  - receipts for replay and lookup, the target origin from the pinned target, the same live predicate and busy at the apply writer;
+  - from S3a-1: O-1, O-8, `OR ABORT`, the ID-space recheck, the pointer refusal and the post-insert map check;
+  - the 5000-proposal measurement.
+- M4 stays with the human. No commit, merge, push or deployment. Temp residue cleanup still awaits the human.
+
+## 2026-12-03 — Human chooses audited retirement of long-expired proposals
+
+**Decision**: Asked through AskUserQuestion after the S3a-2 acceptance, the human chose 恢复前分批作废过期提案（推荐） for the >5000 retirable-proposal lockout. An administrator-only, bounded, audited step will reject long-expired proposals before restore. Rows stay, so `request_id` replay is unaffected. S3b planning designs the step.
+**Alternatives**: Not chosen:
+- a higher cap: it only postpones the lockout, because agents can refill the set;
+- accepting the limitation: an owner-issued read_write credential could then block restore for good.
+**Reason**: It removes the lockout without deleting rows. It keeps the PRD rule that old content cannot revive proposals, and the restore still retires its full reviewed set.
+**Risk**:
+- The step adds an administrator control and a new §16 audit reason to S3b's scope.
+- `design.md:58` ("never … retire a subset") must be amended to bind only the restore itself.
+- "Long-expired" must tolerate the Agent module's local naive `datetime.now()` expiry clock, so it needs a margin.
+
+## 2026-12-03 — S3b approach review dispositions; S3b-1 GO
+
+**Decision**: The Opus approach review (advisory) returned GO-with-changes for S3b-1 and no BLOCKER. Its addendum raised part of MEDIUM-1 to HIGH-3. After verifying every anchor, the lead adopted all findings (`research/s3b-plan.md`, "S3b Approach Review — Dispositions") and amended D1 in place:
+- retirement takes the shared `project_history_access` lease and no heavy slot, because `design.md:42` reserves the exclusive lease for apply and explicit deletion;
+- the cutoff is the Agent module's local `expires_at` clock minus a 2 h margin, compared through typed Core columns (probe J: a raw bind missed the equal boundary);
+- `updated_at` is set explicitly, and a no-op writes nothing;
+- the response is `{retired, remaining, proposal_count}`, capped at 5001;
+- the step has one coded 500 `PROPOSAL_RETIREMENT_FAILED`, resolved by calling again.
+
+S3b-2 changes:
+- the receipt replay check runs before target resolution and the proposal count (HIGH-3);
+- the apply read phase gets its order;
+- `RESTORE_OUTCOME_UNKNOWN` covers a COMMIT exception;
+- inbound-reference checks are set-based;
+- D8 is rewritten: init_db shapes a–e, with and without five child-column indexes, and a lean in-lock recapture.
+
+Naming follows `design.md:52` (`/restores`), and the list is ordered by receipt id descending.
+**Alternatives**: Not chosen:
+- the exclusive removal lease for retirement: it would refuse during every capture unit, preview or read, without protecting anything the apply writer's recheck does not already catch;
+- a 24 h margin: rejection is terminal, so the margin only has to exceed clock corrections, and 24 h would keep a flooded project unrestorable for a day;
+- deferring the recapture proof (a draft D8 option): it contradicts `design.md:76`;
+- a non-BINARY collation guard now: column collations need DDL parsing, and the existing checks already fail closed.
+**Reason**: Opus is advisory; every finding was checked against the code first. HIGH-3 is a correctness defect. After a target deletion or a proposal flood, a replay of a committed restore would be told "not applied".
+**Risk**:
+- The reviewer estimates a STOP without performance indexes. Adding them is a schema migration that changes the restore contract digest, so it returns to the human with measured numbers.
+- What owners and agents see for a retired proposal ("该提案已被处理", "提案已被属主驳回") is disclosed, not changed.
+
+## 2026-12-03 — S3b-1 expired-proposal retirement accepted
+
+**Decision**: Under the same delegation and the human's 2026-12-03 choice, the lead accepted S3b-1 (`research/s3b-plan.md`, "S3b-1 Progress"; contract §18 "C6 S3b-1 Expired-Proposal Retirement"). It delivers `POST /api/admin/projects/{project_id}/quick-history/proposal-retirement` (`design_proposal_retirement_service.py`, two closed DTOs, `CONTROL_REFUSALS` and the shared `control_scope`):
+- the shared lease, then one `BEGIN IMMEDIATE` that reauthorizes;
+- at most 5000 long-expired proposals of the restore set rejected, oldest id first, by one guarded UPDATE with one audit row each; `retired` is at most 5000, and both counts are read through `LIMIT 5001` before the one COMMIT;
+- a no-op issues no DML and no COMMIT; busy is 409 `BASELINE_BUSY`; every other failure, a non-busy writer start included, is the coded 500 `PROPOSAL_RETIREMENT_FAILED` (D1's draft "generic 500" reconciled).
+
+Final full regression (r3): 3937 passed, 11 skipped, exit 0, in 628.99 s. Coverage 92.4885% all / 92.6018% src against S3a-2's 92.4440% / 92.5573%. Opt-in F2 timing: 0.136 s writer hold and 0.111 s competing wait, no STOP.
+**Alternatives**: Not chosen:
+- extending the shared `_sql` helper with COMMIT events, as the reviewer suggested: a local wrapper leaves the other suites' helper unchanged;
+- a tolerance window for `updated_at`: the test brackets the stored text between two SQL `CURRENT_TIMESTAMP` reads, which needs no tolerance;
+- keeping the old rule-6 wording: the S3a writer rechecks an in-flight preview's id tuple, and only S3b apply can check a pinned review's digest.
+**Reason**: Opus is advisory. The lead verified each finding against the code and proved each test gap with a mutant that survived first (r0 `guard_removed`; five review-derived mutants in r2). The complete final round catches 46 of 47 mutants; the survivor `updated_at_omitted` is equivalent, because `onupdate=func.now()` renders the same `CURRENT_TIMESTAMP`.
+**Risk**:
+- The last delta (test tightening and doc wording) was mutation- and regression-verified, not independently re-reviewed.
+- Not verified: real or legacy databases, SQLite below 3.45.1, Windows and multi-process deployment; the timing is one synthetic run.
+- Next: the D8 micro-spike (init_db shapes with and without the five child-column indexes). A STOP, or choosing the indexes (a schema migration that changes the restore contract digest), returns to the human.
+- M4 stays with the human. No commit, merge, push or deployment. Temp residue (`/tmp/crf-c6-s3b1-*`, `/tmp/crf-c6-s2a-full-*-s3b1-*`, `/tmp/crf-c6-s3b-review/`) awaits the human's cleanup decision.
+
+## 2026-12-03 — D8 micro-spike: STOP on reachable shapes
+
+**Decision**: Per the D8 rule, the lead returns the measured trade-off to the human and applies nothing (`research/s3b-plan.md`, "D8 Results").
+- r2 is decisive: a throwaway backend copy, cold cache, with the full required in-lock work.
+- r1 is an upper bound only: its shapes exceed the C3 preview caps, which the reviewer reported as HIGH-1 and the lead verified.
+- Holds, as plain / five indexes / indexes plus transaction-scoped design-trigger suspension:
+  - c2 (hot codelist renumbered, 0 C3 items): 79.99 / 74.98 / 2.13 s;
+  - d2: 19.51 / 3.42 / 2.53 s;
+  - a2: 43.09 / 2.56 / 2.51 s;
+  - b2: 5.14 / 2.31 / 2.10 s;
+  - heavy shapes: at most 4.15 s indexed and 3.14 s suspended.
+
+**Alternatives**: Three options go to the human; none are chosen by the lead:
+- keep the triggers installed and add a preview cost guard;
+- keep the triggers and accept long holds;
+- re-derive S/T/O literally under the lock, which projects 5.5–6.5 s on the heavy and indexed-d2 shapes.
+
+**Reason**:
+- c2's cost is the bilinear codelist_option trigger fan-out (384M walk-rows), which the indexes do not remove.
+- a2's plain cost is the unindexed `agent_operation.definition_id` child scan (40.47 s, versus 0.03 s with the index), which suspension does not remove.
+- Both measures are therefore needed to keep every reachable shape under 5 s.
+- Suspension contradicts `design.md:62`.
+- The indexes are a schema migration that changes the contract digest.
+- Reusing the hash-bound plan departs from the literal `design.md:67`.
+- All three are human decisions.
+
+**Risk**:
+- Single synthetic WSL run; production hardware, legacy databases and multi-process deployment are not measured.
+- The reuse argument is static: `build_restore_plan` reads only the inventory and `max(id)`, and the bound `current_hash` covers physical ids. It awaits the r2 advisory check.
+- Pre-existing, reported only: a bulk reorder of a hot dictionary's options pays the same fan-out in normal editing.
+- `/tmp/crf-c6-d8-spike/` awaits the human's cleanup decision.

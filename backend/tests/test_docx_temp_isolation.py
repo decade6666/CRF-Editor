@@ -455,6 +455,8 @@ def test_should_start_docx_temp_sweep_only_when_background_jobs_enabled(monkeypa
     monkeypatch.delenv("CRF_DISABLE_BACKGROUND_JOBS", raising=False)
     monkeypatch.setattr(bj, "_run_docx_temp_sweep_once_sync", lambda: 0)
     monkeypatch.setattr(bj, "_run_cleanup_once_sync", lambda: {"purged_count": 0})
+    # 同一开关也会启动快速历史循环；打桩真实轮次，避免它在会话测试库上运行。
+    monkeypatch.setattr(bj, "_run_quick_round_sync", lambda _stop: None)
 
     class _P:
         interval_minutes = 60

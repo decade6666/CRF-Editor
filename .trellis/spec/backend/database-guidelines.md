@@ -647,3 +647,102 @@ conn.execute(
 ```
 
 Also prefer using the UPDATE's `result.rowcount` for affected-row logging instead of running a separate `SELECT COUNT(*)` with the same predicate — eliminates the duplicate query and the small race window between count and update.
+
+## Scenario: C6 S1a Private Quick-History Storage
+
+### 1. Scope / Trigger
+
+S1a adds online-only schema and a bounded codec, not a snapshot producer, policy/job, reader API or restoration engine. Keep C2 formal-pair models/guards and its canonical schema1 serializer unchanged. No dependency, runtime configuration or file-storage change is implied. Lifecycle/retention/apply behavior belongs to the later C6 slices (cross-stack §18 C6 S2, S3a and S3b-2b), not to this storage layer; functional tests do not establish its F2 performance gate.
+
+### 2. Signatures (Python / DB)
+
+- `initialize_design_quick_history(engine: Engine) -> None`, called only by online `database.init_db()` after canonical migrations and the design/formal initializers. `Base.metadata.create_all()` alone does not install guards. Do not initialize imported/template/render databases.
+- `encode_quick_design(design: FrozenProjectDesign) -> EncodedQuickDesign`; `decode_quick_design(record: EncodedQuickDesign) -> FrozenProjectDesign`; `restorable_design_hash(design: FrozenProjectDesign) -> str` in `design_quick_codec.py`.
+- `insert_quick_snapshot(session, project_id, encoded, origin, *, source_revision, creator_user_id=None, creator_name='system', label='自动快照', remark='', created_at=None) -> QuickSnapshotIdentity`; `delete_quick_snapshots(session, project_id, ids) -> QuickDeletionResult(rows,stored_bytes)`; `take_deletion_batch(rows_in_seq_order: Iterable[QuickDeletionCandidate]) -> tuple[QuickDeletionCandidate,...]` in `design_quick_storage_service.py`. These are policy-free caller-transaction components, not public authorization or a producer. `encoded` must already be prepared/semantically validated by the codec for the target project outside the writer; insertion rechecks bounded stored integrity, not a full graph decode or current-design recheck.
+- `design_quick_snapshot`: opaque lower-hex32 primary key, project CASCADE, unique `(project_id,capture_seq)` and `(project_id,id)`, immutable payload/provenance/codec/hash columns. Closed `data_only`, `scheduled|restore_protection`, `live_history` values. The BLOB is ORM-deferred and no Project relationship points into private history; final purge must use DB CASCADE rather than materialize retained payloads.
+- `design_quick_review`: project CASCADE plus `(project_id,target_id)` CASCADE to the snapshot; immutable binding columns, only `consumed_at` may move once from NULL to a value.
+- `design_restore_request`: project CASCADE, unique `(project_id,actor_user_id,request_id)`, immutable committed-success receipt, never a durable pending row. Target/protection references are scalar identities, not payload FKs; replay identity survives payload deletion.
+- `design_quick_status`: unique project row keyed `project:<id>`, or one project-NULL `round` row. Persist deletion-independent `last_capture_seq`; project capture/cleanup results and global round result have separate nullable closed-code columns. Actor provenance is scalar, never an administrator-user FK.
+
+### 3. Contracts
+
+- `quick-zlib-v1` wraps exact canonical C2 UTF-8 JSON. Compressed and expanded sizes each have a32MiB bound, JSON containers depth64 and the unchanged cumulative C2 row cap50000. Store distinct SHA-256 values for compressed bytes, canonical content and version1 restorable projection; the latter omits **only** Project `order_index` and `asset_references`, not graph values or row identity. No Word/Logo/attachment bytes or file I/O.
+- Decode verifies metadata, stored length/hash, bounded zlib stream/EOF/no suffix, expanded length/hash, depth and strict UTF-8 before semantic C2 decoding. Require exact canonical bytes and restorable hash; never repair, fall back or rewrite corrupt history. Error messages contain no payload.
+- The caller's physical writer must select the persistent project highwater and insert `capture_seq=last_capture_seq+1`; create a missing status row at0 without replacement. BEFORE INSERT rejects duplicate snapshot identity and any other sequence; AFTER INSERT advances highwater inside the same transaction. No helper commit or deletion-based sequence reset. Snapshot deletion does not reclaim numbers; status decrease/rebind/replacement and deletion while its Project exists are rejected.
+- Snapshot/receipt UPDATE always aborts, including no-op SQL. BEFORE INSERT also rejects replacement of existing immutable/review identity. Review binding cannot change, and consumed reviews cannot revive. Review instants must be naive UTC values bound through SQLAlchemy DateTime, never recycle-bin local time or preformatted ISO `T` strings; the DB pin compares against UTC `CURRENT_TIMESTAMP`. A live Project's unexpired/unconsumed review pins its target against separate payload deletion. Project CASCADE is permitted after its parent disappears, including pinned reviews/committed receipts/status; existing history leases still protect both actual final-purge callers.
+- `take_deletion_batch` consumes the supplied ascending-sequence eligible prefix until the next row would exceed500 rows or64MiB stored; it never skips a large row. `delete_quick_snapshots` reselects exact project-scoped IDs and stored-byte totals in the caller's physical transaction, rejects a missing/foreign member or either budget before DML, and deletes in one statement. It neither chooses eligibility/latest/lifecycle policy nor commits, starts a writer, retries or autoflushes unrelated ORM work. An empty request is a write-free no-op; SQLite pin guards still apply to nonempty deletes. These limits are **per helper call**: an S2 transaction must issue at most one delete or enforce cumulative500-row/64MiB accounting across calls. S2/S3 and measurements must enter with `begin_snapshot(write=True)`; accepting a pre-existing deferred transaction is not IMMEDIATE admission. S3 protection inserts must explicitly supply actor/label instead of scheduled defaults. Sequence exhaustion fails413, never wraps.
+- Receipt UTF-8 bytes≤4096, proposal counts0..5000; immutable target/protection identity persists even when both payloads are gone. No public restore authorization is supplied by these storage rows.
+- Add the four original C6 tables and the H1 singleton below to the existing `HISTORY_PRIVATE_TABLES`, review before snapshot; never classify them as Agent tables. All three existing product exports exclude them and their attached guards through the product-only copy (cross-stack §18 rule 8) before pruning/VACUUM. Import/merge/clone ignore them; faithful SQLite backup retains exact rows and guards. Recycling retains state; final Project purge cascades only its live DB rows, preserving other projects/global status/sealed sets. Private writes do not advance browser design revision or Agent fingerprints.
+
+### 4. Validation & Error Matrix
+
+| Condition | Result |
+|---|---|
+| Unsupported codec/schema/restorable version | `SnapshotError`, `SNAPSHOT_SCHEMA_UNSUPPORTED`,409 |
+| Stored/expanded/depth/row bound exceeded | `SnapshotError`, `SNAPSHOT_LIMIT_EXCEEDED`,413 |
+| Corrupt hashes/length/stream/UTF-8/noncanonical or invalid schema | `SnapshotError`, `SNAPSHOT_INVALID`,422; no repair |
+| Immutable UPDATE, duplicate replacement, reused sequence, highwater reset or pinned payload DELETE | SQLite `RAISE(ABORT,...)` / `IntegrityError`; caller rollback, no partial publication |
+| Final Project purge commit fails | Existing caller rolls back project and all private rows; no pre-commit file cleanup |
+
+### 5. Good / Base / Bad Cases
+
+Good: insert scheduled1 and protection2 in one writer, explicitly remove payloads, then allocate3 from retained status. Base: mutable progress records `capture_status='checked'` and `cleanup_status='cleanup_suspended'` independently without changing the counter. Bad: use max(remaining payloads)+1, replace a committed receipt, reset status, export private history or infer a restore happened from synthetic bookkeeping.
+
+### 6. Tests Required
+
+`test_design_quick_codec.py` checks complete canonical roundtrip/projection and corruption/resource failures; `test_design_quick_models.py` checks schema/scoped outcomes and enumerates all hermetic inbound FKs to the nine design-child tables (only documented `agent_operation.definition_id` may remain). `test_design_quick_guards.py` checks every immutable column, insertion/replacement/highwater/rollback/pin behavior and unchanged browser revision/Agent fingerprint. `test_design_quick_exchange.py` asserts all three exported copies have no private tables/guards/marker bytes and leave source unchanged, while faithful images/import/merge/clone respect their opposite boundaries. `test_design_quick_purge.py` drives both real final-purge callers with commit failure/lease/recycle/isolation checks. Preserve original C2/Agent assertions. `test_design_quick_storage.py` checks caller rollback/no autoflush, fresh highwater despite cached ORM metadata, bounded exact-set delete/foreign-member refusal, pin rollback and500-row/64MiB oldest-prefix boundaries. `test_design_quick_scale.py` is explicitly gated by `CRF_C6_F2_SCALE=1` in existing pytest, with no runner/config/CI change. Its WSL2 component evidence is separate from S2/job/apply timing. Both baseline and retained-history observations must pass actual≤100ms sampling and observer-error checks; fixed sampling deadlines must not be postponed by continuous phase commands. A SQLite trace handshake must establish that the real competing UPDATE has begun while the measured writer still owns its lock, before the measured operation proceeds; starting a thread alone is not that proof. `test_design_quick_measurement.py` covers that starvation/probe-readiness regression, both observation gates and exact risk-stop boundaries in the normal suite, without timing/scale claims. Large temporary evidence remains outside pytest cleanup until removal is authorized. Comparable full coverage and independent review are required; no automatic S2 authorization.
+
+### 7. Wrong vs Correct
+
+Wrong: `INSERT OR REPLACE` resets status/receipt identity; use `MAX(capture_seq)` after deletion; widen the C2 formal pair or attach ordinary design invalidation triggers to quick tables.
+
+Correct: retain independent private models and persistent highwater, allocate from it in the caller transaction, rely on guarded insert+advance atomically, and keep them out of product exports through the fixed history inventory in the exclusion registry. A faithful backup is not a product export, and schema/codec support is not an enabled five-minute backup or restore feature.
+
+S1b consumes this storage through protected metadata/design reads and a pure cleanup preview; S1b-3 saves file-only policy, while S1b-4 explicitly deletes one quick payload under exclusive current-admin admission/pin checks, retaining highwater/receipts and avoiding decode/file work. S1b's original progress/highwater guards, public exchange boundary and C11 algorithm/API stay unchanged; H1's added usage projections/delta guards are specified below. C11 estimates exclude all C6 private state. The authoritative API/defaults/capability/publication/deletion/error/test contract is [cross-stack §18, C6 S1b extension](../guides/cross-stack-contracts.md#c6-s1b-read-extension); do not duplicate it here. No producer, automatic cleanup or restore follows from these controls; the separate S2 producer/cleanup round is owned by [C6 S2](../guides/cross-stack-contracts.md#c6-s2-automatic-quick-history), and restore by [C6 S3b-2b](../guides/cross-stack-contracts.md#c6-s3b-2b-restore-apply).
+
+## Scenario: C6 H1 Private Usage Accounting
+
+### 1. Scope / Trigger
+
+H1 extends the existing online quick-history initializer, without a new endpoint, configuration setting, producer or quota decision. H1 cannot deploy independently. H2 (separately approved and implemented, `design_quick_safety_service.py`) adds the strict positive paired-budget API, in-writer stored-byte/physical-reserve admission, NULL/broken pause of new captures/automatic retention/new restores, replay-first restore admission, schema-compatible pause reporting and truthful cleanup preview; it still cannot deploy independently. The H2 executable contract lives under cross-stack §18 (C6 H1/H2 boundary); this file keeps only the storage/accounting body. No H3 purge threshold, pre-cleanup UI or H4 scheduling is implied.
+
+### 2. Signatures (Python / DB)
+
+- Keep `initialize_design_quick_history(engine: Engine) -> None`, called from online `init_db` after canonical migrations, design state and formal guards. It now owns physical `BEGIN IMMEDIATE`, one publication/audit transaction and one commit. Do not call it for an external product/import/template DB.
+- `DesignQuickSafetyState` / `design_quick_safety_state`: singleton integer `id=1`, immutable integer `accounting_version=1`, nullable paired `scheduled_limit_bytes` / `protection_limit_bytes`, and `scheduled_stored_bytes`, `protection_stored_bytes`, `scheduled_snapshot_count`, `protection_snapshot_count`. Non-NULL limits are stored integer1..9007199254740991; usages/counts are stored integer0..9007199254740991. No Project/User FK. H1 initializes both limits NULL and exposes no setter.
+- The same four usage/count columns extend `design_quick_status`, integer/NOT NULL/default0 with explicit typeof/range CHECKs. The `round` row keeps all four zero; project rows hold exact origin totals. Preserve the existing key/project/highwater/status contract.
+- Guards use the existing history prefix plus `quick_safety_`; include the singleton in `HISTORY_PRIVATE_TABLES`. Existing storage helper/public signatures remain unchanged.
+
+### 3. Contracts
+
+- First supported bootstrap reads only snapshot project/origin/stored-byte/count/sequence metadata, never BLOBs or codecs. Count retained recycled/unowned/latest/pinned/protection data. Preserve greater highwater/progress; supported first bootstrap may create a missing projection at the metadata maximum, never reconstruct installed sequence authority after damage.
+- Validate complete existing projection column definitions, not merely names/zero values: INTEGER, NOT NULL, zero default and each known integer/range CHECK. Singleton DDL and exact H1 guard definitions are version checked. Reentry audits global/project/round counters and paired limits against immutable metadata; any mismatch/unknown installed state refuses startup, not implicit repair.
+- One physical writer publishes column/backfill/version/guards atomically; failure rolls back that H1 transaction. Earlier `Base.metadata.create_all` may already have created an empty table and prior canonical startup migrations are outside this rollback promise. H1 does not add design-trigger suspension; the legacy init_db canonical-upgrade path is separate.
+- Snapshot BEFORE checks require the installed singleton and an ordinary live project's projection. AFTER INSERT/DELETE updates global and per-project counters inside the caller transaction. Underflow/overflow aborts the mutation; project purge always decrements the global singleton even if sibling status cascaded first. No payload materialization, file work, caller commit/retry, sequence/receipt reset or normal design/fingerprint change.
+- Audited initial state plus supported immutable-row delta guards preserve totals; no full-history SUM per capture/apply/delete or every project-round. Startup does perform a metadata reconciliation scan. Do not claim detection of arbitrary concurrent out-of-band SQLite/catalogue tampering or production-scale startup timing.
+- Product full/user/project exports remove all five quick tables/guards from the copy; imports/merge/clone preserve target accounting/limits rather than copying source state. Faithful SQLite images retain exact rows/guards. Final project purge retains the global singleton and other projects. H1 accounting alone is not quota admission or physical-space protection.
+
+### 4. Validation & Error Matrix
+
+| State | Outcome |
+| --- | --- |
+| Supported empty/legacy bootstrap | Exact counters/version/guards, both limits NULL; no capture invoked by initialization |
+| Valid supported reentry | Audit without reset/backfill/reconfiguration |
+| Partial columns, unsupported type/nullability/default/CHECK, drift/unknown version/DDL/guard or missing installed state | Fixed internal `RuntimeError` containing `quick history accounting`; startup refuses, no implicit repair |
+| Missing ledger during snapshot INSERT/DELETE/project cascade | SQLite refusal and caller rollback; do not delete to force repair |
+| Duplicate/replacement/deletion/version change of singleton, invalid counter or overflow | SQLite constraint/guard refusal; no partial snapshot/highwater/counter publication |
+| Budget columns NULL or below usage in H1 | Counters only; no quota enforcement or pause claim; H2 must supply the approved UX/admission contract |
+
+Storage type constraints do not validate original JSON input types after SQLite affinity conversion; H2's closed strict DTO must do that. H1 introduces no new public error code; preserve existing API boundaries and their rollback behavior.
+
+### 5. Good / Base / Bad Cases
+
+Good: keep a larger highwater while backfilling all origin/lifecycle totals, mutate snapshots and roll back both deltas with the caller, purge one project while retaining global/other state. Base: initialize zero totals and NULL limits without running a job. Bad: accept four REAL/default1/unconstrained columns simply because the status table is empty; treat an installed missing ledger as first boot; deploy H1 believing NULL budgets pause capture.
+
+### 6. Tests Required
+
+`tests/test_design_quick_safety.py` uses a genuine pre-H1 file/WAL status schema and covers empty/populated backfill/reentry, lifecycle/origin counts, all bounds, physical-writer failure injection/DDL rollback, missing/partial/unsupported installed definitions, drift/limit corruption, INSERT/DELETE/project-cascade rollback, highwater and no payload/revision effects. `test_design_quick_models.py` includes five tables with no FK on the singleton; `test_design_quick_exchange.py` includes exact singleton images and target-limit preservation; delete-API tests retain old design/progress/highwater assertions while separately proving new global/project deltas. Re-run affected capture/retention/purge/restore/C2/Agent/RWG tests and comparable full backend coverage, actual-diff/security review. Old pre-H133+3 synthetic baseline samples do not measure new trigger/audit overhead, choose H3 capacity or waive unchanged five-second gates.
+
+### 7. Wrong vs Correct
+
+Wrong: clear/rebuild installed state after a mismatch, compare `SELECT *` status before/after a deletion expecting new counters unchanged, or expose NULL budgets as a completed safety pause. Correct: refuse damaged installation; preserve original invariants and assert counter deltas separately; keep the non-deployable H1/H2 boundary until the remaining C6 gates are met.

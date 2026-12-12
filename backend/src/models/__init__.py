@@ -13,6 +13,13 @@ from .codelist import CodeList, CodeListOption
 
 from .agent_access import AgentAuditEvent, AgentCredential, AgentOperation
 from .design_baseline import DesignBaseline, DesignBaselineArtifact, DesignBaselineCapture
+from .design_quick import (
+    DesignQuickReview,
+    DesignQuickSafetyState,
+    DesignQuickSnapshot,
+    DesignQuickStatus,
+    DesignRestoreRequest,
+)
 
 from .field import Field
 
@@ -44,6 +51,11 @@ __all__ = [
     "DesignBaseline",
     "DesignBaselineArtifact",
     "DesignBaselineCapture",
+    "DesignQuickReview",
+    "DesignQuickSafetyState",
+    "DesignQuickSnapshot",
+    "DesignQuickStatus",
+    "DesignRestoreRequest",
     "Field",
     "FieldDefinition",
     "Form",

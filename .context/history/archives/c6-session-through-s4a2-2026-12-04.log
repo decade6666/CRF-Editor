@@ -1,0 +1,203 @@
+# C6 Branch Decision Log
+
+## Archive Index
+
+- `.context/history/archives/c6-session-through-wsl-2026-11-30.log`: exact original log,19905 Unicode chars; SHA256 `48fa079195b45b8b7c7a5cc777a125866bdff881e76953febeb1e033864a05e2`.
+- `.context/history/archives/c6-session-through-s1b-preview-2026-12-01.log`: exact next log,19559 chars/19608 UTF8B; SHA256 `cd4ad04ca910a9549514f0ac66fd7e0468f3f4a07e9b2638cf55da6567c6196d`.
+- `.context/history/archives/c6-session-through-s1b-delete-2026-12-01.log`: exact subsequent log including S1b-3/4 decisions and acceptance,19352 chars/19426 UTF8B; SHA256 `d57205fee56a2cfde2b0773e37c1bf2babdaf7d1820b1a6f08398c395ccba838`. Preserved byte-for-byte before this next decision would exceed20000 chars; no provenance/newline deduplication. This is decision-log preservation, not Trellis task archival, evidence removal or Git lifecycle.
+- `.context/history/archives/c6-session-through-s2a-2026-12-02.log`: exact subsequent log from the S4a-1 read-host decisions through the S2a acceptance, 18263 chars / 18491 UTF-8 bytes; SHA256 `d6f192a4ce7d5c100d78cbe4720db7136a990d2af06ad0044181ae2f89f6222b`. Preserved byte-for-byte before the S2b decision would push the log past 20000 chars; no deduplication. This preserves the decision log; it is not Trellis task archival, evidence removal or a Git lifecycle step.
+- `.context/history/archives/c6-session-through-d8-stop-2026-12-03.log`: exact subsequent log from the S2b acceptance through the D8 STOP entry, 19010 chars / 19096 UTF-8 bytes; SHA256 `0cff3fc7029bbf5bb51c99e4cbf8fd279d532b9b78fb061b1ed31efd30def5b7`. Preserved byte-for-byte before the D8 human-decision entry would push the log past 20000 chars; no deduplication. This preserves the decision log; it is not Trellis task archival, evidence removal or a Git lifecycle step.
+
+## 2026-12-03 — Human decisions after the D8 STOP; S3b-2 split
+
+**Decision**: Asked through AskUserQuestion with every variant's numbers, the human chose all three recommended options. They are recorded in `design.md` §5 and `research/s3b-plan.md` ("D8 Results", "S3b-2 Execution Spec").
+- **Trigger suspension inside the restore transaction.** Drop exactly the 30 fixed triggers, and only after the in-lock protection capture, the P6 refusal and the live-FK inbound inventory. Reinstall them and check with `_check_triggers` before rotate+advance and COMMIT. This supersedes "triggers stay installed".
+- **The five child-column indexes.** Plain non-unique, added through the lightweight migration.
+- **Hash-bound reuse of the reviewed plan.** The in-lock protection capture's `content_hash` must equal the reviewed current hash, and the remaining rechecks must hold. `_check_id_space`, `validate_id_map`, P6 and P7 always rerun under the lock. This supersedes the literal step-4 re-derivation (A-M6).
+- **S3b-2 split.** S3b-2a covers the migration, export baselines and D9; S3b-2b covers the apply engine.
+
+**Alternatives**: Not chosen:
+- A preview cost guard on moved options × consumers (about 3–4M per codelist at about 190 ns per walk). It keeps the triggers but refuses some legal restores and still needs every index.
+- Accepting holds of 75 s or more.
+- The literal in-lock re-derivation, projected at 5.5–6.5 s on the heavy shapes.
+- Suspension with only the `agent_operation` index. r3 measured 2.14–3.92 s, but bulk codelist and unit deletes are unmeasured and the margin is thinner than the full bundle's.
+
+**Reason**: Only the bundle keeps every reachable D8 shape under the unchanged 5 s gate (2.10–3.14 s). The Opus r2 advisory check found that C1 holds and C2/C3 hold with conditions. Its HIGH governance point is exactly this human decision. Its MEDIUM points go into the S3b-2 spec:
+- rerun `_check_id_space` under the lock;
+- test the drop ordering and trigger survival;
+- use the live PRAGMA inbound set.
+
+**Risk**:
+- All numbers are single WSL runs; S3b-3 repeats each shape at least 3 times on the real engine.
+- Product copies carry the new design-table indexes, so the export baselines shift.
+- The index build holds the writer once at startup.
+- The contract-digest change cannot stale a live review, because C6 is unreleased.
+- `design_revision_service.py:3`, §16 and §17 change with the code.
+- The pre-existing editing fan-out risk is reported only.
+- `/tmp/crf-c6-d8-spike/` (r1 and r2 backups, the r3 log) awaits the human's cleanup decision.
+- No commit, merge, push or deployment.
+
+## 2026-12-03 — S3b-2b engine decisions
+
+**Decision**:
+- Keep P6 as an explicit refusal before the trigger suspension, although P7's inbound assert would also refuse a foreign pointer. Mutation r1 showed that the outcome alone cannot tell them apart, so a timing spy now pins it.
+- Remove the rowcount check after `INSERT OR ABORT`: that statement inserts every row or raises, so the branch was dead. UPDATE, DELETE and the retirement keep their exact-count guards, each with a direct test.
+- The proof reads the raw graph (`read_project_design_payload`), as the execution spec's lean recapture requires: it maps fresh ids back before hashing, with no codec encode while the writer is held.
+- The engine trusts the S3b-3 route DTO for the shapes of `request_id`, review id and token. The receipt CHECKs stay the last line: a malformed id rolls back as 500 `RESTORE_APPLY_FAILED`.
+- The owner change detail presents a NULL `definition_id` as 0, matching the list.
+
+**Alternatives**:
+- Validating the request id inside the engine, which duplicates the S3b-3 DTO.
+- Dropping P6, which loses the refusal before any DDL.
+- A validated recapture for the proof, which adds an encode on the critical hold.
+
+**Reason**: This is the smallest engine that meets the execution spec while keeping every refusal either before the first write or fully inside one rollback.
+
+**Risk**:
+- The guard tests and mutation r2 have not run: the auto-mode classifier blocked Bash, and the block was not worked around.
+- Acceptance therefore waits for those runs, the full r2 regression and the Opus delta review.
+- `/tmp/crf-c6-s3b2b-full-r1.log` and `/tmp/crf-c6-s3b2b-mutants/` await the human's cleanup decision.
+- No commit, merge, push or deployment.
+
+## 2026-12-03 — S3b-2a review dispositions
+
+**Decision**: The Opus delta review returned GO, with L1–L3 at LOW and two optional items (O1, O2). The lead verified each one against the code and adopted all five.
+- **L2** (the missing digest-drift test) is resolved with a test in `test_restore_child_indexes.py`. It replays `init_db()` with only this migration stubbed, then runs the real migration and asserts that the restore contract digest changes.
+- The 409 mapping stays pinned by S3b-2b's contract-drift test.
+
+**Alternatives**: Not chosen:
+- A recorded waiver.
+- An end-to-end pinned-review test inside the S3b-2a file. It would couple S3b-2a's tests to the S3b-2b engine and helpers.
+
+**Reason**: The plan's line 136 asks for a test-only digest check. The test is cheap, and it fails under the noop mutant.
+
+**Risk**:
+- The new checks have not run, because Bash test runs are still blocked in this session.
+- S3b-2a mutation r2 adds two probes, `duplicate` and `drop_perf_unit`, through `/tmp/crf-c6-s3b2a-mutants/run.sh`.
+- No commit, merge, push or deployment.
+
+## 2026-12-03 — S3b-2b review dispositions
+
+**Decision**: The Opus delta review found no CRITICAL or HIGH defect. It raised a MEDIUM hardening item (H1), L1–L3, seven test gaps and one nit. The lead verified each one against the code.
+- **H1.** A new `design_snapshot_service.check_design_links` holds the forward closure of a raw payload. `_prove` calls it on the recapture, so the proof no longer has to trust the inverse map. A cross-project reused id can no longer be read back as an unmapped logical key.
+- **L1.** One ERROR line per coded refusal at 500 or above, giving the code and no values.
+  - `RESTORE_OUTCOME_UNKNOWN` is skipped, because `_write_phase` already logged it.
+  - 4xx refusals are not logged at ERROR.
+  - The optional per-guard label is deferred.
+- **L2.** The table filter matches the literal, case-insensitive `sqlite_` prefix, in the engine and in the S3b-2a guards.
+- **L3.** Only the §16 wording changes ("before any graph DML").
+- **Test gaps.** All seven are covered by new tests.
+- **Rule 8.** The insert half is recorded as holding by construction: the column allowlist carries no timestamps, and the inserts name only the payload keys.
+
+**Alternatives**: Not chosen:
+- Calling `_validate_links` from inside `read_project_design_payload`. That would turn its private-helper contract into a validated read.
+- Moving the read-only in-lock refusals ahead of the protection insert, which is L3's optional reorder.
+- Adding a transaction guard to `read_project_design_payload` (the nit).
+
+**Reason**:
+- A separate public check keeps the lean recapture unchanged and gives the proof the closure the snapshot validator (`_validate_links`) already defines.
+- The reorder would change the verified §18 order to save WAL pages only on rare refusals; the outcome is atomic either way.
+- The payload reader has a single caller, which always runs inside the writer's open transaction. Capture's guard only starts a `BEGIN` when none is open, so it would never fire there, and the docstring already limits the reader to the caller's open transaction.
+
+**Risk** (written 2026-12-03; resolved 2026-12-04, see the next entry):
+- None of this has run. The RED run, ruff, the focused run (135 expected), mutation r2 (42 expected killed) and the full r2 with coverage all wait on Bash, which the auto-mode classifier blocks in this session. The block was not worked around.
+- Pre-existing, reported only: `BaselineRoute` returns `SnapshotError` without a log line, and the leases are per process.
+- No commit, merge, push or deployment.
+
+## 2026-12-04 — S3b-2 verification and acceptance
+
+**Decision**: The lead accepted S3b-2a and S3b-2b after the r2 runs.
+- The first RED run showed one extra failure: the new `deleted` target-drift case expected 409.
+- Root cause: `design_quick_review` has a composite `(project_id, target_id)` FK to the snapshot with ON DELETE CASCADE. A target deleted behind its dropped `snapshot_pin` guard takes its review along. The writer's review gate therefore answers 404 `RESTORE_REVIEW_NOT_FOUND`, write-free, before the binding recheck runs.
+- The test now expects 404 for a deletion and keeps 409 for a rehash. Contract §18 step 5 records the cascade, and treats `target is None` as a defensive branch only. The engine is unchanged.
+
+**Alternatives**: Not chosen:
+- Making a deleted target answer 409 by resolving the target before the review gate. That reorders a verified gate for a state that the pin trigger already forbids, and both messages ask for a new preview anyway.
+- Exercising `target is None` with foreign keys switched off, which would test an impossible state.
+
+**Reason**: The behavior is safe and write-free; only the test's expectation was wrong.
+
+**Risk**:
+- Once Bash ran again, both were done: the old pytest directories were cleaned, keeping the newest, and `task.json` was backed up, updated and validated.
+- About 728 stray `/tmp/tmp*` test files have built up since 2026-11-27, because several tests use `delete=False`. They are reported, not deleted; the human decides.
+- No commit, merge, push or deployment.
+
+## 2026-12-04 — S3b-3 restore route, receipt lookup and list
+
+**Decision**: Put the accepted S3b-2b engine behind the administrator API without changing the engine.
+- **Apply route.** `POST .../quick-history/{snapshot_id}/restore` runs under `control_scope`; the engine owns the lease, the slot and both transactions. A first apply and its replay both answer 200 with the same receipt.
+- **No revision header.** No route sets `X-CRF-Design-Revision`. The new tag lives only in the receipt's `resulting_revision`, so §17 refuses every pre-restore tag.
+- **One identity statement.** The receipt view and the request-identity statement moved, unchanged, into `design_restore_receipt_service.py`. The engine's replay, its read-back and the new lookup all use that one statement, so the (project, actor, request_id) binding cannot drift.
+- **Reads.** The lookup `GET .../quick-history/restores/{request_id}` and the list `GET .../quick-history/restores` use `archive_scope`, so they answer busy during an apply. The paths follow A-M7: `/restores`, since the draft's `/restore-requests` was withdrawn.
+- **List and link.** The list pages by keyset on the receipt id (commit order), with `total` and `next_before`. Its items report `protection.retained`. Quick protection details link their receipt as `restore_receipt`.
+
+**Alternatives**: Not chosen:
+- 201 for a first apply and 200 for its replay, as the formal baseline create does. Two statuses for one immutable document would invite clients to treat a replay differently.
+- Returning the new tag in a header. A browser could adopt it from a cached or replayed response.
+- Offset paging. It is unstable while receipts are added, and the receipt id already encodes commit order.
+- An `OpaqueId` snapshot path. Non-quick references would get a 422 instead of the review gate's single 404, unlike the preview.
+
+**Reason**: One receipt document, one identity statement and the existing scopes keep the route thin. Every refusal and outcome rule stays in the accepted engine.
+
+**Review**: The Opus delta review (advisory) found nothing above LOW.
+- LOW-1 to LOW-5 were adopted after verification:
+  - list tests that cannot follow the clock or the request ids, an exactly full page, and mixed retained flags;
+  - the fresh tag on core writers;
+  - an over-long query, and no-store on 413 and 500;
+  - the no-log rule;
+  - the measurement's cold check, and reading `hold_s` as an upper bound.
+- LOW-6 and the user-id reuse note are pre-existing and reported only.
+- Mutation r1 killed 27 of 27.
+
+**Risk** (written and resolved 2026-12-04):
+- The final measurement decided acceptance: 7 shapes × 3 runs with 5000 proposals, where any hold or wait of 5 s or more returns to the human. It found no STOP: the worst writer hold was 3.36 s, the worst competing wait 3.29 s, and every run was verified cold. This is synthetic WSL2 evidence, not production acceptance.
+- `hold_s` includes COMMIT's passive checkpoint, so it can only overstate the lock hold.
+- Full r2 had 4149 passed and 32 skipped, with coverage unchanged at 92.7318% / 92.8448%. The lead accepted S3b-3, which completes S3b. Next is the rest of S4, after its own approach review.
+- No commit, merge, push or deployment.
+
+## 2026-12-04 — S4 approach and review dispositions
+
+**Decision**: The rest of S4 is split into slices. Each slice is frontend only, written test-first, and accepted on its own: S4a-2 status/policy/cleanup preview → S4b-1 quick deletion → S4b-2 mixed comparison → S4c-1 receipts → S4c-2a restore preview and retirement → S4c-2b confirmation and apply → S4d live browser, which is human-gated. `research/s4-plan.md` holds the details.
+- **F-1 is fixed first.** The host copy "当前不会自动生成快速记录" has been false since S2. S4a-1 had already recorded that S2/S3 must revise it, and S2 missed that. This supersedes the 2026-12-02 NO-GO for status, policy, cleanup and delete UI.
+- **Loading.** The global status card and the cleanup preview load only on an explicit action: the card when it is expanded, the preview from its button. Existing host tests then change only at the copy assertion, and project switches do not decode payloads.
+- **Restore outcomes.**
+  - One request id per review, reused on every attempt. A new id comes only with a new review.
+  - A closed classifier: success, definitely-not-applied (listed codes only), and unknown (everything else).
+  - Unknown is sticky. Only a read resolves it, and there is never an automatic POST.
+
+**Alternatives**: Not chosen:
+- Loading the status and the preview on mount. That breaks exact GET-count tests and decodes the latest payload on every project switch.
+- A fresh request id for each confirmation. The server checks replay before the review gate, so a second id for a committed review reads "not applied" when the first already applied.
+- Re-confirming the same request after a not-found lookup (D-5). A new preview is simpler and holds the token for less time.
+
+**Reason**: Explicit loading and closed outcome tables keep the host truthful. Unknown restore outcomes must never turn into a silent second restore.
+
+**Review**: An Opus advisory approach review found no CRITICAL, 1 HIGH, 5 MEDIUM and 12 LOW. Each was verified against the code and adopted, apart from D-5, which was dropped. Lead decision: S4a-2 GO with the changes.
+
+**Risk**: S4d needs disposable admin and owner credentials, which must be confirmed formally. If it is not authorized, C6-AC12's browser half stays unproven. No commit, merge, push or deployment.
+
+## 2026-12-04 — S4a-2 implementation decisions and review dispositions
+
+**Decision**: S4a-2 adds these behaviors beyond the written plan, recorded in contract §18 C6 S4a-2:
+- **Tightening confirmation.** A policy that newly enables a rule, shortens days or lowers the byte cap needs an extra confirmation, because the next round may delete more scheduled snapshots irreversibly.
+- **Save versus status reads.** Saves and status reads are mutually exclusive, and a confirmed save invalidates any in-flight status read. Otherwise a read admitted before the save can restore the old policy, and the next edit skips the tightening check (Opus MEDIUM).
+- **Unknown outcomes.** Every unknown save outcome gets its own policy read after the PUT settles; older readings are invalidated.
+- **Unconfirmed-save notice.** A save that settles after the card was reset publishes nothing, but a still-mounted page shows one neutral "unconfirmed on this page" warning instead of dropping the outcome silently.
+- **`task.json` notes.** They already hold 22,830 characters, above the 20,000-character change-log threshold, so S4a-2 appends nothing there; evidence lives in `research/s4a2-progress.md`.
+
+**Alternatives**: Not chosen:
+- Blocking `load()` itself during a save. That would leave a re-expanded card empty while an orphaned PUT finishes.
+- Closing message boxes globally on reset. `ElMessageBox.close()` can close unrelated dialogs.
+- Fixing the multi-tab reset by comparing user identity. That is a §3 `useApi` change outside this slice and stays in the backlog.
+
+**Reason**: The page must never show a policy it did not confirm, never reuse a pre-save reading as verification, and never lose a write outcome without telling the administrator.
+
+**Review**: The Opus delta review found no CRITICAL/HIGH, 1 MEDIUM and 3 LOW introduced, plus 2 pre-existing issues and 5 optional items. The lead verified each against the code. All introduced findings were fixed test-first (RED 3 node + 18 vitest), and 3 of the optional items were adopted. Mutation round 2 and the Prettier check of the test files were blocked by the auto-mode safety check and not retried.
+
+**Risk**: With two admin tabs open, any request in the other tab still resets the card, because the token is refreshed on every response. No commit, merge, push or deployment.
+
+## 2026-12-04 — S4a-2 acceptance
+
+**Decision**: After an unknown save outcome the summary is marked (no edit/save until a later status read succeeds); a re-save is confirmed when it tightens against any policy read since, or when no reading exists, and saves wait for in-flight re-reads. Root cause of the round-3 MEDIUM: only `serverPolicy` was the baseline, so after 刷新状态 a 30→10 save skipped the confirmation.
+**Review**: The last Opus check found no MEDIUM+ introduced; S4a-2 accepted. Two LOW items backlogged (extra confirmation from the marked summary; refusal and unknown wording side by side).
+**Risk**: Standard `npm test` r7–r10 each fail one pre-existing T5 timeout on a slowed host (passes alone and with 4 workers); last green standard run is r6 on the same source.
