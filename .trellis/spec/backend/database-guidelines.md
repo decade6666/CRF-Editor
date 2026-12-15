@@ -746,3 +746,48 @@ Good: keep a larger highwater while backfilling all origin/lifecycle totals, mut
 ### 7. Wrong vs Correct
 
 Wrong: clear/rebuild installed state after a mismatch, compare `SELECT *` status before/after a deletion expecting new counters unchanged, or expose NULL budgets as a completed safety pause. Correct: refuse damaged installation; preserve original invariants and assert counter deltas separately; keep the non-deployable H1/H2 boundary until the remaining C6 gates are met.
+
+## Scenario: C7 Full-System Backup External Control and Recovery Sets
+
+### 1. Scope / Trigger
+
+C7 (cross-stack §20) adds an external private control database and sealed recovery sets outside the business DB. It does not add a live business schema migration, change product exports/imports/copies or implement restore. Know the boundary before touching `system_backup_*`, config root, background jobs or archive routes. Normative contract: `.trellis/spec/guides/cross-stack-contracts.md` §20.
+
+### 2. Signatures (Python / DB)
+
+- `config.py`: `storage.system_backup_path` / `CRF_STORAGE_SYSTEM_BACKUP_PATH` / `AppConfig.system_backup_root` (default `Path(config.db_path).parent / "system_backups"`); no other new root/env settings.
+- `system_backup_storage.py`: `backup_root(config)` validates private root/layout (`control.sqlite3`, `staging/`, `sets/`, `downloads/`, service-owned 0700, trusted ancestors, no links/FIFOs/hardlinks; refuses a root containing the DB path or overlapping configured uploads/design_history, repository `frontend/`, `assets/`, `backend/uploads/`, `backend/src/` and `agent_bridge/`, or optional CRF_STATIC_DIR (program-root overlap is symmetric: equality, descent and ancestry refuse); template targets are not separately compared); copy/read helpers verify exact size/hash/byte bounds; `set_read_lease`/`set_removal_lease` pins; exact known-tree unlink refuses unknown members/links/shared hardlinks.
+- `system_backup_control.py`: `ControlStore(config)` opens the external control SQLite DB with WAL and `synchronous=FULL`; `get_policy`/`save_policy(*, expected_generation, policy)` (fresh generation 0, defaults enabled 02:00/age 30d/size off), `claim_manual(actor, *, request_id, input_hash)`, `claim_due(*, local_date, provenance)`, `transition`, `register_set`, paged runs/sets, pins/tombstones and owner slots (one active full/C8 restore owner). Principal stores user id/username/auth_version only, never bearer tokens.
+- `system_backup_manifest.py`: closed canonical `system-full-v1` manifest (logical owned files, sizes/SHA256, database hashes, provenance/incarnation/schedule observations, bounded caps). `system_backup_service.py::run_full_backup(config, run_id, *, stop, control, authorize_manual=None, limits=None)` runs the claimed durable run; `system_backup_reader.py::open_package(directory, *, expected_manifest_sha256=...)` verifies manifest/members/pins and exposes `list_projects`/`record_page`/original streams/`compare` without SQL execution against package data.
+
+### 3. Contracts
+
+- The faithful business DB image is a SQLite backup of `AppConfig.db_path` (`database/main.sqlite3`) under B's managed-removal protection, keeping accounts/Agent/private C6/formal/revision state and captured owned files/originals; new frozen pairs are staged only in the staged recovery DB as C2-compatible rows for every active project (including unowned; zero active valid). Source is never mutated; recycled data is retained without re-rendering; legacy unrenderable `field` rows fail without repair.
+- Control/sets/staging/downloads live under the external root and are never captured or exposed as product exchange. Captured `records/projects.json` name index includes recycled/no-record captured names with real lower-hex32 project incarnations; old sets lacking it return explicit `UNSUPPORTED` only for name listing.
+- Published sets are immutable self-contained directories verified by canonical manifest hash/member hashes; readers never query live projects/design/Logo or re-render. Retention/cleanup previews are hash-bound, 10-minute TTL, capped 1000 rows/256 KiB; default age 30 days/size off; manual sets never auto-evicted; latest verified usable set, pins/reader leases/active operations and corrupt/unknown sets are protected (warnings, no deletion without a provable protection point); tombstone before unlink with truthful residual bytes; never pre-delete to fit capture and never alter the C6 quick ledger or YAML policy.
+- Finite limits (`BackupLimits`): removal wait 2 s, capture 600 s, run 6 h, render slot wait 330 s/pair 300 s, DB 8 GiB, set 16 GiB, transport overhead 128 MiB, 100000 final files including manifest, 10000 active projects, manifest 16 MiB checked on the exact canonical bytes before write/publication and again on read/reconcile/retention; the sealing service has a separate private 100000 normalized-formal-record guard, policy body 64 KiB/other writes 256 KiB, query 4096 bytes, preview 1000 rows/256 KiB, same-device floor 1 GiB + 2× unused C6 protection headroom (unknown/broken C6 accounting fails closed). These are safety bounds, not capacity/latency guarantees; unsupported platforms fail closed without a new Linux-only contract.
+
+### 4. Validation & Error Matrix
+
+| Condition | Outcome |
+|---|---|
+| Untrusted/symlinked/overlapping root or unsafe control entry/companion | Fixed `SYSTEM_BACKUP_STORAGE_INVALID`/refusal before access; no implicit repair |
+| Ledger/control schema or accounting mismatch | Fail closed; never treat unknown/missing as zero |
+| Policy stale generation / preview expired or mismatched | 409 `STALE_STATE` / `PREVIEW_EXPIRED` / `PREVIEW_MISMATCH`; no save |
+| Corrupt/missing set member, manifest/hash drift | 422 `INTEGRITY_FAILED`; not usable/latest-good, preserves old sets |
+| Removal while pinned/active/capture held | 409 `PROTECTED` / cleanup-incomplete; no deletion under reader or capture |
+| No provable safe protection point | Nothing removed; `SYSTEM_BACKUP_NO_SAFE_POINT` warning |
+| Final file/normalized-record count or canonical manifest byte budget exceeded | 507 `SYSTEM_BACKUP_STORAGE_FULL` before manifest write/usable publication; no dropped members or old-set deletion |
+| Comparison syntax / controlled filter / controlled comparison-report budget | 400 `INVALID_INPUT` / 422 `COMPARISON_FILTER_INVALID` / 413 `COMPARISON_LIMIT_EXCEEDED`; fixed safe details, no-store; exact §20 allowlist only |
+
+### 5. Good / Base / Bad Cases
+
+Good: external control + immutable set under private root, policy CAS from 0, capture under removal protection, verified reader survives live purge. Base: zero active projects valid; corrupt old sets kept with warning. Bad: store policy in live business YAML/schema, strip private tables from faithful image, delete corrupt sets to free space, treat live integer project IDs as incarnation, or claim same-UID/root concurrent tamper prevention.
+
+### 6. Tests Required
+
+`tests/test_system_backup_config.py`, `test_system_backup_storage_safety.py`, `test_system_backup_control.py`, `test_system_backup_manifest.py`, `test_system_backup_guard.py`, `test_system_backup_file_mutations.py`, `test_system_backup_file_publication.py`, `test_system_backup_inventory.py`, `test_system_backup_pairs.py`, `test_system_backup_capture.py`, `test_system_backup_publication.py`, `test_system_backup_concurrency.py`, `test_system_backup_reader.py`, `test_system_backup_transport.py`, `test_system_backup_api.py`, `test_system_backup_jobs.py`, `test_system_backup_scheduler.py`, `test_system_backup_retention.py`, `test_system_backup_integration.py` (5 synthetic engine/reader/API/retention flows including zero-active and fresh policy generation 0). Hermetic synthetic temp roots only; no production/real data or native/browser claims.
+
+### 7. Wrong vs Correct
+
+Wrong: reuse the live DB or product export as a full backup, alter C6 quick YAML/H2 budgets, or let ownership/pin policy live only in memory/process mutex. Correct: external control DB + durable owner/pins, external policy, immutable sealed sets, verified pure reader, bounded previews and truthful warnings; keep C8 restore separate.

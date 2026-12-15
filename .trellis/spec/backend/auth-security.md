@@ -362,6 +362,9 @@ from fastapi_limiter.depends import RateLimiter
 | `test_user_admin.py::test_admin_can_list_active_projects_for_specific_user` | Project listings exclude soft-deleted projects (the `deleted_at.is_(None)` filter lives in `ProjectRepository`, not in `verify_project_owner`); soft-deleted projects surface only in the admin recycle-bin listing (`test_admin_project_ops.py::test_recycle_bin_returns_deleted_projects_with_owner_fields`) |
 | `test_reference_delete_contract.py::test_codelist_references_*` | Reference endpoints enforce ownership in both flag modes: foreign user 403, owner 200, missing own dictionary 404, foreign-project dictionary 403 |
 | `test_batch_delete_isolation.py` | Batch-delete 409 pre-check scoped to path-project ids: foreign referenced/unreferenced ids → identical 200 `{"deleted": 0}`; mixed own+foreign request deletes only own ids; own referenced ids still 409 |
+| `test_system_backup_api.py` / `test_system_backup_integration.py` | C7 `/api/admin/system-backups/*`: anonymous/Agent token 401, ordinary owner 403, current-admin reauthorization on every operation (policy save, manual/due, reads, delete/download), no-store on success/errors/replay/download, closed query/body and fixed `{detail, code}` errors |
+| `test_system_backup_control.py` / `test_system_backup_storage_safety.py` | External control stores principal id/username/auth_version only (never tokens), policy generation 0 CAS, trusted-directory/link/FIFO/hardlink/overlap refusals and WAL+synchronous=FULL |
+| `test_system_backup_jobs.py` / `test_system_backup_retention.py` | Manual origin rechecks live admin/auth_version before capture and usable publication (revocation/demotion prevents publication); scheduled origin uses explicit system provenance, never a real account; no unauthorized delete/cleanup; disabled host yields explicit 409 unavailable |
 
 ### Rate Limit Tests
 
@@ -384,3 +387,6 @@ from fastapi_limiter.depends import RateLimiter
 | `backend/tests/test_isolation.py` | Project isolation tests |
 | `backend/tests/test_permission_guards.py` | Authorization tests |
 | `backend/tests/test_reference_delete_contract.py` | Ownership guards on reference endpoints (both `include_unplaced` modes) |
+| `backend/src/routers/system_backups.py` | C7 current-admin-only `/api/admin/system-backups` routes (no-store, closed keys, fixed errors) |
+| `backend/src/services/system_backup_control.py`, `system_backup_storage.py` | Private external control/policy store and trusted-directory storage boundary (no secrets in DTOs/logs) |
+| `backend/tests/test_system_backup_api.py`, `test_system_backup_integration.py`, `test_system_backup_control.py`, `test_system_backup_storage_safety.py` | C7 auth/no-store/boundary regression coverage |
