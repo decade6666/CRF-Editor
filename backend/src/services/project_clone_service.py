@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import shutil
 import uuid
 from dataclasses import dataclass, field
@@ -26,6 +27,8 @@ from src.services.form_field_copy import copy_form_field
 from src.services.unique_name import first_free_name
 
 logger = logging.getLogger(__name__)
+_CLONE_CREATE_MODE = 0o644
+_CLONE_CREATE_ATTEMPTS = 8
 
 
 @dataclass
@@ -337,7 +340,13 @@ class ProjectCloneService:
 
     @staticmethod
     def _copy_logo_file(source_logo_name: str, session: Session) -> str | None:
-        """复制 logo 文件，并在事务回滚时自动清理。"""
+        """复制 logo 文件，并在事务回滚时自动清理。
+
+        The target name is reserved exclusively (``O_EXCL|O_NOFOLLOW``) before the
+        copy so a name collision cannot truncate an existing file; a UUID is not
+        treated as proof of freshness. A failing copy removes only the empty file
+        this call created, never a pre-existing target.
+        """
         raw_path = Path(source_logo_name)
         if raw_path.is_absolute() or raw_path.name != source_logo_name or ".." in raw_path.parts:
             raise ValueError("非法 logo 路径")
@@ -347,14 +356,31 @@ class ProjectCloneService:
 
         source_path = logo_dir / source_logo_name
         if not source_path.exists():
-            logger.warning("源 logo 文件不存在: %s", source_path)
+            logger.warning("源 logo 文件不存在（未记录路径）")
             return None
 
-        new_logo_name = f"{uuid.uuid4().hex}{source_path.suffix}"
-        target_path = logo_dir / new_logo_name
-        shutil.copy2(source_path, target_path)
-        ProjectCloneService._register_rollback_cleanup(session, new_logo_name)
-        return new_logo_name
+        suffix = source_path.suffix
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+        for _ in range(_CLONE_CREATE_ATTEMPTS):
+            new_logo_name = f"{uuid.uuid4().hex}{suffix}"
+            target_path = logo_dir / new_logo_name
+            try:
+                descriptor = os.open(target_path, flags, _CLONE_CREATE_MODE)
+            except FileExistsError:
+                continue
+            os.close(descriptor)
+            try:
+                shutil.copy2(source_path, target_path)
+            except BaseException:
+                # Remove only the reservation this call created.
+                try:
+                    target_path.unlink()
+                except OSError as cleanup_error:
+                    logger.warning("回滚创建失败的 logo 占位失败: %s", type(cleanup_error).__name__)
+                raise
+            ProjectCloneService._register_rollback_cleanup(session, new_logo_name)
+            return new_logo_name
+        raise OSError("logo 文件名冲突，未能独占创建")
 
     @staticmethod
     def _register_rollback_cleanup(session: Session, logo_name: str) -> None:

@@ -169,7 +169,10 @@ def start_background_jobs(app) -> None:
     app.state.quick_history_task = asyncio.create_task(
         _quick_history_loop(stop, _run_quick_round_sync), name="quick-history"
     )
-    logger.info("后台任务已启动：回收站定时清理 + docx 临时文件过期清扫 + 快速历史自动快照")
+    # Scheduler + owned worker host start AFTER the existing loops so a host failure
+    # cannot disturb the already-running maintenance loops.
+    start_system_backup_jobs(app)
+    logger.info("后台任务已启动：回收站定时清理 + docx 临时文件过期清扫 + 快速历史自动快照 + 系统完整备份")
 
 
 async def stop_background_jobs(app) -> None:
@@ -177,7 +180,12 @@ async def stop_background_jobs(app) -> None:
     stop = getattr(app.state, "quick_history_stop", None)
     if stop is not None:
         stop.set()
-    for attr in ("recycle_bin_cleanup_task", "docx_temp_sweep_task", "quick_history_task"):
+    # The owned system-backup host must have its stop requested before its task is
+    # cancelled so an in-flight engine run drains rather than being abandoned.
+    backup_host = getattr(app.state, "system_backup_host", None)
+    if backup_host is not None:
+        backup_host.stop_host()
+    for attr in ("recycle_bin_cleanup_task", "docx_temp_sweep_task", "quick_history_task", "system_backup_task"):
         task = getattr(app.state, attr, None)
         if task is None:
             continue
@@ -185,5 +193,56 @@ async def stop_background_jobs(app) -> None:
         with contextlib.suppress(asyncio.CancelledError):
             await task
         setattr(app.state, attr, None)
+    if backup_host is not None:
+        try:
+            await backup_host.shutdown()
+        except Exception:  # noqa: BLE001 - shutdown failure must not block other cleanup
+            logger.warning("系统备份主机停止时失败", exc_info=True)
+        app.state.system_backup_host = None
     app.state.quick_history_stop = None
     logger.info("后台任务已停止")
+
+
+# --- system full-backup host (C7-D) ---------------------------------------
+
+
+def _default_backup_host():
+    from src.services.system_backup_worker import BackupHost
+
+    return BackupHost()
+
+
+# Injectable BEFORE ``start_background_jobs``/lifespan so tests never start a real
+# backup host; production keeps the default.
+backup_host_factory = _default_backup_host
+
+
+def system_backup_available(app) -> bool:
+    """Automatic full-backup scheduling available = owned host running with a live loop."""
+    host = getattr(app.state, "system_backup_host", None)
+    return host is not None and host.available()
+
+
+def start_system_backup_jobs(app) -> None:
+    """Create the ONE owned host + scheduler task when background jobs are enabled.
+
+    A host construction failure is logged and leaves the host unavailable (explicit 409),
+    never a partially started worker and never an accidental detached backup.
+    """
+    if not should_enable_background_jobs():
+        return
+    if getattr(app.state, "system_backup_host", None) is not None:
+        return
+    try:
+        host = backup_host_factory()
+        host.bind_loop()
+        host.start()
+    except Exception:  # noqa: BLE001 - unavailable is explicit, not a fatal startup error
+        logger.exception("系统备份主机启动失败，自动备份当前不可用")
+        app.state.system_backup_host = None
+        return
+    app.state.system_backup_host = host
+    from src.services import system_backup_scheduler as scheduler
+
+    app.state.system_backup_task = asyncio.create_task(scheduler.scheduler_loop(host), name="system-backup-scheduler")
+    logger.info("系统备份主机已启动：每日计划 + 手动完整备份")

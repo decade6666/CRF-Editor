@@ -38,6 +38,8 @@ from src.routers import (
 )
 from src.routers import agent_access, agent_tools, design_baselines
 
+from src.routers import system_backups
+
 from src.routers.auth import router as auth_router
 
 from src.routers.admin import router as admin_router
@@ -208,6 +210,8 @@ app.include_router(organization_presets.router, prefix="/api")
 app.include_router(agent_access.router, prefix="/api")
 
 app.include_router(agent_tools.router, prefix="/api")
+
+app.include_router(system_backups.router, prefix="/api")
 
 
 # 打包后由 app_launcher.py 注入 CRF_STATIC_DIR，开发时用前端构建产物目录

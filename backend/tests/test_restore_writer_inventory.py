@@ -25,6 +25,7 @@ REALM_EXCLUDED_MODULES = {
     "settings": "application template configuration",
     "organization_presets": "administrator institution presets",
     "template_fields": "read-only template search",
+    "system_backups": "current-admin private system-backup admin realm, separate reviewed gate",
 }
 # Exemptions are semantic, not selected by verb or by absence in a guard set.
 EXEMPT_MUTATIONS = {
@@ -83,7 +84,7 @@ def test_should_cover_every_router_module_once_and_reject_unlisted_realms() -> N
     actual = {path.stem for path in ROUTERS.glob("*.py") if path.stem != "__init__"}
     assert not DOMAIN_MODULES & REALM_EXCLUDED_MODULES.keys()
     assert actual == DOMAIN_MODULES | REALM_EXCLUDED_MODULES.keys()
-    assert (len(DOMAIN_MODULES), len(REALM_EXCLUDED_MODULES)) == (9, 8)
+    assert (len(DOMAIN_MODULES), len(REALM_EXCLUDED_MODULES)) == (9, 9)
     assert all(REALM_EXCLUDED_MODULES.values())
 
 

@@ -386,6 +386,38 @@ def render_slot() -> Iterator[None]:
         _RENDER_LOCK.release()
 
 
+# C7 full-run may wait boundedly for the shared render slot (other manual formal
+# creations keep the existing non-blocking busy behaviour above). The wait is at
+# most RENDER_SLOT_WAIT_SECONDS and polls at RENDER_SLOT_POLL_SECONDS; a stop callable
+# aborts promptly. This never holds a whole-run heavy slot.
+RENDER_SLOT_WAIT_SECONDS = 330.0
+RENDER_SLOT_POLL_SECONDS = 1.0
+
+
+@contextmanager
+def render_slot_wait(
+    *,
+    timeout: float = RENDER_SLOT_WAIT_SECONDS,
+    stop: Any | None = None,
+    clock: Any | None = None,
+) -> Iterator[None]:
+    """Bounded wait for the per-pair render slot before delegating to :func:`render_slot`."""
+    import time
+
+    now = clock or time.monotonic
+    deadline = now() + max(timeout, 0.0)
+    while not _RENDER_LOCK.acquire(blocking=False):
+        if stop is not None and stop():
+            raise _failure("BASELINE_BUSY", 409)
+        if now() >= deadline:
+            raise _failure("BASELINE_BUSY", 409)
+        time.sleep(RENDER_SLOT_POLL_SECONDS)
+    try:
+        yield
+    finally:
+        _RENDER_LOCK.release()
+
+
 def _worker_command(directory: Path) -> list[str]:
     if getattr(sys, "frozen", False):
         return [sys.executable, INTERNAL_WORKER_FLAG, str(directory)]
@@ -485,11 +517,19 @@ def render_frozen_pair(
     output_directory: Path,
     *,
     bake_toc: bool = True,
+    slot_wait: float | None = None,
+    stop: Any | None = None,
 ) -> tuple[OriginalArtifact, OriginalArtifact]:
-    """Parent boundary: one admitted render, bounded deadline, no app/bootstrap."""
+    """Parent boundary: one admitted render, bounded deadline, no app/bootstrap.
+
+    ``slot_wait`` is an additive C7 option: when set, the per-pair render slot is
+    acquired with a bounded wait (poll 1s, stop-aware) instead of the default
+    non-blocking busy failure. Default behavior (``None``) is unchanged.
+    """
     assert_formal_renderable(inputs.design)
     _validate_output_directory(output_directory)
-    with render_slot():
+    slot = render_slot() if slot_wait is None else render_slot_wait(timeout=slot_wait, stop=stop)
+    with slot:
         try:
             _communicate_worker(inputs, output_directory.resolve(), bake_toc)
             artifacts = tuple(inspect_original(output_directory / f"{kind}.docx", kind) for kind in ("ecrf", "acrf"))

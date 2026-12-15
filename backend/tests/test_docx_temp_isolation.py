@@ -27,6 +27,38 @@ from src.services.docx_import_service import DocxImportService
 from src.services.docx_screenshot_service import DocxScreenshotService, ScreenshotTask
 
 
+class _InertBackupHost:
+    """C7-D owned-host stub: enables the shared flag without starting a real backup host."""
+
+    def __init__(self) -> None:
+        import asyncio
+        import threading
+
+        self.stop = threading.Event()
+        self.wake = asyncio.Event()
+
+    def bind_loop(self) -> None:
+        return None
+
+    def start(self, *_args, **_kwargs) -> None:
+        return None
+
+    def available(self) -> bool:
+        return False
+
+    def busy(self) -> bool:
+        return False
+
+    def tick(self) -> None:
+        return None
+
+    def stop_host(self) -> None:
+        self.stop.set()
+
+    async def shutdown(self) -> None:
+        return None
+
+
 @pytest.fixture(autouse=True)
 def _isolated_temp_dirs(tmp_path, monkeypatch):
     """上传目录与截图缓存都指到临时目录；清空进程内任务注册表防跨测试泄漏。"""
@@ -457,6 +489,8 @@ def test_should_start_docx_temp_sweep_only_when_background_jobs_enabled(monkeypa
     monkeypatch.setattr(bj, "_run_cleanup_once_sync", lambda: {"purged_count": 0})
     # 同一开关也会启动快速历史循环；打桩真实轮次，避免它在会话测试库上运行。
     monkeypatch.setattr(bj, "_run_quick_round_sync", lambda _stop: None)
+    # C7-D 还会启动自有完整备份主机；注入不启动的桩，避免对会话测试库真实备份。
+    monkeypatch.setattr(bj, "backup_host_factory", _InertBackupHost)
 
     class _P:
         interval_minutes = 60

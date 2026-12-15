@@ -115,7 +115,39 @@ def quick_runner(monkeypatch: pytest.MonkeyPatch) -> BlockingRound:
     monkeypatch.setattr(bj, "_run_docx_temp_sweep_once_sync", lambda: 0)
     runner = BlockingRound()
     monkeypatch.setattr(bj, "_run_quick_round_sync", runner)
+    # C7-D also starts the owned full-backup host; inject a non-starting stub so no real
+    # backup engine or scheduler runs against the session test DB.
+    monkeypatch.setattr(bj, "backup_host_factory", _InertBackupHost)
     return runner
+
+
+class _InertBackupHost:
+    """A backup host stub: no engine, no control store, never available."""
+
+    def __init__(self) -> None:
+        self.stop = threading.Event()
+        self.wake = asyncio.Event()
+
+    def bind_loop(self) -> None:
+        return None
+
+    def start(self, *_args, **_kwargs) -> None:
+        return None
+
+    def available(self) -> bool:
+        return False
+
+    def busy(self) -> bool:
+        return False
+
+    def tick(self) -> None:
+        return None
+
+    def stop_host(self) -> None:
+        self.stop.set()
+
+    async def shutdown(self) -> None:
+        return None
 
 
 def test_should_run_a_startup_round_then_rounds_on_the_300_second_grid() -> None:

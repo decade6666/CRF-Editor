@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Iterator
 
 from src.config import AppConfig
+from src.services import system_backup_guard
 from src.services.design_snapshot_service import SnapshotError
 from src.services.frozen_render_service import MAX_ORIGINAL_BYTES
 
@@ -296,8 +297,20 @@ def _cleanup(root: Path, key: str, area: str) -> bool:
 
 
 def cleanup_published(root: Path, key: str) -> bool:
-    """Call only after successful DB deletion; no retention/automatic sweeping."""
-    return _cleanup(root, key, "objects")
+    """Call only after successful DB deletion; no retention/automatic sweeping.
+
+    This is a protected managed removal: it waits boundedly for an in-progress
+    capture (``removal_slot``) and reports the existing False/cleanup-incomplete
+    result if the bound expires, instead of a false reclaimed-bytes success or a
+    deferred unmanaged deletion.
+    """
+    try:
+        with system_backup_guard.removal_slot():
+            return _cleanup(root, key, "objects")
+    except system_backup_guard.RemovalBlocked:
+        safe_key = key if isinstance(key, str) and _KEY.fullmatch(key) else "invalid"
+        logger.warning("留档文件清理暂缓（备份进行中） key=%s", safe_key)
+        return False
 
 
 def cleanup_stage(stage: Stage) -> bool:

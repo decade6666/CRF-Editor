@@ -215,6 +215,134 @@ async function _readResponse(r, options = {}, { mutation = false } = {}) {
   }
 }
 
+// 系统完整备份整包下载：只在浏览器支持用户可写的文件流时由调用方使用。
+// 上限 = 16 GiB 载荷 + 128 MiB 头部开销（与后端传输上限一致）。
+const SYSTEM_BACKUP_TRANSPORT_CAP = 16 * 1024 ** 3 + 128 * 1024 ** 2;
+
+// 逐块把已验证的 ZIP 流写入用户选定的可写 sink；绝不整块 blob/arrayBuffer，
+// 不在 URL 里放令牌，不回落未认证的原生下载。会话变化/取消/写入失败都会中止源与 sink。
+// 整个自有操作（fetch/状态/类型/长度/流复制/最终关闭）都在清理边界内：
+// 任何失败都取消响应源、abort 调用方已打开的 sink，并保留原始错误，不让清理错误覆盖或产生未处理拒绝。
+async function _downloadSystemBackup(url, writable, options = {}) {
+  const { signal, onProgress, maxBytes = SYSTEM_BACKUP_TRANSPORT_CAP } = options;
+  const generation = getApiSessionGeneration();
+  const { sentToken, headers } = _buildRequestAuth();
+  if (signal && signal.aborted) {
+    if (writable && typeof writable.abort === 'function') {
+      try {
+        await writable.abort();
+      } catch {
+        /* 忽略清理失败，保留取消错误 */
+      }
+    }
+    throw _createHttpError('下载已取消', 499, 'SYSTEM_BACKUP_DOWNLOAD_CANCELLED');
+  }
+  if (!writable || typeof writable.write !== 'function' || typeof writable.close !== 'function') {
+    throw _createHttpError('当前浏览器不支持分块下载', 422, 'SYSTEM_BACKUP_UNSUPPORTED');
+  }
+  const target = apiUrl(url);
+  let r = null;
+  let reader = null;
+  let aborted = false;
+  let committed = false;
+  let abortReject = null;
+  const abortPromise = new Promise((_resolve, reject) => {
+    abortReject = reject;
+  });
+  // 中止可能在最后一次竞速之后到达：先挂一个空捕获，避免未处理的拒绝。
+  abortPromise.catch(() => {});
+
+  const cancelSource = async () => {
+    try {
+      if (reader && typeof reader.cancel === 'function') await reader.cancel();
+      else if (r && r.body && typeof r.body.cancel === 'function') await r.body.cancel();
+    } catch {
+      /* 源已结束或不可取消 */
+    }
+  };
+  const abortSink = () => {
+    if (aborted || committed) return;
+    aborted = true;
+    try {
+      const pendingCancel = reader?.cancel?.();
+      if (pendingCancel && typeof pendingCancel.catch === 'function') pendingCancel.catch(() => {});
+    } catch {
+      /* 源已结束 */
+    }
+    try {
+      if (typeof writable.abort === 'function') {
+        const pendingAbort = writable.abort();
+        if (pendingAbort && typeof pendingAbort.catch === 'function') pendingAbort.catch(() => {});
+      }
+    } catch {
+      /* sink 可能已关闭 */
+    }
+  };
+  const cancelled = _createHttpError('下载已取消', 499, 'SYSTEM_BACKUP_DOWNLOAD_CANCELLED');
+  const onAbort = () => {
+    abortSink();
+    abortReject(cancelled);
+  };
+  if (signal) signal.addEventListener('abort', onAbort, { once: true });
+  try {
+    r = await fetch(target, { headers, cache: 'no-store', ...(signal ? { signal } : {}) });
+    await _checkStatus(r, sentToken);
+    const contentType = r.headers.get('Content-Type') || '';
+    if (!contentType.toLowerCase().includes('application/zip')) {
+      throw _createHttpError('服务器未返回 ZIP 备份包，未下载文件', 422, 'SYSTEM_BACKUP_UNSUPPORTED');
+    }
+    const declared = Number(r.headers.get('Content-Length'));
+    if (!Number.isSafeInteger(declared) || declared <= 0 || declared > maxBytes) {
+      throw _createHttpError('备份包大小信息无效，未下载文件', 500, 'SYSTEM_BACKUP_INTEGRITY_FAILED');
+    }
+    if (!r.body || typeof r.body.getReader !== 'function') {
+      throw _createHttpError('当前浏览器不支持分块下载', 422, 'SYSTEM_BACKUP_UNSUPPORTED');
+    }
+    reader = r.body.getReader();
+    let received = 0;
+    for (;;) {
+      if (signal && signal.aborted) throw cancelled;
+      if (getApiSessionGeneration() !== generation) {
+        throw _createHttpError('登录会话已变化，下载已中止', 401, 'UNAUTHORIZED');
+      }
+      const { done, value } = await Promise.race([reader.read(), abortPromise]);
+      if (done) break;
+      if (getApiSessionGeneration() !== generation) {
+        throw _createHttpError('登录会话已变化，下载已中止', 401, 'UNAUTHORIZED');
+      }
+      const chunk = value;
+      received += chunk.byteLength;
+      if (received > maxBytes) {
+        throw _createHttpError('备份包超过大小上限，下载已中止', 500, 'SYSTEM_BACKUP_INTEGRITY_FAILED');
+      }
+      await writable.write(chunk);
+      if (typeof onProgress === 'function') onProgress({ received, total: declared });
+    }
+    if (received !== declared) {
+      throw _createHttpError('备份包大小与声明不符，未完成下载', 500, 'SYSTEM_BACKUP_INTEGRITY_FAILED');
+    }
+    // 关闭边界前再次确认取消与登录会话：不得把已写入内容当作成功提交。
+    if (signal && signal.aborted) throw cancelled;
+    if (getApiSessionGeneration() !== generation) {
+      throw _createHttpError('登录会话已变化，下载已中止', 401, 'UNAUTHORIZED');
+    }
+    await writable.close();
+    committed = true;
+    return { bytesWritten: received, contentDisposition: r.headers.get('Content-Disposition') || '' };
+  } catch (error) {
+    abortSink();
+    await cancelSource();
+    throw error;
+  } finally {
+    if (signal) signal.removeEventListener('abort', onAbort);
+    try {
+      reader?.releaseLock?.();
+    } catch {
+      /* reader 已释放/已取消 */
+    }
+  }
+}
+
 // 旧方法默认仍返回业务响应体；新增方法将同一响应的 body/tag 作为一个整体返回。
 export const api = {
   async get(url, options = {}) {
@@ -262,6 +390,10 @@ export const api = {
   getOriginal(url) {
     return api.get(url, { responseType: 'original' });
   },
+  // 备份整包流式下载：现有 JSON/原件方法一律不变；仅在浏览器支持用户可写流时由调用方使用。
+  downloadSystemBackup(url, writable, options = {}) {
+    return _downloadSystemBackup(url, writable, options);
+  },
   cachedGetWithMetadata(url, ttl = 30000) {
     return api.cachedGet(url, ttl, { withMetadata: true });
   },
@@ -280,9 +412,7 @@ export const api = {
   // F1 过渡元数据仍可缺省；整表复制额外传入其冻结的来源标签，快捷新增保持无前置条件。
   // 显式传入 revision（包括空值）不能降级为无标签请求；不补读、不重试。
   async postWithTransitionMetadata(url, data, options = {}) {
-    const supplied = Object.prototype.hasOwnProperty.call(options, 'revision')
-      ? _metadataOptions(options)
-      : options;
+    const supplied = Object.prototype.hasOwnProperty.call(options, 'revision') ? _metadataOptions(options) : options;
     return api.post(url, data, { ...supplied, withMetadata: false, withTransitionMetadata: true });
   },
 

@@ -6,6 +6,7 @@ import QuickHistoryControls from './QuickHistoryControls.vue';
 import QuickCleanupPreview from './QuickCleanupPreview.vue';
 import QuickRestoreReceipts from './QuickRestoreReceipts.vue';
 import QuickRestoreReviewDialog from './QuickRestoreReviewDialog.vue';
+import SystemBackupsPanel from './SystemBackupsPanel.vue';
 import { useDesignBaselines } from '../composables/useDesignBaselines.js';
 import { HISTORY_ORIGIN_LABELS, historyCapabilityLabel } from '../composables/useDesignBaselineComparison.js';
 import { isRestoreReceiptItem, shortDigest, shortRevision } from '../composables/quickHistoryLabels.js';
@@ -127,6 +128,7 @@ onDeactivated(() => {
       title="正式留档保存双份原件。快速记录由服务器后台的自动快照任务生成（后台任务运行时约每 5 分钟检查一轮），只含设计数据；本页可查看快速记录、逐条永久删除，或预览后经二次确认恢复到某条快速记录，实际运行情况请展开下方「自动快照状态（全局）」查看。产品数据库交换文件不含历史及原件，不是完整系统备份；手动正式留档不会自动清理。"
     />
     <QuickHistoryControls ref="controls" :active="active" @access-lost="loseArchiveAccess" />
+    <SystemBackupsPanel :active="active" @access-lost="loseArchiveAccess" />
     <div class="project-toolbar">
       <span id="archive-project-label">目标项目</span>
       <el-select

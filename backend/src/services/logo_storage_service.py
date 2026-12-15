@@ -6,10 +6,12 @@ DB 是唯一事实源；文件操作全部补偿式，顺序固定：
 """
 
 import logging
+import os
 import uuid
 from pathlib import Path
 
 from src.config import get_config
+from src.services import system_backup_guard
 from src.utils import is_safe_file_upload
 
 logger = logging.getLogger("src.logo_storage")
@@ -18,6 +20,10 @@ LOGO_ALLOWED_TYPES = ["image/jpeg", "image/png", "image/gif", "image/bmp", "imag
 LOGO_BLOCKED_EXTENSIONS = {".svg", ".xml"}
 MAX_LOGO_MB = 5
 MAX_LOGO_BYTES = MAX_LOGO_MB * 1024 * 1024
+_CREATE_MODE = 0o644
+# A UUID name is not collision-proof; retry a bounded number of fresh names and
+# never overwrite an existing file (O_EXCL) so prior bytes stay intact.
+_CREATE_ATTEMPTS = 8
 
 # 命名空间目录：项目 Logo 与机构预设 Logo 物理隔离
 PROJECT_NAMESPACE = "logos"
@@ -57,13 +63,31 @@ def read_bounded_upload(file) -> bytes:
     return content
 
 
+def _write_new_exclusive(directory: Path, rel_name: str, content: bytes) -> None:
+    """Create ``rel_name`` exclusively; never overwrite or follow an existing entry.
+
+    A UUID name is only a convention, not proof of freshness. ``O_EXCL`` +
+    ``O_NOFOLLOW`` make a pre-existing file (or a planted symlink) refuse creation
+    instead of truncating its bytes; the caller retries with a fresh name.
+    """
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    descriptor = os.open(directory / rel_name, flags, _CREATE_MODE)
+    with os.fdopen(descriptor, "wb") as stream:
+        stream.write(content)
+
+
 def prepare_new_file(namespace: str, content: bytes, ext: str) -> str:
     """事务外准备唯一新文件，返回相对文件名。"""
     upload_dir = namespace_dir(namespace)
     upload_dir.mkdir(parents=True, exist_ok=True)
-    rel_name = f"{uuid.uuid4().hex}.{ext}"
-    (upload_dir / rel_name).write_bytes(content)
-    return rel_name
+    for _ in range(_CREATE_ATTEMPTS):
+        rel_name = f"{uuid.uuid4().hex}.{ext}"
+        try:
+            _write_new_exclusive(upload_dir, rel_name, content)
+            return rel_name
+        except FileExistsError:
+            continue
+    raise OSError("Logo 文件命名冲突，未能独占创建")
 
 
 def copy_file_for_project(namespace: str, source_rel: str) -> str:
@@ -72,18 +96,35 @@ def copy_file_for_project(namespace: str, source_rel: str) -> str:
     content = source.read_bytes()
     upload_dir = namespace_dir(PROJECT_NAMESPACE)
     upload_dir.mkdir(parents=True, exist_ok=True)
-    rel_name = f"{uuid.uuid4().hex}.{source.suffix.lstrip('.') or 'png'}"
-    (upload_dir / rel_name).write_bytes(content)
-    return rel_name
+    suffix = source.suffix.lstrip(".") or "png"
+    for _ in range(_CREATE_ATTEMPTS):
+        rel_name = f"{uuid.uuid4().hex}.{suffix}"
+        try:
+            _write_new_exclusive(upload_dir, rel_name, content)
+            return rel_name
+        except FileExistsError:
+            continue
+    raise OSError("Logo 文件命名冲突，未能独占创建")
 
 
 def delete_file(namespace: str, rel_name: str) -> bool:
-    """删除文件；文件不存在返回 False，失败仅 warning 不抛错。"""
+    """删除文件；文件不存在返回 False，失败仅 warning 不抛错。
+
+    The unlink is a managed removal: it waits boundedly for an in-progress capture
+    (``removal_slot``) and reports the existing False/cleanup-incomplete result if
+    the wait expires — never a false "reclaimed" success and never a deferred
+    deletion.
+    """
     try:
         path = safe_resolve(namespace, rel_name)
         if not path.exists():
             return False
-        path.unlink()
+        try:
+            with system_backup_guard.removal_slot():
+                path.unlink()
+        except system_backup_guard.RemovalBlocked:
+            logger.warning("删除 Logo 文件暂缓（备份进行中，未确认回收） (namespace=%s, file=%s)", namespace, rel_name)
+            return False
         return not path.exists()
     except Exception as exc:  # noqa: BLE001 - 清理失败必须可观察但不阻断
         logger.warning("删除 Logo 文件失败 (namespace=%s, file=%s): %s", namespace, rel_name, exc)

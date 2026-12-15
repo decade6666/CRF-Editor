@@ -30,6 +30,7 @@ _ENV_OVERRIDE_MAP = {
     "CRF_DATABASE_PATH": ("database", "path"),
     "CRF_STORAGE_UPLOAD_PATH": ("storage", "upload_path"),
     "CRF_STORAGE_DESIGN_HISTORY_PATH": ("storage", "design_history_path"),
+    "CRF_STORAGE_SYSTEM_BACKUP_PATH": ("storage", "system_backup_path"),
     "CRF_SERVER_HOST": ("server", "host"),
     "CRF_SERVER_PORT": ("server", "port"),
     "CRF_TEMPLATE_PATH": ("template", "template_path"),
@@ -109,6 +110,8 @@ class DatabaseConfig(BaseModel):
 class StorageConfig(BaseModel):
     upload_path: str = "./uploads"
     design_history_path: str = ""
+    # C7 full-system backup root; empty means "database-parent/system_backups".
+    system_backup_path: str = ""
 
 
 class ServerConfig(BaseModel):
@@ -287,6 +290,19 @@ class AppConfig(BaseModel):
         """Private archive root; preserve link components for storage validation."""
         raw = self.storage.design_history_path
         path = Path(raw) if raw else Path(self.db_path).parent / "design_history"
+        return os.path.abspath(_CONFIG_DIR / path)
+
+    @property
+    def system_backup_root(self) -> str:
+        """C7 private full-backup root; defaults beside the (already-isolated) database.
+
+        ``abspath`` (not ``resolve``) preserves link components so storage validation
+        can reject a symlinked root rather than silently following it.
+        """
+        raw = self.storage.system_backup_path
+        path = Path(raw) if raw else Path(self.db_path).parent / "system_backups"
+        if path.is_absolute():
+            return os.path.abspath(path)
         return os.path.abspath(_CONFIG_DIR / path)
 
     @property

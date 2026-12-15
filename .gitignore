@@ -28,6 +28,7 @@ database/
 data/
 uploads/
 design_history/
+system_backups/
 
 # ==========================================
 # 根级截图目录（仅忽略仓库根 /docs/）
