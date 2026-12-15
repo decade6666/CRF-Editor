@@ -1,0 +1,35 @@
+{
+  "id": "c7-admin-ui",
+  "name": "c7-admin-ui",
+  "title": "C7E 管理员备份界面",
+  "description": "重做C7：按冻结API合同独立实现全局管理员备份面板和组合函数、宿主接线与挂载测试；不消费在途后端代码。",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "decade",
+  "assignee": "decade",
+  "createdAt": "2026-12-13",
+  "completedAt": "2026-12-15",
+  "branch": "task/system-full-backups",
+  "base_branch": "main",
+  "worktree_path": "/home/decade/crf-editor-c7",
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "11-15-system-full-backups",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "closure": {
+      "requested_on": "2026-12-15",
+      "basis": "User-directed administrative completion with C7; preserve local gate and worker history in C7 relay-state.",
+      "integrated_quality_acceptance": "FAIL",
+      "product_commit": "efba6ab5f8be554e99d30b358478bf740baf2489",
+      "parent_record": ".trellis/tasks/archive/2026-12/11-15-system-full-backups/relay-state.md",
+      "deployment_approved": false
+    }
+  }
+}

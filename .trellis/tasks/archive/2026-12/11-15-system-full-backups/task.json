@@ -1,0 +1,59 @@
+{
+  "id": "system-full-backups",
+  "name": "system-full-backups",
+  "title": "管理员每日全量备份与自动正式留档",
+  "description": "C7 六个执行子任务已集成交付；用户明确要求在已知验收未通过的情况下提交并标记完成、归档。产品与规范已分别本地提交；独立 T 的覆盖率下降、前端全套超时、未生成覆盖率及未运行扫描和终审均保留，不代表验收通过或获准部署。",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "decade",
+  "assignee": "decade",
+  "createdAt": "2026-11-15",
+  "completedAt": "2026-12-15",
+  "branch": "task/system-full-backups",
+  "base_branch": "main",
+  "worktree_path": "/home/decade/crf-editor-c7",
+  "commit": "efba6ab5f8be554e99d30b358478bf740baf2489",
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "12-13-c7-control-storage",
+    "12-13-c7-managed-file-guard",
+    "12-13-c7-capture-render",
+    "12-13-c7-jobs-api",
+    "12-13-c7-admin-ui",
+    "12-13-c7-integration-docs"
+  ],
+  "parent": "11-15-crf-versioned-delivery",
+  "relatedFiles": [],
+  "notes": "CURRENT2026-12-13: user requested reverting prior killed agent and new relay multi-task redo. Exact rollback18tracked +31new/progress recovered at /tmp/crf-c7-retired-candidate-r9v22yn1; no application changes remain. Prior candidate tests/coverage unreviewed and retired. Six child tasks planning, no new implementation writer. Proposed native Sonnet2slot graph frontend E alongside serial backend A→B→C→D, then F after all A-E; main owns graph/contracts/task metadata, each writer exclusive files/progress. Human approved six-task redo, including E additive useApi streaming, budget2 and declared dependency/ownership plan; baseline runs before dispatch. Updated review policy agy primary, Fable invocation/capability fallback; second independent required perspective retained. Earlier single-writer approval/backup denial-retry and initial reviews are historical in relay-state.md; no production/real-data/Git authority.",
+  "meta": {
+    "closure": {
+      "requested_on": "2026-12-15",
+      "authority": "用户明确要求：提交，然后收尾，记得标记为已完成",
+      "basis": "user_directed_administrative_completion_with_known_validation_failures",
+      "quality_acceptance": "FAIL",
+      "product_commit": "efba6ab5f8be554e99d30b358478bf740baf2489",
+      "spec_commit": "411770a837b82df0063f51bcf9c5f3a0aca65bde",
+      "independent_testing": "COMPLETED_FAIL",
+      "known_unmet_checks": [
+        "Backend tests PASS (4793 passed, 32 skipped); total coverage 19629/21358 < baseline 15718/16913 and src 19444/21139 < baseline 15535/16696.",
+        "Frontend npm test and coverage command exit 1: DeferredResponseIdentityT5.spec.js:61 timeout at 5000ms; frontend coverage reports absent. Unchanged isolated file passes, not a full-suite resolution.",
+        "Bandit unavailable: BLOCKED / NOT RUN; no installation.",
+        "Final primary and second read-only reviews NOT RUN."
+      ],
+      "additional_omissions": [
+        "C5 live browser acceptance",
+        "native Word/WPS/macOS",
+        "power-cut and production-scale testing",
+        "real backup or restore"
+      ],
+      "source_evidence": "/tmp/c7-independent-T-3a88qbci",
+      "commit_evidence": "/tmp/c7-closeout-ktRqs1",
+      "deployment_approved": false,
+      "merge_or_push_authorized": false
+    }
+  }
+}

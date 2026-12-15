@@ -1,0 +1,89 @@
+# C7 Implementation Plan — Multi-Task Restart Review
+
+## CURRENT Execution Override — 2026-12-13
+
+Use approved `research/multi-task-restart.md` for six child tasks/exact owners/dependencies and `research/multi-task-contracts.md` for consumed seams. Human now approved the recommended trusted-directory continuation; `research/redo-trusted-directory-continuation.md` supersedes the stronger F1 boundary and details the same11Afile successor dispatch. Historical global2/2 and F1 two failed repairs remain recorded; ONE additional consolidated round3, no reset/no automatic round4. Previous A writer and diagnostics host-completed; fresh Sonnet A successor only after plan-review dispositions/metadata gates. Keep B→C→D serial, E returned provisional, F after A–E; no task-wide T/R until all successful/quiescent. Main owns task artifacts except each writer's unique progress. Sections below retain the earlier one-writer checklist as historical validation context, NOT current ownership, model fallback or approval state. Current review policy: agy primary/Fable invocation fallback plus separate Fable perspective; latest strict agy plan review succeeded, not code acceptance.
+
+## 1. Gates and Execution Policy
+
+Baseline `main=f96a75a`; branch `task/system-full-backups`, worktree `/home/decade/crf-editor-c7`. Full tier because coherent DB/files, sensitive full-system content, job/publication/retention and UI/API boundaries can fail independently. Initial two concurrent read-only analyses completed; human chose narrow managed-file-removal protection on2026-12-12 and approved the final implementation plan via structured “批准并实施”. `task.py start` remains the execution activation gate; current state is authoritative in `relay-state.md`.
+
+Backend: direct native background `trellis-implement`, requested `sonnet`. Duration estimate **unknown** because implementation, synthetic concurrency/fault suites, baseline/full checks and anticipated fixes have no reliable current timing; no Channel route or invented estimate. Main owns all task artifacts except B's sole assigned `.trellis/tasks/11-15-system-full-backups/relay-progress.md`. B updates that compact progress snapshot at meaningful steps/before-after long checks/block/handback, never A's relay record. Operational metadata refinements do not change the approved source/acceptance scope. B handback is English, at most25 lines: Files Modified, Verification Results (commands/original exits/state/omissions), optional Open Questions; no full logs/diffs/transcript.
+
+Role policy is fixed in `relay-state.md`: Sonnet sole implementation writer and a NEW non-forked Sonnet testing-only session; requested agy/Gemini primary blocked before launch by unverifiable strict no-tools containment, so approved Opus operational fallback; Fable second read-only perspective. No claim of actual exposed identities or verified model diversity. No retrying a denied/failed verdict with a friendlier reviewer. No external project content has been sent.
+
+After approval, load `trellis-relay`/`trellis-before-dev`, run the documented start/context gates, then execute S1–S6 sequentially without per-stage approval. Do not deploy partially enabled code. Any material scope/limits/architecture change, missing mutation coverage, unsafe transfer, permission denial, ownership drift or exhausted repair budget stops for the human. At most two consolidated logical repair rounds; preserve separate same-issue two-failure diagnosis counters. Initial expected RED failures are not repair rounds. No code or runtime operation is authorized by the existence of this plan.
+
+## 2. Exclusive Write Boundaries
+
+Main owns this task's planning/operational records and branch decision log; it does not concurrently implement. Once final scope is approved, Sonnet owns the one quiescent implementation slice:
+
+- New cohesive backend `system_backup_*` services/control/storage/manifest/capture/reader/job/policy modules, dedicated router and closed schemas; no speculative unrelated abstraction.
+- Minimum direct integration in `backend/src/config.py`, `background_jobs.py`, `main.py` route/lifespan wiring, Logo/formal removal helpers and their specific call sites only where the approved gate requires it. Enforce exclusive no-overwrite managed-file creation in Logo preparation/copy and clone-copy helpers if needed to establish the immutable-publication invariant; RED collision tests first, no unrelated file-service rewrite. Reuse current serializers/frozen core/leases; do not alter Agent wire/auth/normal ownership, source export, general import/restore or C6 H3/H4.
+- New/affected backend tests and hermetic config/job fixture guards; `frontend/src/components/SystemBackupsPanel.vue`, `composables/useSystemBackups.js`, small admin host/label wiring and corresponding source/mount tests. All HTTP goes through useApi.
+- Synchronized README.md/README.en.md, root/backend/frontend module context/index, `.gitignore`, `.env.example` root-variable documentation, and narrowly affected cross-stack/database/security/spec pointers. Parent artifacts may receive a minimal C7 approach/integration pointer **by A only while B is quiescent**, never a parent-wide history rewrite; B cannot write any task artifact except its progress snapshot. Preserve required narratives in existing archive before authorized shortening.
+
+T/review roles are read-only/testing-only: no source/test/expected-output edits, dependency installs or peer dispatch. Main operational notes stay outside frozen implementation evidence; any affected implementation/spec/test write invalidates that evidence and requires re-freeze plus new independent T and appropriate fresh reviewers.
+
+No new dependencies/runners/scripts/build/CI/release process, real DB/config/credentials/uploads inspection, actual production backup/cleanup/restore, service8888/systemd/deployment, commit/merge/push/archive/worktree/branch removal or unrelated refactoring. Frontend setup may use existing lockfile `npm ci` without dependency changes only as covered by final approval; T never installs. Real browser/auth provisioning stays separately gated/deferred to C5, not borrowed from old C6 permissions.
+
+## 3. Sequential Implementation Slices
+
+| Slice | RED first, then minimal GREEN | Acceptance / hold point |
+| --- | --- | --- |
+| S1 — control, schema, inventory | Closed control/policy/run/due identity; safe default root/overlap/link checks; faithful private DB capture versus unchanged product-only exchange; explicit project/organization/history ownership, limits and known-missing failure; classify all actual backend file mutation sinks. | Test-only producer, no schedule. Prove WAL/private-state/case/index/sequence fidelity and every include/exclude; no real source data. Reject unsupported boundary rather than weakening it. |
+| S2 — removal protection, paired recovery image and reader | Real WAL/thread/Event tests around gate acquisition, pending commits/publication/delete/compensation/purge/rollback,2s removal result and capture deadline; then guarded helpers/coherent source anchoring/copy. Frozen-only N/2N pairs,zero/unowned/recycled/legacy/corrupt Logo; C2-compatible staged inserts and `full_set` reader/provenance/lineage. | Release removal protection before rendering; no broad write pause/Agent schema/error change, live re-read/repair/publication or parent C8 switch. AST inventory and actual races both required. Stop if coherent bounded capture cannot be demonstrated. |
+| S3 — verify/seal/reconcile and admin job/API | RED crash/fault points before/after seal/move/catalog commit/response; exact request/input replay; current-admin/revocation negatives. Own draining worker, manual202/status/catalog/detail/original/compare/report, streaming pins and bounded transport; delete preview/current-state binding. | Incomplete remains unusable; no background task detached from host, no arbitrary paths/upload/SQL. No restore endpoint. Test shutdown/disable/interrupted/manual replay and no old-point deletion. |
+| S4 — scheduling AND retention together | Pure due/attempt/high-water/clock functions, OS-local subprocess tests, startup latest-only grace/retry/overlap/disable;30day/optional-byte group planner and preview, manual/protection/latest-good/pin safety, unknown policy/generation and exact byte/time edges. Same-volume H2 reserve and ENOSPC races. | Never enable scheduled production before retention is complete. External policy/catalog/due not restored. No quick-ledger modification, H3/H4/fairness or pre-deletion to fit. Unsupported safe unlink retains/warns. |
+| S5 — independent admin UI | Real component behavior tests for global panel, schedule/zone/clock warning, manual confirm/request discovery, active-only polling, known and unknown outcome, auth/deactivation/A→B→A, set/project/record identity, original/report/transport, strict policy/delete preview confirmation and protected reasons. | No selected-live-project dependency for retained sets; no stale sensitive payload install, automatic retry/apply, misleading cancelled/complete/space claim, unsupported C8 controls or growth of project C6 controls. |
+| S6 — docs and whole-scope validation | Sync docs/spec/index/env/gitignore; verify all R1–R8/AC1–AC9/parent mappings, source rollback, default02:00/30days/size-off and finite envelope. Review actual complete diff and security-sensitive paths before freezing. | One integrated implementation, no deployment. Capture command exits, full dirty/untracked inventory and digests, baseline/new comparable exact coverage and omissions. |
+
+## 4. Test and Evidence Plan
+
+Before RED, measure the actual f96a75a backend/frontend baselines with the same commands/instrumentation used for acceptance. Historical C6 report numbers are provenance, not fresh baseline. Preserve existing failures separately; do not repair unrelated F violations or install missing tools. Required floor >=80% AND exact nondecrease in applicable backend/frontend measures, not rounded-percentage or focused-only claims.
+
+Expected new pytest modules (confirm real names when authored): `test_system_backup_control`, `_inventory`, `_capture`, `_capture_concurrency`, `_pairs`, `_manifest`, `_publication`, `_reader`, `_api`, `_jobs`, `_scheduler`, `_retention`, `_storage_safety`; also managed-file mutation inventory and hermetic environment tests. Reuse existing tests/fixtures rather than add a runner. Expected frontend source/mount suites cover SystemBackups and admin host wiring. Each test verifies one behavior; mock external rendering only where not the behavior under test. At least one real frozen pair and real file-backed WAL/file race are required; fake pair/clock fixtures are not parity/browser evidence.
+
+Critical matrices:
+- DB/users/accounts/private Agent/audit/revision/history/H2 retained, product full/user/project exports and import/clone exclusions unchanged; original source untouched, uncheckpointed WAL and legacy rows preserved.
+- File ownership including NULL/missing/orphan/shared canonical reference, organization Logo, old complete objects, sidecar/manifest/count/byte/depth bounds, aliases/case/link/hardlink/ancestor swap, wrong hash/type/schema and safe residual cleanup.
+- Gate acquisition/deletion ordering, concurrent mutation/restore/publication/purge, timeout/stop/cancel/error release, no claimed termination of a still-running thread; state coherency and no global editing pause.
+- N active including unowned; recycled excluded only from new rendering;0 active; exact fresh pairs; all forms/layout/annotations/OIDs/free text; source edits/purge after capture; no live C2 publication adapters or account impersonation.
+- Manual actor generation/role-loss, system actor0 provenance without auth widening, no-store and anonymous/owner/Agent/replay/status/download denials; no raw paths/credentials/design in control errors/logs.
+- Every capture/render/staged-insert/hash/fsync/move/catalog/response/crash gap; older points remain, durable run reconciles and failed pair never latest-good.
+- DST gap/repeat/time edit/timezone/restart/missed-day/forward-rollback/high-water/retry/supersession/overlap; same-date manual does not satisfy schedule; disabled jobs never start synthetic or real captures unintentionally.
+- Independent group age/size rules, latest verified usable and manual/protection/current reader/C8 pins, boundary equal timestamps, tombstone-before-unlink, failed unlink truthful exact retained bytes, H2 reserve and concurrent disk consumers.
+- Streaming outlives handler, source pins/spool deadlines/free space and bounded memory, transport failure does not mutate set completeness; package reads survive live purge; unproven project lifetimes refuse comparison.
+
+### Commands to Run Only After Final Approval
+
+Use explicit `cd` every Bash invocation. Backend venv path must be verified; unset proxy variables using the existing permitted scoped method, never dump environment/config. New root/env keys must be scrubbed by conftest and `test_test_environment_isolation.py`. Before enabling jobs in a test, inject/stub the C7 runner and use a temp root.
+
+```bash
+cd /home/decade/crf-editor-c7/backend && /home/decade/.venvs/crf-editor/bin/python -m pytest tests/test_system_backup_*.py -q --tb=short
+cd /home/decade/crf-editor-c7/backend && /home/decade/.venvs/crf-editor/bin/python -m pytest tests/test_background_jobs_flag.py tests/test_quick_history_loop.py tests/test_recycle_bin_cleanup.py tests/test_test_environment_isolation.py tests/test_design_baseline_exchange.py -q --tb=short
+cd /home/decade/crf-editor-c7/backend && /home/decade/.venvs/crf-editor/bin/python -m pytest --cov=src --cov=main --cov-report=term-missing:skip-covered --cov-report=json:/tmp/<task-evidence>/backend-coverage.json -q --tb=short
+cd /home/decade/crf-editor-c7/backend && /home/decade/.venvs/crf-editor/bin/python -m ruff format --check .
+cd /home/decade/crf-editor-c7/backend && /home/decade/.venvs/crf-editor/bin/python -m ruff check --select F <changed-python-files>
+cd /home/decade/crf-editor-c7/frontend && npm ci
+cd /home/decade/crf-editor-c7/frontend && npm test
+cd /home/decade/crf-editor-c7/frontend && npm run test:component
+cd /home/decade/crf-editor-c7/frontend && npm run lint
+cd /home/decade/crf-editor-c7/frontend && npm run build
+```
+
+Confirm each existing path/command before running. `<task-evidence>` is a task-scoped temporary evidence location, not an instruction to write a literal placeholder path or clean unknown files. Check existing Vitest coverage capability and original measurement invocation; no new dependency/script/config to manufacture coverage. Existing parity script is run against approved synthetic captured input and actual generated DOCX, with its real args recorded after fixture creation. Agent adapter tests are required only if its contract is affected; unchanged wire/fingerprint is asserted by regression. Run Bandit only if available; absence is BLOCKED/NOT RUN, no automatic install. Native Windows filesystem/Job/Word/WPS/desktop and production/large-data behavior are NOT RUN unless separately feasible/authorized.
+
+## 5. Freeze → Independent T → Final Review → Bounded Repair
+
+After Sonnet finishes all in-scope code/tests/docs/spec, inspect actual diff, inventory dirty AND untracked files, hash the full approved input state and quiesce writer. Dispatch NEW non-forked Sonnet testing-only agent to run approved checks and record each command/method, original exit, worktree/HEAD/state hash, scope/threshold/baseline, omissions and requested versus exposed identity. It does not self-fix/install/dispatch.
+
+Then two concurrent fresh read-only perspectives: approved Opus fallback primary for correctness/security/authority/storage/data compatibility and Fable second for capture/jobs/UI/protocol/acceptance/evidence. Read actual diff, not just writer summary; no fixes or source writes. Same-model/unexposed actual identities are reported honestly. agy remains pre-launch BLOCKED unless strict containment can be verified within the already-approved capability; do not expand tools/settings/transfer scope or retry around denial. Its task-only external exception is not used by a native fallback.
+
+Main consolidates verified in-scope findings to the sole Sonnet writer for at most two logical rounds. Any later affected write requires a new freeze, NEW T and fresh applicable two-perspective audit. Two unresolved targeted failures trigger the global independent-diagnosis checkpoint; budgets never reset or authorize extra work. At exhausted budget, report diagnosis/proposed next plan and wait. Unrelated/pre-existing findings are reported, not fixed.
+
+## 6. Completion / Rollback / Handoff
+
+Final status separates implemented versus PASS/FAIL/BLOCKED/NOT RUN checks and all acceptance omissions. Unit/API/component/fault tests do not establish real-browser or Windows/Word visuals. C5 owns B13–B15 real manual/scheduled/negative browser flows under separately permitted disposable setup; do not silently mark them passed or borrow old C6 runtime credentials. C8 receives verified versioned sets, reader/pin/control and explicit limits, not an implemented restore engine or auth-revival guarantee.
+
+Failed work/source rollback preserves private catalog/sets/manual records and never pre-deletes recovery points. New full policy lives only in external control, so no unknown YAML branch prevents older source startup; root config compatibility is tested. Interrupted staging/transport cleanup uses only identified task-owned paths with approved safe operations. No automatic production quota tuning, history/host cleanup, task status completion despite failed builds/tests, Git lifecycle or production action. Final artifact-only planning verification is path/size/JSON/diff review; no code tests are claimed for this current planning phase.

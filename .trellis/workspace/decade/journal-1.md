@@ -1656,3 +1656,48 @@ OID 大写功能已由用户在8888验收；独立记录测试宿主时钟回拨
 
 - 保留仓库外应用恢复材料及现有快照；旧规则备份/回执缺失需单独调查，不臆测原因、不重建为“原始回执”，也不扩大清理范围。
 - 本轮只独立提交并正常推送最终行政证据补记，最终HEAD/远端一致性记入私有交付回执；不追加第五轮修复，不改已验收的接线源文件。
+
+
+## Session 44: C7 用户指定完成归档（保留验收未通过项）
+<!-- trellis-session: v=2 fp=d59ac780042cabc4 -->
+
+**Date**: 2026-12-15
+**Task**: C7 用户指定完成归档（保留验收未通过项）
+**Branch**: `task/system-full-backups`
+
+### Summary
+
+按用户明确要求“提交，然后收尾，记得标记为已完成”，本地提交 C7 产品与规范，将 C7 及其六个执行子任务标记 completed 并归档。这里的完成是用户要求的任务行政收尾，不表示质量验收通过：独立 T 验收仍为 FAIL；后端覆盖率下降、前端全套超时且覆盖率未生成、Bandit 缺失、最终两路审查未运行均保留。未执行新修复、依赖安装、合并、推送、部署或分支/工作树/测试证据清理。
+
+### Main Changes
+
+- 产品提交 efba6ab：64 个代码、测试、文档路径；规范提交 411770a：5 个 .trellis/spec 路径；正常提交门禁通过，未跳过钩子。
+- C7 与六个执行子任务归档至 .trellis/tasks/archive/2026-12/，task.json 均由 archive 命令标记 completed；父任务、C5、C8 和其他任务不关闭。
+- 任务元数据、relay-state 与本日志明确记录用户指定完成、质量验收 FAIL、未运行项和保留的外部临时证据，不将旧代理的失败或受阻交接改写为成功。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `efba6ab5f8be554e99d30b358478bf740baf2489` | feat(backup): 实现 C7 管理员系统全量备份与留档 |
+| `411770a837b82df0063f51bcf9c5f3a0aca65bde` | docs(spec): 同步 C7 全量备份合同与安全边界 |
+
+### Testing
+
+- [OK] PASS（既有独立 T）：后端全套 pytest-cov 命令退出 0，4793 passed、32 skipped；原始日志 /tmp/c7-independent-T-3a88qbci/backend.log。
+- [FAIL] 既有独立 T：总覆盖率 19629/21358=91.904673% < 基线 15718/16913=92.934429%；src 19444/21139=91.981645% < 基线 15535/16696=93.046239%；不因高于 80% 而放行。
+- [FAIL] 既有独立 T：npm test 退出 1，node:test 1284 通过，Vitest 1680 通过、1 超时；Vitest coverage 命令也因 DeferredResponseIdentityT5.spec.js:61 的 5000ms 超时退出 1，未生成当前前端覆盖率报告。
+- [OK] PASS（仅隔离诊断）：npm run test:component -- tests/component/DeferredResponseIdentityT5.spec.js 退出 0，1 项通过、2.95s；未改代码或超时，不能替代整套失败或证明根因。
+- [OK] PASS（既有独立 T）：npm run lint 退出 0，0 errors、3184 warnings（基线 3185）；npm run build 的临时目录构建退出 0。
+- [BLOCKED / NOT RUN] Bandit 未安装，未进行安装；最终主审和第二只读审查均未运行。C5 真实浏览器、原生 Word/WPS/macOS、断电/生产规模、真实备份恢复均未运行。
+- [OK] PASS（本轮提交前）：70 份冻结输入散列一致，64 产品与 5 规范路径核对无越界；gitleaks 无泄漏、语法、Ruff 格式和空白门禁通过。收尾只改任务/日志，不重跑业务测试或修改验收口径。
+
+### Status
+
+[LIMITED] **已按用户要求完成任务收尾；质量验收仍为 FAIL。**
+
+### Next Steps
+
+- 保留 /tmp/c7-independent-T-3a88qbci、/tmp/c7-closeout-ktRqs1 和历史恢复证据；任何清理需要另行授权。
+- 本任务按用户要求结束；后续若要解除验收缺口，需另行批准有效补测和前端整套超时诊断，不自动增加第 13 轮；Bandit 安装需单独授权。
+- 仅完成本地提交；不合并到 main、不推送、不部署、不操作 systemd/8888、不删除分支或工作树。

@@ -1,0 +1,35 @@
+{
+  "id": "c7-control-storage",
+  "name": "c7-control-storage",
+  "title": "C7A 私有控制库与存储协议",
+  "description": "重做C7：私有控制库、根目录配置、封闭清单与基础类型；只写分配路径，测试隔离，不含捕获引擎或调度。",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "decade",
+  "assignee": "decade",
+  "createdAt": "2026-12-13",
+  "completedAt": "2026-12-15",
+  "branch": "task/system-full-backups",
+  "base_branch": "main",
+  "worktree_path": "/home/decade/crf-editor-c7",
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "11-15-system-full-backups",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "closure": {
+      "requested_on": "2026-12-15",
+      "basis": "User-directed administrative completion with C7; preserve local gate and worker history in C7 relay-state.",
+      "integrated_quality_acceptance": "FAIL",
+      "product_commit": "efba6ab5f8be554e99d30b358478bf740baf2489",
+      "parent_record": ".trellis/tasks/archive/2026-12/11-15-system-full-backups/relay-state.md",
+      "deployment_approved": false
+    }
+  }
+}

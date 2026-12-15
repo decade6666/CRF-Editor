@@ -1,0 +1,35 @@
+{
+  "id": "c7-capture-render",
+  "name": "c7-capture-render",
+  "title": "C7C 一致捕获与包内双Word",
+  "description": "重做C7：消费已返回A/B合同后实现一致DB与受管文件捕获、全项目双Word、封存和纯包读取；不写共享控制、文件保护、HTTP或后台文件。",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "decade",
+  "assignee": "decade",
+  "createdAt": "2026-12-13",
+  "completedAt": "2026-12-15",
+  "branch": "task/system-full-backups",
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "11-15-system-full-backups",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "closure": {
+      "requested_on": "2026-12-15",
+      "basis": "User-directed administrative completion with C7; preserve local gate and worker history in C7 relay-state.",
+      "integrated_quality_acceptance": "FAIL",
+      "product_commit": "efba6ab5f8be554e99d30b358478bf740baf2489",
+      "parent_record": ".trellis/tasks/archive/2026-12/11-15-system-full-backups/relay-state.md",
+      "deployment_approved": false
+    }
+  }
+}

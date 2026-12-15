@@ -1,0 +1,16 @@
+# A Round1 Main Recheck — F1 still unresolved
+
+Original A successor `c7A-repair1/a5525f36cc72adbef` completed host lifecycle; main read actual scope/source/interfaces and reran original synthetic acceptance on fresh `/tmp` paths, without source edits or real data.
+
+- Command/method: existing backend venv `python -I` synthetic ControlStore/manifest/owner checks, explicit worktree import and development/job-disable, original **exit1**.
+- Evidence `/tmp/c7-main-A-r1-recheck-zo3flgjq/report.json`.
+- F1 initial root-link refusal: PASS, no unintended creation at initialization.
+- F1 subsequent access after root replacement: **FAIL**. Initialize safe control root, preserve it under another temp name, put an initialized synthetic control DB in another temp directory, replace original root with a symlink to that directory, then call the SAME ControlStore.save_policy. It succeeds rather than refusing. Actual source `_ensure` caches initialized state; `_connect` still calls sqlite3.connect by raw stored path without re-establishing validated root/file identity at each access. This is the original ALL-control-access/no-unintended-write criterion, not a new issue/reset or unrelated hardening.
+- F2 required typed provenance/project lifecycle fields are present and required in the closed manifest. Main checked actual types/required factory and writer's corresponding test inventory. This is consumed-interface verification, not complete C8 or final-security acceptance.
+- F3 original restore-owner→manual-full case: PASS,409busy. Main read transactional one-row ownership implementation; writer local tests cover reverse order/due/retry/connections. Full integrated T remains NOT RUN.
+
+Counters: global round1 of2 was dispatched/returned; F1 stable criterion has **one unsuccessful targeted repair**. Original reproduction/expected RED is not an extra failure. F2/F3 original acceptance closed at this gate. A/B/C/D dependency remains blocked by F1; no task-wide testing/review. No second failure yet, so do not claim/run two-failure diagnostic escalation or reset old unknown issue history.
+
+Proposed round2 is ONLY F1, same11A paths and progress-A, no changed requirement/caps/extra owner. Need refuse unsafe root/control-file/ancestor identity both at initialization and at subsequent transactions, including after cached initialization. Verify before any unintended SQLite side effect; do not merely detect after writing or call backup_root once again while ignoring the check/open gap. Preserve supported-platform private storage safety, fail closed when capability is unavailable, no permission/provider/dependency expansion. RED after-initialization root/control-file replacement, safe unchanged repeated access, unlink/link/identity/permission/concurrency cases; main reruns SAME original access reproduction and existing160+ regressions.
+
+Successor has returned; original continuation schema remains unavailable in this host. A new native call is a new accountable writer and needs explicit same-scope ownership handoff approval. No second repair dispatched at this record. If round2 still fails, global budget exhausted: stop with diagnosis/proposed next plan and await user, not a third blind attempt or a new child budget. If two same-issue failures occur, global two-failure diagnosis rules also apply but grant no extra repair round.

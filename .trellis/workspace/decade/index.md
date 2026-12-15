@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 43
-- **Last Active**: 2026-12-06
+- **Total Sessions**: 44
+- **Last Active**: 2026-12-15
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~1658 | Active |
+| `journal-1.md` | ~1703 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 44 | 2026-12-15 | C7 用户指定完成归档（保留验收未通过项） | `efba6ab5f8be554e99d30b358478bf740baf2489`, `411770a837b82df0063f51bcf9c5f3a0aca65bde` | `task/system-full-backups` |
 | 43 | 2026-12-06 | 中继接线带保留验收与本地交付 | `76e57f7`, `55f0a5c`, `8090ea2` | `docs/relay-autonomy-wiring` |
 | 42 | 2026-11-28 | C3 历史差异与修订说明验收收尾 | `9e5ff63`, `c59402d` | `task/crf-c3` |
 | 41 | 2026-11-28 | 管理员正式留档与冻结渲染验收收尾 | `6a9be80`, `e7e0a3a` | `task/crf-c2` |

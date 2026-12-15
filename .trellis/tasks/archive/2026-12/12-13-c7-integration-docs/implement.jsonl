@@ -1,0 +1,7 @@
+{"file": ".trellis/tasks/11-15-system-full-backups/research/multi-task-restart.md", "reason": "Main-owned six-slice exact ownership/readiness/resource/repair/T gates; old candidate retired, no in-flight input consumption."}
+{"file": ".trellis/tasks/11-15-system-full-backups/research/multi-task-contracts.md", "reason": "Frozen safe Python/HTTP/streaming/pagination/error/lookup contracts; main owns amendments, slice A cannot approve its own scope."}
+{"file": ".trellis/spec/guides/stored-data-compatibility.md", "reason": "Five compatibility checks: legacy, copy/import/restore, case/identity, free text and rollback."}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "RED-first owned-scope checks and exact baseline/results; no whole-task acceptance before all slices return."}
+{"file": ".trellis/tasks/11-15-system-full-backups/research/F-current-launch-brief.md", "reason": "CURRENT original-approved F16path integration/docs ownership after A-E quiescent PASS; exact tests/limits/no predecessor repair/independent T gates."}
+{"file": ".trellis/tasks/11-15-system-full-backups/research/redo-round11-main-pass.md", "reason": "CURRENT E fresh0-to1 main gate PASS; predecessor generation mismatch resolved, partial F backend4tests retained, no whole-task acceptance."}
+{"file": ".trellis/tasks/11-15-system-full-backups/research/F-service-recovery-finish-brief.md", "reason": "CURRENT user continuation after service failure: recovered all16Fchanges, main5backend+42nodePASS, one same-scope Sonnet finisher, no predecessor rewrite/new repair budget."}

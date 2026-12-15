@@ -1,0 +1,6 @@
+{"file": ".trellis/tasks/11-15-system-full-backups/research/multi-task-restart.md", "reason": "Original six-slice ownership/history, task safety/T/final audit gates; current round12 six-file exception is explicit and bounded."}
+{"file": ".trellis/tasks/11-15-system-full-backups/research/multi-task-contracts.md", "reason": "Main-owned frozen HTTP contract with approved exact domain-error allowlist and distinct16MiB producer/64MiB transport protections."}
+{"file": ".trellis/spec/guides/stored-data-compatibility.md", "reason": "Legacy/copy/import/restore/case/free-text/rollback compatibility preserved by all fixes."}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "RED before repair, exact state/commands/results, minimal changes and honest omissions."}
+{"file": ".trellis/tasks/11-15-system-full-backups/research/F-main-contract-triage.md", "reason": "Main8verified synthetic failures and source anchors; separate confirmed failures from cap-layer clarification and quality-only duplication."}
+{"file": ".trellis/tasks/11-15-system-full-backups/research/redo-round12-fable-brief.md", "reason": "CURRENT user-selected agy-then-Fable round12 EXACT6files, closed safe mapping/limits/source exclusion/TDD/stop/no automatic13; progress-D sole task exception."}
