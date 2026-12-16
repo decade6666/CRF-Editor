@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import os
 import sqlite3
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -621,3 +624,392 @@ def test_should_refuse_publication_when_record_validator_refuses(
     assert exc.value.code == "SYSTEM_BACKUP_STORAGE_FULL"
     _assert_refused_before_publication(config, store, refused_run, prior, spy)
     store.close()
+
+
+# --- fresh round1: publication boundary and identity checks --------------
+
+
+@pytest.mark.integration
+def test_publication_reconciliation_handles_missing_and_mismatched_set_identity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, run_id = _build(tmp_path)
+    config = _config(tmp_path, db)
+    store = control.ControlStore(config)
+    real_register = control.ControlStore.register_set
+    real_transition = control.ControlStore.transition
+
+    def swallow(self, target_run_id, *, to, **kwargs):
+        if to == "complete":
+            return self.get_run(target_run_id)
+        return real_transition(self, target_run_id, to=to, **kwargs)
+
+    monkeypatch.setattr(control.ControlStore, "register_set", lambda self, descriptor: None)
+    monkeypatch.setattr(control.ControlStore, "transition", swallow)
+    descriptor = service.run_full_backup(config, run_id, stop=lambda: False, control=store)
+    monkeypatch.setattr(control.ControlStore, "register_set", real_register)
+    monkeypatch.setattr(control.ControlStore, "transition", real_transition)
+    from src.services import system_backup_storage as storage
+
+    target = storage.backup_root(config) / "sets" / descriptor.set_id
+    manifest_path = target / "manifest.json"
+    original = manifest_path.read_bytes()
+
+    mismatched = store.get_run(run_id)
+    from dataclasses import replace
+
+    wrong = replace(mismatched, set_id="f" * 32)
+    with pytest.raises(SystemBackupError):
+        service._verify_published_set(target, wrong)
+    with pytest.raises(SystemBackupError):
+        service._verify_published_set(target, replace(mismatched, origin="manual"))
+
+    manifest_path.write_bytes(original + b" ")
+    with pytest.raises(SystemBackupError):
+        service._verify_published_set(target, mismatched)
+
+    manifest_path.write_bytes(original)
+    monkeypatch.setattr(service, "MAX_MANIFEST_BYTES", 1)
+    with pytest.raises(SystemBackupError):
+        service._verify_published_set(target, mismatched)
+    monkeypatch.undo()
+
+    manifest_path.unlink()
+    with pytest.raises(SystemBackupError):
+        service._verify_published_set(target, mismatched)
+
+
+@pytest.mark.integration
+def test_publication_reconciliation_fails_publishing_run_without_set_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, run_id = _build(tmp_path)
+    config = _config(tmp_path, db)
+    store = control.ControlStore(config)
+    for phase in ("capturing", "rendering", "verifying", "publishing"):
+        store.transition(run_id, to=phase)
+    with pytest.raises(SystemBackupError):
+        service.run_full_backup(config, run_id, stop=lambda: False, control=store)
+
+
+@pytest.mark.integration
+def test_reconcile_publishing_run_without_set_id_fails_safely(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    db, run_id = _build(tmp_path)
+    config = _config(tmp_path, db)
+    store = control.ControlStore(config)
+    store.transition(run_id, to="capturing")
+    store.transition(run_id, to="rendering")
+    store.transition(run_id, to="verifying")
+    store.transition(run_id, to="publishing")
+    assert service.reconcile_publication(config, store, run_id) == "failed"
+    run = store.get_run(run_id)
+    assert run.status == "failed" and run.error_code == "SYSTEM_BACKUP_INTEGRITY_FAILED"
+
+
+# --- service boundary, provenance and identity validation -----------------
+
+
+@pytest.mark.integration
+def test_should_refuse_fifo_manifest_during_reconciliation_without_hanging(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config, store, run_id, descriptor = _publishing_after_lost_catalog(tmp_path, monkeypatch)
+    set_dir = Path(config.system_backup_root) / "sets" / descriptor.set_id
+    manifest_path = set_dir / "manifest.json"
+    manifest_path.unlink()
+    os.mkfifo(manifest_path, 0o600)
+    script = """
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from src.config import AppConfig, DatabaseConfig, StorageConfig
+from src.services import system_backup_control as control
+from src.services import system_backup_service as service
+from src.services.system_backup_errors import SystemBackupError
+config = AppConfig(
+    database=DatabaseConfig(path=sys.argv[2]),
+    storage=StorageConfig(upload_path=sys.argv[3], system_backup_path=sys.argv[4]),
+)
+store = control.ControlStore(config)
+try:
+    service.reconcile_publication(config, store, sys.argv[5])
+except SystemBackupError as exc:
+    sys.exit(0 if exc.code == "SYSTEM_BACKUP_INTEGRITY_FAILED" else 1)
+sys.exit(1)
+"""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            script,
+            str(Path(service.__file__).resolve().parents[2]),
+            config.db_path,
+            config.upload_path,
+            config.system_backup_root,
+            run_id,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert manifest_path.is_fifo()
+    run = store.get_run(run_id)
+    assert run.status == "failed" and run.error_code == "SYSTEM_BACKUP_INTEGRITY_FAILED"
+    assert run.set_id == descriptor.set_id
+    assert store.latest_usable_set() is None
+    store.close()
+
+
+@pytest.mark.integration
+def test_should_retain_publishing_set_id_after_publish_failure_and_project_status(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from src.services import system_backup_admin as admin
+    from src.services import system_backup_scheduler as scheduler
+
+    db, run_id = _build(tmp_path)
+    config = _config(tmp_path, db)
+    store = control.ControlStore(config)
+    seen: list[str] = []
+
+    def fail_publish(context, descriptor):
+        seen.append(descriptor.set_id)
+        raise SystemBackupError("SYSTEM_BACKUP_INTEGRITY_FAILED", "合成发布失败", 422)
+
+    monkeypatch.setattr(service, "_publish", fail_publish)
+    with pytest.raises(SystemBackupError):
+        service.run_full_backup(config, run_id, stop=lambda: False, control=store)
+    run = store.get_run(run_id)
+    assert seen and run.status == "failed"
+    assert run.set_id == seen[0]
+    assert run.error_code == "SYSTEM_BACKUP_INTEGRITY_FAILED"
+    observation = scheduler.LocalObservation(local_date="2026-12-13", hour=12, minute=0, zone="CST", offset_minutes=480)
+    body = admin.status_payload(config, store, host=None, observation=observation)
+    assert body["active_run"] is None
+    assert body["last_outcome"]["id"] == run_id
+    assert body["last_outcome"]["status"] == "failed"
+    assert body["last_outcome"]["set_id"] == seen[0]
+    assert body["last_outcome"]["error"] == {
+        "code": "SYSTEM_BACKUP_INTEGRITY_FAILED",
+        "detail": "合成发布失败",
+    }
+    assert body["last_outcome"]["progress"] == {"projects_done": 0, "projects_total": None}
+    assert body["storage"]["retained_bytes"] == 0
+    store.close()
+
+
+@pytest.mark.integration
+def test_deadline_and_reserve_check_boundaries(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = lambda: 100.0
+    deadline = service._Deadline(None, 50.0, clock)
+    with pytest.raises(service.inventory.CaptureDeadline):
+        deadline.check()
+    deadline = service._Deadline(lambda: True, 500.0, clock)
+    with pytest.raises(service.inventory.BackupStopped):
+        deadline.check()
+    service._Deadline(None, 500.0, clock).check()
+
+    db, _run_id = _build(tmp_path)
+    config = _config(tmp_path, db)
+    target = Path(config.system_backup_root)
+    limits = BackupLimits()
+    monkeypatch.setattr(service.os, "statvfs", lambda *a, **k: (_ for _ in ()).throw(OSError("no stat")))
+    with pytest.raises(SystemBackupError) as caught:
+        service._reserve_check(config, target, 1, limits)
+    assert caught.value.code == "SYSTEM_BACKUP_STORAGE_FULL"
+
+    class _ShortStats:
+        f_bavail = 0
+        f_frsize = 1
+
+    monkeypatch.setattr(service.os, "statvfs", lambda *a, **k: _ShortStats())
+    monkeypatch.setattr(service, "_device_id", lambda _p: 1)
+    monkeypatch.setattr(service, "_protection_headroom", lambda _c: 0)
+    with pytest.raises(SystemBackupError) as short:
+        service._reserve_check(config, target, 0, limits)
+    assert short.value.code == "SYSTEM_BACKUP_STORAGE_FULL"
+
+
+@pytest.mark.integration
+def test_fsync_directory_rejects_path_outside_private_root(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    outside = tmp_path / "outside"
+    root.mkdir()
+    outside.mkdir()
+    with pytest.raises(SystemBackupError) as caught:
+        service._fsync_directories({outside}, root)
+    assert caught.value.code == "SYSTEM_BACKUP_INTERNAL"
+
+
+@pytest.mark.integration
+def test_app_version_reads_package_or_falls_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_loader = service.json.loads
+    monkeypatch.setattr(service.json, "loads", lambda _blob: {"version": "1.2.3"})
+    assert service._app_version() == "1.2.3"
+    monkeypatch.setattr(service.json, "loads", lambda _blob: {"other": 1})
+    assert service._app_version() == "unavailable"
+    monkeypatch.setattr(service.json, "loads", lambda _blob: (_ for _ in ()).throw(ValueError("bad json")))
+    assert service._app_version() == "unavailable"
+    monkeypatch.setattr(service.json, "loads", real_loader)
+
+
+@pytest.mark.integration
+def test_protection_headroom_wraps_unopenable_database(tmp_path: Path) -> None:
+    config = _config(tmp_path, tmp_path / "missing.db")
+    config.database = type(config.database)(path=str(tmp_path / "absent-dir" / "missing.db"))
+    with pytest.raises(SystemBackupError) as caught:
+        service._protection_headroom(config)
+    assert caught.value.code == "SYSTEM_BACKUP_INTERNAL"
+
+
+@pytest.mark.integration
+def test_provenance_requires_manual_actor_and_scheduled_due(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    db, run_id = _build(tmp_path)
+    config = _config(tmp_path, db)
+    store = control.ControlStore(config)
+    inv = SimpleNamespace(projects=[])
+    base = SimpleNamespace(
+        origin="manual",
+        run=SimpleNamespace(actor_user_id=None, actor_username=None, auth_version=None, capture_started_at=None),
+        run_id=run_id,
+        config=config,
+    )
+    with pytest.raises(SystemBackupError) as missing_actor:
+        service._provenance(base, store, inv, {}, "a" * 64, 1)
+    assert missing_actor.value.code == "SYSTEM_BACKUP_INVALID_INPUT"
+
+    scheduled = SimpleNamespace(
+        origin="scheduled",
+        run=SimpleNamespace(actor_user_id=None, actor_username=None, auth_version=None, capture_started_at=None),
+        run_id=run_id,
+        config=config,
+    )
+    scheduled.run_id = "f" * 32
+    with pytest.raises(SystemBackupError) as missing_due:
+        service._provenance(scheduled, store, inv, {}, "a" * 64, 1)
+    assert missing_due.value.code == "SYSTEM_BACKUP_INTERNAL"
+    scheduled.run_id = run_id
+    scheduled.run = SimpleNamespace(actor_user_id=1, actor_username="admin", auth_version=0, capture_started_at=None)
+    with pytest.raises(SystemBackupError) as bound_actor:
+        service._provenance(scheduled, store, inv, {}, "a" * 64, 1)
+    assert bound_actor.value.code == "SYSTEM_BACKUP_INVALID_INPUT"
+    store.close()
+
+    run = SimpleNamespace(origin="manual", actor_user_id=1, actor_username=None, auth_version=0)
+    with pytest.raises(SystemBackupError):
+        service._producer(run)
+    assert service._producer(SimpleNamespace(origin="scheduled")) == service.SYSTEM_PRODUCER
+    manual = SimpleNamespace(origin="manual", actor_user_id=1, actor_username="a", auth_version=0)
+    assert service._producer(manual).username == "a"
+
+
+@pytest.mark.integration
+def test_capture_progress_checks_stop_and_deadline() -> None:
+    from types import SimpleNamespace
+
+    context = SimpleNamespace(deadline=SimpleNamespace(_stop=lambda: True), clock=lambda: 0.0, capture_deadline=10.0)
+    with pytest.raises(service.inventory.BackupStopped):
+        service._capture_progress(context)(0, 0, 0)
+    context = SimpleNamespace(deadline=SimpleNamespace(_stop=None), clock=lambda: 100.0, capture_deadline=10.0)
+    with pytest.raises(service.inventory.CaptureDeadline):
+        service._capture_progress(context)(0, 0, 0)
+
+
+@pytest.mark.integration
+def test_verify_sealed_identity_rejects_mismatched_origin_actor_and_database(tmp_path: Path) -> None:
+    from src.services.system_backup_manifest import parse_manifest
+
+    db, run_id = _build(tmp_path)
+    config = _config(tmp_path, db)
+    store = control.ControlStore(config)
+    descriptor = service.run_full_backup(config, run_id, stop=lambda: False, control=store)
+    run = store.get_run(run_id)
+    manifest = parse_manifest(
+        (Path(config.system_backup_root) / "sets" / descriptor.set_id / "manifest.json").read_bytes()
+    )
+    service._verify_sealed_identity(run, manifest)
+    with pytest.raises(SystemBackupError):
+        service._verify_sealed_identity(run, dataclasses.replace(manifest, origin="manual"))
+    try:
+        wrong_db = dataclasses.replace(
+            manifest,
+            database_entry="database/other.sqlite3",
+            entries=tuple(
+                dataclasses.replace(entry, logical_name="database/other.sqlite3")
+                if entry.logical_name == manifest.database_entry
+                else entry
+                for entry in manifest.entries
+            ),
+        )
+    except SystemBackupError:
+        wrong_db = None
+    if wrong_db is not None:
+        with pytest.raises(SystemBackupError):
+            service._verify_sealed_identity(run, wrong_db)
+    store.close()
+
+
+@pytest.mark.integration
+def test_verify_published_set_rejects_manifest_db_entry_mismatch(tmp_path: Path) -> None:
+    from src.services.system_backup_manifest import parse_manifest
+
+    db, run_id = _build(tmp_path)
+    config = _config(tmp_path, db)
+    store = control.ControlStore(config)
+    real_register = control.ControlStore.register_set
+    real_transition = control.ControlStore.transition
+
+    def swallow(self, target_run_id, *, to, **kwargs):
+        if to == "complete":
+            return self.get_run(target_run_id)
+        return real_transition(self, target_run_id, to=to, **kwargs)
+
+    control.ControlStore.register_set = lambda self, descriptor: None
+    control.ControlStore.transition = swallow
+    try:
+        descriptor = service.run_full_backup(config, run_id, stop=lambda: False, control=store)
+    finally:
+        control.ControlStore.register_set = real_register
+        control.ControlStore.transition = real_transition
+    run = store.get_run(run_id)
+    target = Path(config.system_backup_root) / "sets" / descriptor.set_id
+    manifest_path = target / "manifest.json"
+    original = manifest_path.read_bytes()
+    manifest = parse_manifest(original)
+    entries = tuple(
+        dataclasses.replace(entry, byte_count=entry.byte_count + 1)
+        if entry.logical_name == manifest.database_entry
+        else entry
+        for entry in manifest.entries
+    )
+    forged = dataclasses.replace(manifest, entries=entries)
+    manifest_path.write_bytes(forged.to_bytes())
+    with pytest.raises(SystemBackupError):
+        service._verify_published_set(target, run)
+    manifest_path.write_bytes(original)
+    store.close()
+
+
+@pytest.mark.integration
+def test_should_translate_manifest_read_io_failure_to_safe_integrity_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, run_id = _build(tmp_path)
+    store = control.ControlStore(_config(tmp_path, db))
+
+    def unreadable(_path: Path, *, max_bytes: int) -> bytes:
+        raise OSError("synthetic manifest read failure")
+
+    monkeypatch.setattr(service.storage, "read_file_bounded", unreadable)
+    try:
+        with pytest.raises(SystemBackupError) as failure:
+            service._verify_published_set(tmp_path / "set", store.get_run(run_id))
+        assert failure.value.code == "SYSTEM_BACKUP_INTEGRITY_FAILED"
+        assert failure.value.status_code == 422
+    finally:
+        store.close()

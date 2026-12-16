@@ -23,6 +23,8 @@ const {
   setsTotal,
   setsPage,
   selectedSet,
+  selectionLoading,
+  isRowTargetReady,
   projects,
   projectsTotal,
   projectsPage,
@@ -79,15 +81,21 @@ function storageText(value) {
   if (value === null || value === undefined) return '未知（服务器未提供）';
   return formatExactBytes(value);
 }
+const residualUnknown = computed(() =>
+  Boolean(status.value?.warnings?.some((item) => item.code === 'SYSTEM_BACKUP_RESIDUAL_UNKNOWN')),
+);
 const storageRows = computed(() => {
   const storage = status.value?.storage;
   if (!storage) return [];
+  const residualText = residualUnknown.value
+    ? `${formatExactBytes(storage.residual_bytes)}（已知下限，存在无法完整测量的残留）`
+    : formatExactBytes(storage.residual_bytes);
   return [
     ['保留完整备份', formatExactBytes(storage.retained_bytes)],
     ['手动备份', formatExactBytes(storage.manual_bytes)],
     ['保护中', formatExactBytes(storage.protection_bytes)],
     ['暂存（采集/发布）', `${formatExactBytes(storage.staging_bytes)} / ${formatExactBytes(storage.transport_bytes)}`],
-    ['残留（未回收）', formatExactBytes(storage.residual_bytes)],
+    ['残留（未回收）', residualText],
     ['可用空间', storageText(storage.free_bytes)],
     ['C6 预留', storageText(storage.c6_reserve_bytes)],
     ['同盘', storage.same_device === null ? '未知' : storage.same_device ? '是' : '否'],
@@ -98,12 +106,13 @@ const nextDueText = computed(() => {
   if (!due) return '无（定时未启用或无到期点）';
   return `${due.local_date} ${due.time}（${due.zone}，偏移 ${due.offset_minutes} 分钟）`;
 });
+const runErrorText = (run) => (run.error ? ` · 错误：${run.error.code}：${run.error.detail}` : '');
 const lastOutcomeText = computed(() => {
   const last = status.value?.last_outcome;
   if (!last) return '尚无运行结果';
   const origin = originLabel(last.origin);
   const when = last.completed_at || last.created_at;
-  return `${origin} · ${statusLabel(last.status)} · ${when}`;
+  return `${origin} · ${statusLabel(last.status)} · ${when}${runErrorText(last)}`;
 });
 const activeRunText = computed(() => {
   const activeRun = status.value?.active_run;
@@ -111,8 +120,9 @@ const activeRunText = computed(() => {
   const total = activeRun.progress.projects_total;
   const done = activeRun.progress.projects_done;
   const progress = total === null ? `${done} 个项目已处理（总数未知）` : `${done}/${total} 个项目`;
-  return `${originLabel(activeRun.origin)} · ${statusLabel(activeRun.status)} · ${progress}`;
+  return `${originLabel(activeRun.origin)} · ${statusLabel(activeRun.status)} · ${progress}${runErrorText(activeRun)}`;
 });
+const rowHintId = (setId) => `system-backups-row-hint-${setId}`;
 const manualStateText = computed(() => {
   if (manualUnknown.value) return '结果未确认；页面不会自动重试，请按请求编号查询';
   if (manualStatus.value) return statusLabel(manualStatus.value);
@@ -239,6 +249,11 @@ const downloadUnavailable = computed(
               {{ formatExactBytes(policyPreview.cleanup.eligible_bytes) }}；预计保留
               {{ formatExactBytes(policyPreview.cleanup.projected_retained_bytes) }}。
             </p>
+            <ul v-if="policyPreview.cleanup.warnings.length" class="system-backups-warn">
+              <li v-for="(warning, index) in policyPreview.cleanup.warnings" :key="index">
+                {{ warning.code }}：{{ warning.detail }}
+              </li>
+            </ul>
           </div>
           <div class="system-backups-actions">
             <el-button :disabled="policySaving" @click="closePolicyEditor">取消</el-button>
@@ -263,6 +278,11 @@ const downloadUnavailable = computed(
             {{ formatExactBytes(cleanupPreview.eligible_bytes) }}，预计保留
             {{ formatExactBytes(cleanupPreview.projected_retained_bytes) }}。
           </p>
+          <ul v-if="cleanupPreview.warnings.length" class="system-backups-warn">
+            <li v-for="(warning, index) in cleanupPreview.warnings" :key="index">
+              {{ warning.code }}：{{ warning.detail }}
+            </li>
+          </ul>
           <el-button type="danger" :disabled="cleanupBusy" @click="confirmCleanup">执行定时清理</el-button>
         </div>
       </section>
@@ -289,12 +309,40 @@ const downloadUnavailable = computed(
           <el-table-column label="项目" min-width="120">
             <template #default="{ row }">{{ row.active_project_count }}/{{ row.project_count }} 活动</template>
           </el-table-column>
-          <el-table-column label="操作" min-width="220">
+          <el-table-column label="操作" min-width="320">
             <template #default="{ row }">
-              <el-button link type="primary" @click="openSet(row.id)">选择集合</el-button>
-              <el-button link type="primary" @click="loadSetProjects(1)">查看项目</el-button>
-              <el-button link type="primary" @click="downloadFullSet">下载完整备份</el-button>
+              <el-button
+                link
+                type="primary"
+                :aria-pressed="isRowTargetReady(row.id) ? 'true' : 'false'"
+                :aria-describedby="isRowTargetReady(row.id) ? undefined : rowHintId(row.id)"
+                @click="openSet(row.id)"
+                >选择集合</el-button
+              >
+              <el-button
+                link
+                type="primary"
+                :disabled="!isRowTargetReady(row.id)"
+                :aria-describedby="isRowTargetReady(row.id) ? undefined : rowHintId(row.id)"
+                @click="loadSetProjects(1, row.id)"
+                >查看项目</el-button
+              >
+              <el-button
+                link
+                type="primary"
+                :disabled="!isRowTargetReady(row.id)"
+                :aria-describedby="isRowTargetReady(row.id) ? undefined : rowHintId(row.id)"
+                @click="downloadFullSet(row.id)"
+                >下载完整备份</el-button
+              >
               <el-button link type="danger" :disabled="cleanupBusy" @click="deleteSet(row.id)">删除集合</el-button>
+              <p v-if="!isRowTargetReady(row.id)" :id="rowHintId(row.id)" class="system-backups-row-hint">
+                {{
+                  selectionLoading
+                    ? '正在读取所选集合详情，请稍候后再查看项目或下载。'
+                    : '请先点击“选择集合”加载该集合，再查看项目或下载完整备份。'
+                }}
+              </p>
             </template>
           </el-table-column>
         </el-table>
@@ -476,6 +524,12 @@ const downloadUnavailable = computed(
 .system-backups-table {
   width: 100%;
   margin-top: 12px;
+}
+.system-backups-row-hint {
+  margin: 4px 0 0;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  line-height: 1.4;
 }
 .system-backups-compare {
   margin-top: 16px;

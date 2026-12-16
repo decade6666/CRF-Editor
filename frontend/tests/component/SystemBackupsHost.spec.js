@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { defineComponent, h, KeepAlive, ref } from 'vue';
+import { ElSelect } from 'element-plus';
 import { api } from '../../src/composables/useApi.js';
 import { settle } from './appTestHarness.js';
 import DesignBaselinesView from '../../src/components/DesignBaselinesView.vue';
@@ -126,6 +127,38 @@ describe('DesignBaselinesView 宿主接入全局备份面板', () => {
     await expand(wrapper);
     await settle();
     // 面板自身处理拒绝，宿主仍能展示“备份与留档”标题
+    expect(wrapper.text()).toContain('备份与留档');
+  });
+});
+
+describe('DesignBaselinesView 全局备份面板宿主生命周期', () => {
+  it('面板 access-lost 清空宿主所选项目并保留归档标题', async () => {
+    const calls = setup();
+    const get = calls.get;
+    get.mockImplementation(async (url) => {
+      if (url.startsWith('/api/admin/design-baseline-projects'))
+        return { items: [{ id: 11, name: '项目A', owner_username: '用户A' }], total: 1 };
+      if (url.endsWith('/policy')) return { generation: 1, policy: policy() };
+      if (url.endsWith('/status')) return status();
+      if (url.includes('/sets?')) return { items: [], total: 0, page: 1, limit: 20 };
+      if (url.includes('design-history?')) return { items: [], total: 0, formal_total: 0, quick_total: 0 };
+      throw new Error(`unexpected GET ${url}`);
+    });
+    const wrapper = mount(DesignBaselinesView);
+    await settle();
+    const select = wrapper
+      .findAllComponents(ElSelect)
+      .find((node) => node.attributes('data-test') === 'archive-project');
+    expect(select).toBeTruthy();
+    expect(select.props('modelValue')).toBe(null);
+    select.vm.$emit('update:modelValue', 11);
+    await settle();
+    expect(select.props('modelValue')).toBe(11);
+    const panel = wrapper.findComponent(SystemBackupsPanel);
+    expect(panel.props('active')).toBe(true);
+    panel.vm.$emit('access-lost');
+    await settle();
+    expect(select.props('modelValue')).toBe(null);
     expect(wrapper.text()).toContain('备份与留档');
   });
 });

@@ -385,3 +385,193 @@ def test_invalid_project_incarnation_rejected() -> None:
 def test_oversized_identifier_without_truncation_rejected() -> None:
     with pytest.raises(SystemBackupError):
         _base_manifest(provenance=_provenance(installation_id="i" * 129))
+
+
+# --- additional closed validation and member verification boundaries -------
+
+
+def test_reject_unknown_member_namespace() -> None:
+    with pytest.raises(SystemBackupError):
+        manifest.validate_logical_name("other/file.bin")
+
+
+@pytest.mark.parametrize(
+    "bad_entry",
+    [
+        manifest.ManifestEntry(logical_name="database/main.sqlite3", byte_count=-1, sha256="a" * 64),
+        manifest.ManifestEntry(logical_name="database/main.sqlite3", byte_count=1, sha256="short"),
+        manifest.ManifestEntry(logical_name="database/main.sqlite3", byte_count=True, sha256="a" * 64),
+    ],
+)
+def test_reject_invalid_manifest_entry_values(bad_entry: manifest.ManifestEntry) -> None:
+    with pytest.raises(SystemBackupError):
+        _base_manifest(entries=(bad_entry,))
+
+
+def test_reject_non_entry_in_entries_and_non_provenance_objects() -> None:
+    with pytest.raises(SystemBackupError):
+        _base_manifest(entries=("database/main.sqlite3",))
+    with pytest.raises(SystemBackupError):
+        _base_manifest(provenance="not-provenance")
+
+
+@pytest.mark.parametrize(
+    "bad_record",
+    [
+        manifest.RecordDescriptor(
+            record_id="a" * 32, project_id=1, sidecar_name="history/x.json", sidecar_sha256="b" * 64, sidecar_bytes=1
+        ),
+        manifest.RecordDescriptor(
+            record_id="a" * 32, project_id=0, sidecar_name="records/x.json", sidecar_sha256="b" * 64, sidecar_bytes=1
+        ),
+        manifest.RecordDescriptor(
+            record_id="a" * 32, project_id=1, sidecar_name="records/x.json", sidecar_sha256="b" * 64, sidecar_bytes=-1
+        ),
+    ],
+)
+def test_reject_invalid_record_descriptor_namespace_or_bounds(bad_record: manifest.RecordDescriptor) -> None:
+    with pytest.raises(SystemBackupError):
+        _base_manifest(records=(bad_record,))
+
+
+def test_reject_non_record_descriptor_and_case_collision_in_entries() -> None:
+    with pytest.raises(SystemBackupError):
+        _base_manifest(records=("record",))
+    entries = (
+        _entry("database/main.sqlite3", b"x"),
+        _entry("database/MAIN.sqlite3", b"y"),
+    )
+    with pytest.raises(SystemBackupError):
+        _base_manifest(entries=entries)
+
+
+def test_reject_bad_provenance_fields() -> None:
+    for over in (
+        {"renderer_version": "x" * 129},
+        {"capture_started_at": " bad "},
+        {"source_database_sha256": "Z" * 64},
+        {"source_database_bytes": -1},
+        {"actor_kind": "robot"},
+        {"auth_version": -1},
+    ):
+        with pytest.raises(SystemBackupError):
+            _base_manifest(provenance=_provenance(**over))
+
+
+def test_reject_bad_system_schedule_offset() -> None:
+    with pytest.raises(SystemBackupError):
+        _base_manifest(origin="scheduled", provenance=_system_provenance(schedule_offset_minutes=24 * 60 + 1))
+    with pytest.raises(SystemBackupError):
+        _base_manifest(origin="scheduled", provenance=_system_provenance(schedule_offset_minutes=True))
+
+
+@pytest.mark.parametrize(
+    "bad_project",
+    [
+        "project",
+        manifest.ProjectProvenance(project_id=0, deleted=False, incarnation="a" * 32, records_count=0),
+        manifest.ProjectProvenance(project_id=1, deleted=1, incarnation="a" * 32, records_count=0),
+        manifest.ProjectProvenance(project_id=1, deleted=False, incarnation="a" * 32, records_count=-1),
+    ],
+)
+def test_reject_invalid_project_provenance_types_and_values(bad_project) -> None:
+    with pytest.raises(SystemBackupError):
+        _base_manifest(provenance=_provenance(projects=(bad_project,)))
+
+
+def test_parse_requires_bytes_and_mapping_payload() -> None:
+    with pytest.raises(SystemBackupError):
+        manifest.parse_manifest("not-bytes")  # type: ignore[arg-type]
+    with pytest.raises(SystemBackupError):
+        manifest.parse_manifest(b"[]")
+
+
+def test_parse_rejects_bad_database_mapping_and_entry_types() -> None:
+    payload = json.loads(_base_manifest().to_bytes())
+    payload["database"] = {"logical_name": "database/main.sqlite3"}
+    with pytest.raises(SystemBackupError):
+        manifest.parse_manifest(json.dumps(payload).encode())
+
+    payload = json.loads(_base_manifest().to_bytes())
+    payload["entries"] = ["not-a-mapping"]
+    with pytest.raises(SystemBackupError):
+        manifest.parse_manifest(json.dumps(payload).encode())
+
+    payload = json.loads(_base_manifest().to_bytes())
+    payload["provenance"]["projects"] = "not-a-list"
+    with pytest.raises(SystemBackupError):
+        manifest.parse_manifest(json.dumps(payload).encode())
+
+
+def test_verify_members_wraps_missing_file_open_error(tmp_path: Path) -> None:
+    data = b"payload"
+    entries = (_entry("database/main.sqlite3", data),)
+    built = _base_manifest(entries=entries, database_bytes=len(data), database_sha256=_sha(data))
+    (tmp_path / "database").mkdir()
+    # The declared path is a dangling symlink: os.open raises FileNotFoundError.
+    (tmp_path / "database/main.sqlite3").symlink_to(tmp_path / "absent.bin")
+    with pytest.raises(SystemBackupError):
+        manifest.verify_members(tmp_path, built)
+
+
+def test_verify_members_rejects_same_size_hash_and_stream_size_drift(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = b"payload"
+    other = b"different"[: len(data)]
+    altered = (tmp_path / "hash").resolve()
+    altered.mkdir()
+    (altered / "database").mkdir()
+    (altered / "database/main.sqlite3").write_bytes(other)
+    built = _base_manifest(
+        entries=(_entry("database/main.sqlite3", data),), database_bytes=len(data), database_sha256=_sha(data)
+    )
+    with pytest.raises(SystemBackupError):
+        manifest.verify_members(altered, built)
+
+    # Simulate a file growing between the descriptor stat and the final stream check.
+    grown = (tmp_path / "grow").resolve()
+    grown.mkdir()
+    (grown / "database").mkdir()
+    (grown / "database/main.sqlite3").write_bytes(data)
+    real_fdopen = manifest.os.fdopen
+
+    class Growing:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def __enter__(self):
+            self._inner.__enter__()
+            return self
+
+        def __exit__(self, *exc):
+            return self._inner.__exit__(*exc)
+
+        def read(self, *args):
+            return self._inner.read(*args)
+
+        def fileno(self):
+            return self._inner.fileno()
+
+    def fdopen(*args, **kwargs):
+        stream = real_fdopen(*args, **kwargs)
+
+        class _St:
+            pass
+
+        fake = real_fstat(stream.fileno())
+
+        class _After:
+            def __init__(self):
+                self.st_size = fake.st_size + 1
+
+        monkeypatch.setattr(manifest.os, "fstat", lambda fd: _After() if fd == stream.fileno() else real_fstat(fd))
+        return stream
+
+    real_fstat = manifest.os.fstat
+    monkeypatch.setattr(manifest.os, "fdopen", fdopen)
+    try:
+        with pytest.raises(SystemBackupError):
+            manifest.verify_members(grown, built)
+    finally:
+        monkeypatch.setattr(manifest.os, "fstat", real_fstat)

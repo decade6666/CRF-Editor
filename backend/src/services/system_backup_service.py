@@ -902,13 +902,10 @@ def _verify_published_set(target: Path, run: RunView) -> manifest_module.BackupM
     from src.services import system_backup_reader as reader
 
     try:
-        size = (target / "manifest.json").lstat().st_size
-    except OSError as exc:
+        blob = storage.read_file_bounded(target / "manifest.json", max_bytes=MAX_MANIFEST_BYTES)
+    except (SystemBackupError, OSError) as exc:
         raise SystemBackupError(SYSTEM_BACKUP_INTEGRITY_FAILED, "发布备份集缺失或校验失败", 422) from exc
-    if size > MAX_MANIFEST_BYTES:
-        raise SystemBackupError(SYSTEM_BACKUP_INTEGRITY_FAILED, "发布备份集缺失或校验失败", 422)
     try:
-        blob = (target / "manifest.json").read_bytes()
         manifest = manifest_module.parse_manifest(blob, max_bytes=MAX_MANIFEST_BYTES)
         # The sealed manifest is canonical: any non-canonical/rewritten byte form is refused.
         if manifest.to_bytes() != blob:
@@ -951,7 +948,8 @@ def reconcile_publication(config: AppConfig, control: ControlStore, run_id: str)
             control.transition(run_id, to="failed", error_code=exc.code, error_detail=exc.detail)
             raise
         if not _catalog_contains(control, run.set_id):
-            total = sum(entry.byte_count for entry in manifest.entries) + (target / "manifest.json").stat().st_size
+            manifest_blob = manifest.to_bytes()
+            total = sum(entry.byte_count for entry in manifest.entries) + len(manifest_blob)
             control.register_set(
                 SetDescriptor(
                     set_id=run.set_id,
@@ -962,7 +960,7 @@ def reconcile_publication(config: AppConfig, control: ControlStore, run_id: str)
                     byte_count=total,
                     project_count=len(manifest.provenance.projects),
                     active_project_count=sum(1 for item in manifest.provenance.projects if not item.deleted),
-                    manifest_sha256=hashlib.sha256((target / "manifest.json").read_bytes()).hexdigest(),
+                    manifest_sha256=hashlib.sha256(manifest_blob).hexdigest(),
                     usable=True,
                 )
             )

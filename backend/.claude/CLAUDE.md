@@ -2,7 +2,7 @@
 
 # backend Module Notes
 
-> Last updated: 2026-12-15
+> Last updated: 2026-12-16
 
 ## Module Responsibilities
 - Provide REST APIs and the frontend static resource entry point.
@@ -10,7 +10,7 @@
 - Execute template `.db` import, project `.db` import / full-database merge, Word `.docx` import, Word export (eCRF / aCRF), and database export.
 - Provide user authentication, admin APIs, regular-user password change, project isolation, and the desktop release entry point.
 - Provide the weekly AI-assisted source-release automation: standalone CLI `scripts/weekly_release.py` (plan / bump-versions / tree-hash / publish) plus `.github/workflows/weekly-release.yml` — release-only Actions exception, default-off, no executable assets, no production deploy.
-- Provide C7 administrator full-system backup sets: private backup root/control policy, daily 02:00/manual engine capturing a faithful application DB image plus managed Logos/existing originals and generating new frozen eCRF/aCRF pairs for every active project, canonical manifest/verified pure reader, current-admin no-store API, bounded ZIP transport, retention/protection and background jobs. No automatic restore (C8 owns that).
+- Provide C7 administrator full-system backup sets: private backup root/control policy, daily 02:00/manual engine capturing a faithful application DB image plus managed Logos/existing originals and generating new frozen eCRF/aCRF pairs for every active project, canonical manifest/verified pure reader, current-admin no-store API, bounded ZIP transport, retention/protection and background jobs. No automatic restore (C8 owns that). C7 manifest reads reject nonregular/multilink entries before open; status tolerates uncataloged run sets, ZIP64 streams large members, and known/pending residuals are counted once with explicit incomplete-measurement warnings (§20).
 
 ## Key Entry Points
 - `backend/main.py`: creates the FastAPI app, registers routers, configures exception handling and security headers, validates configuration at startup, creates upload directories, initializes the database, and starts/stops the in-process background jobs (recycle-bin cleanup, Word-import temp sweep, C6 quick-history rounds), awaiting their drain before other shutdown cleanup; `should_enable_reload()` disables uvicorn hot reload when `CRF_ENV=production` (production runs are managed by systemd via `deploy/install-service.sh`).

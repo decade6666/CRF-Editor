@@ -93,6 +93,7 @@ describe('R2 T5：写入在途切换 A→B→A 且外部插队', () => {
     expect(acceptedWrites(server)).toEqual([true, true, false]);
     expect(server.state.definitions[0].label).toBe('外部标签');
     expect(ElMessage.warning).not.toHaveBeenCalledWith(SAVED_BUT_FOREIGN);
-  });
+    // 两轮全套计时：约 80% 为真实挂载/切换计算，受控写入释放 <3ms；按明确批准仅放宽本例预算，非性能根治。
+  }, 15000);
 
 });

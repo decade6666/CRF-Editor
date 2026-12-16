@@ -286,3 +286,32 @@ def test_should_refuse_symlinked_history_object_ancestor(populated: Path) -> Non
     os.symlink(real, objects)
     with pytest.raises(SystemBackupError):
         _capture(populated)
+
+
+# --- fresh round1: ownership, integrity and fault boundaries ---------------
+
+
+@pytest.mark.unit
+def test_inventory_reports_total_file_bytes(populated: Path) -> None:
+    result = _capture(populated)
+    assert result.file_bytes == sum(item.byte_count for item in result.files)
+    assert result.file_bytes > 0
+
+
+@pytest.mark.unit
+def test_inventory_refuses_bad_relative_path_and_non_directory_base(populated: Path) -> None:
+    with pytest.raises(SystemBackupError):
+        inventory._open_source(populated / "uploads", "../logo.png")
+    with pytest.raises(SystemBackupError):
+        inventory._open_source(populated / "uploads" / "logos" / "p1.png", "p1.png")
+
+
+@pytest.mark.unit
+def test_inventory_rejects_empty_and_non_bitmap_logo_bytes(populated: Path) -> None:
+    target = populated / "uploads" / "logos" / "p1.png"
+    target.write_bytes(b"")
+    with pytest.raises(SystemBackupError):
+        _capture(populated)
+    target.write_bytes(b"not-a-bitmap")
+    with pytest.raises(SystemBackupError):
+        _capture(populated)

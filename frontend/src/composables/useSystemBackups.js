@@ -58,6 +58,26 @@ export function isAccessLoss(failure) {
 export function isDefiniteRefusal(failure) {
   return Number.isInteger(failure?.status) && failure.status >= 400 && failure.status < 500;
 }
+const CLOSED_REFUSAL_PAIRS = new Set([
+  'SYSTEM_BACKUP_INVALID_INPUT:400',
+  'SYSTEM_BACKUP_NOT_FOUND:404',
+  'SYSTEM_BACKUP_BUSY:409',
+  'SYSTEM_BACKUP_UNAVAILABLE:409',
+  'SYSTEM_BACKUP_STALE_STATE:409',
+  'SYSTEM_BACKUP_PREVIEW_EXPIRED:409',
+  'SYSTEM_BACKUP_PREVIEW_MISMATCH:409',
+  'SYSTEM_BACKUP_PROTECTED:409',
+  'SYSTEM_BACKUP_PREVIEW_LIMIT:413',
+  'SYSTEM_BACKUP_REQUEST_LIMIT:413',
+  'SYSTEM_BACKUP_REQUEST_CONFLICT:409',
+]);
+export function isClosedRefusal(failure) {
+  return (
+    isString(failure?.code) &&
+    Number.isInteger(failure?.status) &&
+    CLOSED_REFUSAL_PAIRS.has(`${failure.code}:${failure.status}`)
+  );
+}
 export const failureText = (failure) => failure?.message || '请求失败';
 
 // ── 冻结 DTO 校验 ──
@@ -234,6 +254,32 @@ export function isCleanupResult(value) {
   return isWarnings(value.warnings);
 }
 
+export function classifyCleanupResult(result, expectedIds = []) {
+  const removedIds = [...result.removed_ids];
+  const removed = new Set(removedIds);
+  const expected = [...expectedIds];
+  const confirmedIds = expected.filter((id) => removed.has(id));
+  const warningDetails = result.warnings.map((item) => `${item.code}：${item.detail}`).join('；');
+  const hasNoSafePoint = result.warnings.some((item) => item.code === 'SYSTEM_BACKUP_NO_SAFE_POINT');
+  let kind;
+  if (hasNoSafePoint) kind = 'no-safe-point';
+  else if (result.residual_bytes > 0) kind = 'residual';
+  else if (confirmedIds.length < expected.length || !result.cleanup_complete) kind = 'partial';
+  else if (expected.length === 0) kind = result.warnings.length ? 'warnings' : 'noop';
+  else if (result.warnings.length) kind = 'warnings';
+  else kind = 'complete';
+  return {
+    kind,
+    removedIds,
+    confirmedIds,
+    expectedIds: expected,
+    residualBytes: result.residual_bytes,
+    warnings: result.warnings,
+    warningDetails,
+    cleanupComplete: result.cleanup_complete,
+  };
+}
+
 // ── 策略表单 ──
 
 const MAX_POLICY_INTEGER = Number.MAX_SAFE_INTEGER;
@@ -311,6 +357,7 @@ export function useSystemBackups(active, onAccessLost = () => {}) {
   const setsTotal = ref(0);
   const setsPage = ref(1);
   const selectedSet = ref(null);
+  const selectionLoading = ref(false);
   const projects = ref([]);
   const projectsTotal = ref(0);
   const projectsPage = ref(1);
@@ -363,8 +410,11 @@ export function useSystemBackups(active, onAccessLost = () => {}) {
   const current = (scope) =>
     !disposed && active.value && expanded.value && scope.session === currentSession() && scope.lifetime === lifetime;
 
-  function clearSelection() {
-    selectedSet.value = null;
+  function clearSelection({ keepSet = false } = {}) {
+    projectsTicket += 1;
+    recordsTicket += 1;
+    selectionLoading.value = false;
+    if (!keepSet) selectedSet.value = null;
     projects.value = [];
     projectsTotal.value = 0;
     projectsPage.value = 1;
@@ -599,10 +649,9 @@ export function useSystemBackups(active, onAccessLost = () => {}) {
     if (!current(scope)) return;
     // 离开原集合的选择：中止仍在进行的整包下载，避免把旧集合写入原本命名的文件。
     if (selectedSet.value && selectedSet.value.id !== setId) cancelDownloads();
+    clearSelection({ keepSet: true });
     const ticket = ++projectsTicket;
-    selectedProject.value = null;
-    records.value = [];
-    selectedRecord.value = null;
+    selectionLoading.value = true;
     try {
       const result = await api.get(`${SYSTEM_BACKUPS_BASE}/sets/${setId}`);
       if (!current(scope) || ticket !== projectsTicket) return;
@@ -617,11 +666,18 @@ export function useSystemBackups(active, onAccessLost = () => {}) {
       }
       error.value = `备份集合详情读取失败：${failureText(failure)}`;
       ElMessage.error(error.value);
+    } finally {
+      if (current(scope) && ticket === projectsTicket) selectionLoading.value = false;
     }
   }
 
-  async function loadSetProjects(nextPage = 1) {
-    if (!selectedSet.value || disposed || !active.value) return;
+  function isRowTargetReady(setId) {
+    return !selectionLoading.value && Boolean(selectedSet.value) && selectedSet.value.id === setId;
+  }
+
+  async function loadSetProjects(nextPage = 1, rowId = null) {
+    if (!selectedSet.value || disposed || !active.value || selectionLoading.value) return;
+    if (rowId !== null && selectedSet.value.id !== rowId) return;
     const scope = stamp();
     if (!current(scope)) return;
     const setId = selectedSet.value.id;
@@ -806,8 +862,10 @@ export function useSystemBackups(active, onAccessLost = () => {}) {
 
   // 完整整包下载：仅在支持用户可写流的浏览器里，经真实用户动作取得句柄后调用。
   // 先冻结集 ID 与选择生命周期，每次 await 之后重新校验；句柄/写入流若已过期则中止，绝不写入错误文件。
-  async function downloadFullSet() {
+  async function downloadFullSet(rowId = null) {
     if (!selectedSet.value || disposed || !active.value) return;
+    if (selectionLoading.value) return;
+    if (rowId !== null && selectedSet.value.id !== rowId) return;
     if (!supportsSystemBackupDownload()) {
       error.value = '当前浏览器不支持分块保存完整备份，请改用受支持的浏览器';
       ElMessage.error(error.value);
@@ -982,6 +1040,45 @@ export function useSystemBackups(active, onAccessLost = () => {}) {
     }
   }
 
+  function cleanupOutcomeMessage(outcome) {
+    const removedCount = outcome.confirmedIds.length;
+    const expectedCount = outcome.expectedIds.length;
+    const details = outcome.warningDetails ? `：${outcome.warningDetails}` : '';
+    if (outcome.kind === 'complete') return '定时清理已执行';
+    if (outcome.kind === 'warnings') {
+      return `定时清理已完成，但存在警告（已确认删除 ${removedCount} 组）：${outcome.warningDetails}`;
+    }
+    if (outcome.kind === 'no-safe-point') return '定时清理未执行：未建立安全保留点，未删除任何集合';
+    if (outcome.kind === 'noop') return '定时清理未执行：没有可清理的集合，未删除任何内容';
+    if (outcome.kind === 'residual') {
+      return `定时清理未完成：仍有 ${outcome.residualBytes} 字节残留（已确认删除 ${removedCount} 组）${details}`;
+    }
+    return `定时清理未完成：已确认删除 ${removedCount}/${expectedCount} 组${details}`;
+  }
+
+  function deleteOutcomeMessage(outcome, targetId) {
+    const targetConfirmed = outcome.removedIds.includes(targetId);
+    const details = outcome.warningDetails ? `：${outcome.warningDetails}` : '';
+    if (outcome.kind === 'complete') return '完整备份集合已删除';
+    if (outcome.kind === 'warnings') return `完整备份集合已删除，但存在警告${details}`;
+    if (outcome.kind === 'residual') {
+      return targetConfirmed
+        ? `删除已确认，但仍有 ${outcome.residualBytes} 字节残留${details}`
+        : `删除未完成：仍有 ${outcome.residualBytes} 字节残留，未确认目标集合已删除${details}`;
+    }
+    if (outcome.kind === 'no-safe-point') return '删除未执行：未建立安全保留点，未删除任何集合';
+    if (targetConfirmed) return `删除未完成：已确认删除目标集合，但操作未完整完成${details}`;
+    return `删除未完成：未确认目标集合已删除${details}`;
+  }
+
+  function applyRemovalOutcome(outcome, reloadPage) {
+    if (selectedSet.value && outcome.removedIds.includes(selectedSet.value.id)) {
+      cancelDownloads();
+      clearSelection();
+    }
+    void loadSets(reloadPage);
+  }
+
   async function confirmCleanup() {
     if (!cleanupPreview.value || cleanupBusy.value) return;
     const scope = stamp();
@@ -1006,13 +1103,29 @@ export function useSystemBackups(active, onAccessLost = () => {}) {
       });
       if (!current(scope)) return;
       if (!isCleanupResult(result)) throw new Error('清理结果格式不符');
+      const outcome = classifyCleanupResult(
+        result,
+        preview.eligible.map((item) => item.id),
+      );
       cleanupPreview.value = null;
-      ElMessage.success('定时清理已执行');
-      void loadSets(setsPage.value);
+      const message = cleanupOutcomeMessage(outcome);
+      if (outcome.kind === 'complete') {
+        error.value = '';
+        ElMessage.success(message);
+      } else {
+        error.value = message;
+        ElMessage.warning(message);
+      }
+      applyRemovalOutcome(outcome, setsPage.value);
     } catch (failure) {
       if (!current(scope)) return;
       if (isAccessLoss(failure)) {
         loseAccess(failure, '清理执行被拒绝：');
+        return;
+      }
+      if (isClosedRefusal(failure)) {
+        error.value = `清理未执行：${failureText(failure)}`;
+        ElMessage.error(error.value);
         return;
       }
       error.value = `清理结果未确认：${failureText(failure)}`;
@@ -1042,12 +1155,25 @@ export function useSystemBackups(active, onAccessLost = () => {}) {
       });
       if (!current(scope)) return;
       if (!isCleanupResult(result)) throw new Error('删除结果格式不符');
-      ElMessage.success('完整备份集合已删除');
-      void loadSets(1);
+      const outcome = classifyCleanupResult(result, [setId]);
+      const message = deleteOutcomeMessage(outcome, setId);
+      if (outcome.kind === 'complete') {
+        error.value = '';
+        ElMessage.success(message);
+      } else {
+        error.value = message;
+        ElMessage.warning(message);
+      }
+      applyRemovalOutcome(outcome, 1);
     } catch (failure) {
       if (!current(scope)) return;
       if (isAccessLoss(failure)) {
         loseAccess(failure, '删除集合被拒绝：');
+        return;
+      }
+      if (isClosedRefusal(failure)) {
+        error.value = `删除未执行：${failureText(failure)}`;
+        ElMessage.error(error.value);
         return;
       }
       error.value = `删除结果未确认：${failureText(failure)}`;
@@ -1080,6 +1206,8 @@ export function useSystemBackups(active, onAccessLost = () => {}) {
     setsTotal,
     setsPage,
     selectedSet,
+    selectionLoading,
+    isRowTargetReady,
     projects,
     projectsTotal,
     projectsPage,

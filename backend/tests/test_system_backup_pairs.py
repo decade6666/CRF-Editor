@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,7 @@ from src.models.user import User
 from src.models.visit import Visit
 from src.models.visit_form import VisitForm
 from src.services import system_backup_pairs as pairs
+from src.services.system_backup_errors import SystemBackupError
 from src.services.design_snapshot_service import SnapshotError
 from src.services.design_revision_service import initialize_design_state
 from src.services.design_baseline_state_service import initialize_design_baselines
@@ -293,3 +295,129 @@ def test_should_not_reread_staged_design_after_rendering_it(staged: Engine, tmp_
     # The rendered pair is an immutable captured projection; later staged writes never enter it.
     assert rendered.design.to_dict()["tables"]["field_definition"][0]["label"] == "字段"
     assert rendered.design.content_hash == hashlib.sha256(rendered.design.payload_json.encode()).hexdigest()
+
+
+# --- pair production and sidecar revalidation boundaries ------------------
+
+
+@pytest.mark.unit
+def test_pairs_connect_rejects_missing_or_symlink_database_and_sets_foreign_keys(tmp_path: Path) -> None:
+    missing = tmp_path / "missing.db"
+    with pytest.raises(SystemBackupError) as missing_error:
+        pairs._connect(missing)
+    assert missing_error.value.code == "SYSTEM_BACKUP_INTEGRITY_FAILED"
+    target = tmp_path / "real.db"
+    import sqlite3
+
+    raw = sqlite3.connect(target)
+    raw.execute("CREATE TABLE t(x)")
+    raw.commit()
+    raw.close()
+    link = tmp_path / "link.db"
+    link.symlink_to(target)
+    with pytest.raises(SystemBackupError):
+        pairs._connect(link)
+    engine = pairs._connect(target)
+    try:
+        with engine.connect() as connection:
+            assert connection.execute(text("PRAGMA foreign_keys")).scalar() == 1
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.unit
+def test_pairs_active_projects_enforces_cap_and_revision_requires_state(staged: Engine) -> None:
+    original = pairs.MAX_ACTIVE_PROJECTS
+    pairs.MAX_ACTIVE_PROJECTS = 1
+    try:
+        with pytest.raises(SnapshotError) as limited:
+            pairs.active_projects(staged)
+        assert limited.value.code == "SNAPSHOT_LIMIT_EXCEEDED"
+    finally:
+        pairs.MAX_ACTIVE_PROJECTS = original
+    with Session(staged) as session:
+        incarnation, revision = pairs._revision(session, 11)
+        assert incarnation and revision.startswith('"crf-design-v1:p11:')
+        with pytest.raises(SnapshotError) as missing:
+            pairs._revision(session, 99999)
+        assert missing.value.code == "SNAPSHOT_INVALID"
+
+
+@pytest.mark.unit
+def test_pairs_utc_formats_datetime_with_microseconds_and_strings() -> None:
+    from datetime import datetime, timezone
+
+    moment = datetime(2026, 12, 13, 2, 0, 1, 5, tzinfo=timezone.utc)
+    assert pairs._utc(moment) == "2026-12-13T02:00:01.000005+00:00Z"
+    assert pairs._utc("fixed") == "fixed"
+
+
+@pytest.mark.unit
+def test_pairs_byte_count_sums_artifacts(staged: Engine, tmp_path: Path) -> None:
+    rendered = _render(staged, tmp_path)
+    assert rendered.byte_count == sum(item.byte_count for item in rendered.artifacts)
+    assert rendered.byte_count > 0
+
+
+@pytest.mark.unit
+def test_pairs_rejects_incomplete_artifacts_after_render_and_stop(staged: Engine, tmp_path: Path) -> None:
+    def incomplete(_inputs, directory: Path):
+        _valid_docx(directory / "ecrf.docx")
+        from src.services import frozen_render_service as frozen
+
+        return (frozen.inspect_original(directory / "ecrf.docx", "ecrf"),)
+
+    with pytest.raises(SnapshotError) as error:
+        pairs.render_project_pair(
+            staged,
+            11,
+            resolve_logo=lambda _design: None,
+            parent=tmp_path / "workspace-incomplete",
+            renderer=incomplete,
+        )
+    assert error.value.code == "BASELINE_RENDER_FAILED"
+
+    flags = {"n": 0}
+
+    def stop_after() -> bool:
+        flags["n"] += 1
+        return flags["n"] > 1
+
+    with pytest.raises(pairs.PairStopped):
+        _render(staged, tmp_path, stop=stop_after)
+
+
+@pytest.mark.unit
+def test_pairs_rejects_unknown_stage_origin(staged: Engine, tmp_path: Path) -> None:
+    rendered = _render(staged, tmp_path)
+    with pytest.raises(SnapshotError) as invalid:
+        pairs.stage_generated_record(
+            staged,
+            rendered,
+            origin="unknown",
+            producer=pairs.Producer(user_id=1, username="admin", auth_version=0),
+        )
+    assert invalid.value.code == "SNAPSHOT_INVALID"
+
+
+@pytest.mark.unit
+def test_pairs_decode_sidecar_rejects_bad_json_non_dict_unknown_keys_and_project_mismatch(
+    staged: Engine, tmp_path: Path
+) -> None:
+    rendered = _render(staged, tmp_path)
+    pairs.stage_generated_record(
+        staged,
+        rendered,
+        origin="manual",
+        producer=pairs.Producer(user_id=1, username="synthetic-c-admin", auth_version=0),
+    )
+    sidecar = pairs.build_sidecars(staged)[0]
+    payload = json.loads(sidecar.payload.decode("utf-8"))
+
+    for bad in (b"{not-json", b"[]", json.dumps({**payload, "extra": 1}).encode()):
+        with pytest.raises(SnapshotError):
+            pairs.decode_sidecar(bad)
+
+    mismatched = dict(payload, project_id=12)
+    with pytest.raises(SnapshotError):
+        pairs.decode_sidecar(json.dumps(mismatched, ensure_ascii=False).encode())

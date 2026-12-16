@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
+import os
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -12,9 +14,11 @@ from typing import Any
 import pytest
 
 from src.config import AppConfig, DatabaseConfig, StorageConfig
+from src.services import system_backup_admin as admin
 from src.services import system_backup_control as control
 from src.services import system_backup_manifest as manifest_module
 from src.services import system_backup_retention as retention
+from src.services import system_backup_scheduler as scheduler
 from src.services import system_backup_storage as storage
 from src.services.system_backup_errors import SystemBackupError
 from src.services.system_backup_types import SetDescriptor
@@ -342,6 +346,67 @@ def test_should_report_residual_bytes_when_unlink_fails_partway(
     # The tombstone records the real residual and the set directory is still present.
     assert (storage.backup_root(config) / "sets" / ids[0]).exists()
     assert store.pending_tombstones() == ()
+
+
+@pytest.mark.unit
+def test_should_report_positive_pending_and_zero_residuals_once_in_status(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _config(tmp_path)
+    store = _store(config)
+    ids = _seeded(config, store)
+
+    def failing_unlink(*_args, **_kwargs):
+        raise OSError("synthetic unlink failure")
+
+    monkeypatch.setattr(retention.os, "unlink", failing_unlink)
+    preview = retention.build_preview(store, retention.CleanupPolicy(), actor=ACTOR, operation="cleanup", now=NOW)
+    with pytest.raises(OSError):
+        retention.cleanup(
+            config, store, actor=ACTOR, preview_id=preview.preview_id, preview_hash_value=preview.preview_hash
+        )
+    residual_tree = storage.backup_root(config) / "sets" / ids[0]
+    positive_residual = sum(path.stat().st_size for path in residual_tree.rglob("*") if path.is_file())
+    assert positive_residual > 0
+    assert store.pending_tombstones() == ()
+
+    store.tombstone_set(ids[1])
+    pending_extra = storage.backup_root(config) / "sets" / ids[1] / "pending.bin"
+    pending_extra.write_bytes(b"1234567")
+    pending_residual = sum(
+        path.stat().st_size for path in (storage.backup_root(config) / "sets" / ids[1]).rglob("*") if path.is_file()
+    )
+
+    store.tombstone_set(ids[2])
+    store.reconcile_tombstone(ids[2], residual_bytes=0)
+
+    observation = scheduler.LocalObservation(local_date="2026-12-13", hour=12, minute=0, zone="CST", offset_minutes=480)
+    body = admin.status_payload(config, store, host=None, observation=observation)
+    assert body["storage"]["residual_bytes"] == positive_residual + pending_residual
+
+
+@pytest.mark.unit
+def test_should_warn_when_a_pending_residual_tree_cannot_be_fully_measured(
+    tmp_path: Path,
+) -> None:
+    config = _config(tmp_path)
+    store = _store(config)
+    ids = _seeded(config, store)
+    store.tombstone_set(ids[1])
+    directory = storage.backup_root(config) / "sets" / ids[1]
+    (directory / "dangling").symlink_to(directory / "missing-target")
+    known_lower_bound = 0
+    for root, _dirs, files in os.walk(directory):
+        for name in files:
+            info = (Path(root) / name).lstat()
+            if (info.st_mode & 0o170000) == 0o100000:
+                known_lower_bound += info.st_size
+    assert known_lower_bound > 0
+    observation = scheduler.LocalObservation(local_date="2026-12-13", hour=12, minute=0, zone="CST", offset_minutes=480)
+    body = admin.status_payload(config, store, host=None, observation=observation)
+    assert body["storage"]["residual_bytes"] == known_lower_bound
+    warning = next(item for item in body["warnings"] if item["code"] == "SYSTEM_BACKUP_RESIDUAL_UNKNOWN")
+    assert "残留" in warning["detail"]
 
 
 @pytest.mark.unit
@@ -917,3 +982,455 @@ def test_should_forward_cleanup_warnings_without_shared_result_state() -> None:
     result["warnings"].append({"code": "synthetic", "detail": "local"})
     assert len(warnings) == 1
     assert retention._cleanup_result([], 0, True)["warnings"] == []
+
+
+# --- policy validation, preview registry bounds and removal faults --------
+
+
+@pytest.mark.unit
+def test_policy_validation_rejects_bad_age_and_size_combinations() -> None:
+    for policy in (
+        retention.CleanupPolicy(age_days=0),
+        retention.CleanupPolicy(age_days=True),
+        retention.CleanupPolicy(size_bytes=0),
+        retention.CleanupPolicy(size_enabled=True, size_bytes=None),
+    ):
+        with pytest.raises(SystemBackupError) as error:
+            policy.validate()
+        assert error.value.status == 400
+
+
+@pytest.mark.unit
+def test_age_seconds_accepts_naive_utc_and_rejects_malformed_text() -> None:
+    assert retention._age_seconds("2026-12-13T12:00:00", NOW) == 0.0
+    with pytest.raises(SystemBackupError):
+        retention._age_seconds("not-a-timestamp", NOW)
+
+
+@pytest.mark.unit
+def test_preview_refuses_rows_or_bytes_over_bounds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    config = _config(tmp_path)
+    store = _store(config)
+    _seeded(config, store)
+    monkeypatch.setattr(retention, "MAX_PREVIEW_ROWS", 1)
+    with pytest.raises(SystemBackupError) as error:
+        retention.build_preview(store, retention.CleanupPolicy(), actor=ACTOR, operation="cleanup", now=NOW)
+    assert error.value.code == "SYSTEM_BACKUP_PREVIEW_LIMIT"
+    monkeypatch.setattr(retention, "MAX_PREVIEW_ROWS", 1000)
+    monkeypatch.setattr(retention, "MAX_PREVIEW_BYTES", 1)
+    with pytest.raises(SystemBackupError) as error:
+        retention.build_preview(store, retention.CleanupPolicy(), actor=ACTOR, operation="cleanup", now=NOW)
+    assert error.value.code == "SYSTEM_BACKUP_PREVIEW_LIMIT"
+
+
+@pytest.mark.unit
+def test_preview_registry_evicts_oldest_entries_past_64() -> None:
+    retention.reset_previews()
+    previews: list[retention.CleanupPreview] = []
+    for index in range(66):
+        previews.append(
+            retention._store_preview(
+                retention._StoredPreview(
+                    operation="cleanup",
+                    actor_user_id=ACTOR.user_id,
+                    actor_username=ACTOR.username,
+                    auth_version=ACTOR.auth_version,
+                    target_set_id=None,
+                    policy=retention.CleanupPolicy(),
+                    payload={"catalog_generation": 0, "eligible": [], "protected": []},
+                    warnings=(),
+                    created=float(index),
+                )
+            )
+        )
+    assert len(retention._PREVIEWS) == 64
+    assert previews[0].preview_id not in retention._PREVIEWS
+    assert previews[-1].preview_id in retention._PREVIEWS
+
+
+@pytest.mark.unit
+def test_load_preview_rejects_short_and_unknown_ids() -> None:
+    with pytest.raises(SystemBackupError) as error:
+        retention._load_preview("short", "f" * 64, actor=ACTOR, operation="cleanup", clock=lambda: 0.0)
+    assert error.value.code == "SYSTEM_BACKUP_INVALID_INPUT"
+    with pytest.raises(SystemBackupError) as error:
+        retention._load_preview("a" * 32, "f" * 64, actor=ACTOR, operation="cleanup", clock=lambda: 0.0)
+    assert error.value.code == "SYSTEM_BACKUP_PREVIEW_EXPIRED"
+
+
+@pytest.mark.unit
+def test_catalog_scan_walks_several_pages(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    config = _config(tmp_path)
+    store = _store(config)
+    _seeded(config, store)
+    real_list = store.list_sets
+    calls: list[tuple[int, int]] = []
+
+    def paged(*, page: int, limit: int):
+        calls.append((page, limit))
+        result = real_list(page=page, limit=limit)
+        return type(result)(items=result.items, total=250, page=page, limit=limit)
+
+    monkeypatch.setattr(store, "list_sets", paged)
+    scan = retention._catalog_scan(store)
+    assert calls[:3] == [(1, 100), (2, 100), (3, 100)]
+    assert len(scan) == 3
+
+
+@pytest.mark.unit
+def test_delete_preview_rejects_missing_and_unbound_targets(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    store = _store(config)
+    ids = _seeded(config, store)
+    with pytest.raises(SystemBackupError) as error:
+        retention.build_preview(
+            store, retention.CleanupPolicy(), actor=ACTOR, operation="delete", target_set_id="f" * 32, now=NOW
+        )
+    assert error.value.code == "SYSTEM_BACKUP_NOT_FOUND"
+    preview = retention.build_preview(
+        store, retention.CleanupPolicy(), actor=ACTOR, operation="delete", target_set_id=ids[0], now=NOW
+    )
+    with pytest.raises(SystemBackupError):
+        retention._load_preview(preview.preview_id, "", actor=ACTOR, operation="cleanup", clock=lambda: 0.0)
+
+
+@pytest.mark.unit
+def test_hold_last_good_releases_pin_when_reverify_loses_the_point(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _config(tmp_path)
+    store = _store(config)
+    ids = _seeded(config, store)
+    real_open = retention.reader.open_package
+    calls = {"n": 0}
+
+    def fourth_fails(directory, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 4:
+            raise SystemBackupError("SYSTEM_BACKUP_INTEGRITY_FAILED", "合成失效", 422)
+        return real_open(directory, **kwargs)
+
+    monkeypatch.setattr(retention.reader, "open_package", fourth_fails)
+    with retention._hold_last_good(config, store) as last_good:
+        assert last_good is None
+    assert not store.is_pinned(ids[2])
+
+
+@pytest.mark.unit
+def test_release_pin_ignores_a_storage_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    config = _config(tmp_path)
+    store = _store(config)
+    ids = _seeded(config, store)
+    pin = store.pin_set(ids[2], purpose="cleanup-latest-good")
+
+    def failing(pin_id: int) -> None:
+        raise SystemBackupError("SYSTEM_BACKUP_STORAGE_INVALID", "合成失效", 500)
+
+    monkeypatch.setattr(store, "release_pin", failing)
+    retention._release_pin(store, pin)
+
+
+@pytest.mark.unit
+def test_read_manifest_refuses_links_oversize_hash_or_identity_mismatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    config = _config(tmp_path)
+    store = _store(config)
+    ids = _seeded(config, store)
+    set_id = ids[0]
+    descriptor = next(item for item in store.list_sets(page=1, limit=100).items if item.set_id == set_id)
+    target = storage.backup_root(config) / "sets" / set_id / "manifest.json"
+    original = target.read_bytes()
+
+    outside = tmp_path / "outside-manifest.json"
+    outside.write_bytes(original)
+    target.unlink()
+    os.link(outside, target)
+    with pytest.raises(SystemBackupError):
+        retention._read_manifest(config, descriptor)
+    target.unlink()
+    target.write_bytes(original)
+
+    monkeypatch.setattr(retention, "MAX_MANIFEST_BYTES", 1)
+    with pytest.raises(SystemBackupError):
+        retention._read_manifest(config, descriptor)
+    monkeypatch.undo()
+
+    target.write_bytes(original + b" ")
+    with pytest.raises(SystemBackupError):
+        retention._read_manifest(config, descriptor)
+
+    target.write_bytes(original)
+    parsed = manifest_module.parse_manifest(original)
+    altered = dataclasses.replace(parsed, set_id="9" * 32)
+    blob = altered.to_bytes()
+    target.write_bytes(blob)
+    mismatched = dataclasses.replace(descriptor, manifest_sha256=hashlib.sha256(blob).hexdigest())
+    with pytest.raises(SystemBackupError):
+        retention._read_manifest(config, mismatched)
+
+
+# --- defensive removal, verification and automatic-path edges --------------
+
+
+@pytest.mark.unit
+def test_protection_reasons_surface_reader_and_active_operation() -> None:
+    descriptor = _descriptor("4" * 32, captured=_days_ago(1))
+    reasons = retention._protection_reasons(
+        descriptor,
+        latest_usable=None,
+        pinned=False,
+        reading=True,
+        active_origin="scheduled",
+    )
+    assert reasons == ("正在读取", "进行中的操作来源")
+    assert (
+        retention._protection_reasons(descriptor, latest_usable=None, pinned=False, reading=False, active_origin=None)
+        == ()
+    )
+
+
+@pytest.mark.unit
+def test_open_dir_chain_closes_handle_on_missing_component(tmp_path: Path) -> None:
+    root = tmp_path / "tree"
+    root.mkdir()
+    with pytest.raises(OSError):
+        retention._open_dir_chain(str(root), "missing/child")
+    # The root directory itself opens fine.
+    descriptor = retention._open_dir_chain(str(root), "")
+    import os
+
+    try:
+        assert os.path.samestat(os.fstat(descriptor), root.stat())
+    finally:
+        os.close(descriptor)
+
+
+@pytest.mark.unit
+def test_verify_exact_tree_refuses_missing_directory_extra_or_nonregular_member(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "set"
+    (root / "database").mkdir(parents=True)
+    (root / "manifest.json").write_bytes(b"{}")
+    (root / "database" / "main.sqlite3").write_bytes(b"payload")
+    plan = {"": ["manifest.json"], "database": ["main.sqlite3"]}
+    retention._verify_exact_tree(root, plan)
+
+    # Unexpected root entry is refused.
+    (root / "extra.bin").write_bytes(b"x")
+    with pytest.raises(SystemBackupError):
+        retention._verify_exact_tree(root, plan)
+    (root / "extra.bin").unlink()
+
+    # A declared member that is actually a symlink is refused as non-regular.
+    target = root / "database" / "main.sqlite3"
+    outside = tmp_path / "outside"
+    outside.write_bytes(b"payload")
+    target.unlink()
+    target.symlink_to(outside)
+    with pytest.raises(SystemBackupError):
+        retention._verify_exact_tree(root, plan)
+    target.unlink()
+    target.write_bytes(b"payload")
+
+    # A directory component disappearing between plan and check is an integrity failure.
+    missing = root / "ghost"
+    with pytest.raises(SystemBackupError):
+        retention._verify_exact_tree(root, {"": ["manifest.json"], "ghost": ["file.bin"]})
+    assert not missing.exists()
+
+    # Directory listing failure is wrapped as an integrity failure.
+    real_listdir = retention.os.listdir
+
+    def broken(fd: int):
+        raise OSError("synthetic listdir")
+
+    monkeypatch.setattr(retention.os, "listdir", broken)
+    with pytest.raises(SystemBackupError):
+        retention._verify_exact_tree(root, plan)
+    monkeypatch.setattr(retention.os, "listdir", real_listdir)
+
+
+@pytest.mark.unit
+def test_unlink_exact_refuses_member_swapped_for_link_or_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    root = tmp_path / "set"
+    (root / "database").mkdir(parents=True)
+    (root / "manifest.json").write_bytes(b"{}")
+    (root / "database" / "main.sqlite3").write_bytes(b"payload")
+    plan = {"": ["manifest.json"], "database": ["main.sqlite3"]}
+    target = root / "database" / "main.sqlite3"
+    real_unlink = retention.os.unlink
+
+    # Member appears non-regular at unlink time: refuse rather than unlink.
+    os.unlink(target)
+    target.symlink_to(tmp_path / "elsewhere")
+    with pytest.raises(SystemBackupError):
+        retention._unlink_exact(root, plan)
+    os.unlink(target)
+    target.write_bytes(b"payload")
+
+    # Parent path component appears non-directory right before rmdir.
+    def unlink_then_retype(name, *, dir_fd=None):
+        result = real_unlink(name, dir_fd=dir_fd)
+        if name == "main.sqlite3":
+            os.rmdir(root / "database")
+            (root / "database").write_bytes(b"not-a-dir")
+        return result
+
+    monkeypatch.setattr(retention.os, "unlink", unlink_then_retype)
+    with pytest.raises(SystemBackupError):
+        retention._unlink_exact(root, plan)
+    monkeypatch.setattr(retention.os, "unlink", real_unlink)
+    assert (root / "database").is_file()
+    (root / "database").unlink()
+    (root / "database").mkdir()
+    target.write_bytes(b"payload")
+
+    # Final set root replaced by a regular file before the last stat is refused.
+    def unlink_manifest_then_retype(name, *, dir_fd=None):
+        result = real_unlink(name, dir_fd=dir_fd)
+        if name == "manifest.json" and not (root / "database").exists():
+            os.rmdir(root)
+            root.write_bytes(b"replaced")
+        return result
+
+    monkeypatch.setattr(retention.os, "unlink", unlink_manifest_then_retype)
+    with pytest.raises(SystemBackupError):
+        retention._unlink_exact(root, plan)
+    monkeypatch.setattr(retention.os, "unlink", real_unlink)
+    assert root.is_file()
+    retention.reset_previews()
+
+
+@pytest.mark.unit
+def test_tree_bytes_skips_unstatable_entries(tmp_path: Path) -> None:
+    root = tmp_path / "tree"
+    root.mkdir()
+    (root / "good.bin").write_bytes(b"12345")
+    (root / "dangling.bin").symlink_to(tmp_path / "missing-target")
+    assert retention._tree_bytes(root) == 5
+
+
+@pytest.mark.unit
+def test_remove_set_refuses_missing_manifest_pinned_or_unsupported_platform(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _config(tmp_path)
+    store = _store(config)
+    ids = _seeded(config, store)
+    descriptor = next(item for item in store.list_sets(page=1, limit=100).items if item.set_id == ids[0])
+    manifest = storage.backup_root(config) / "sets" / ids[0] / "manifest.json"
+    saved = manifest.read_bytes()
+
+    manifest.unlink()
+    with pytest.raises(SystemBackupError):
+        retention._remove_set(config, store, descriptor)
+    manifest.write_bytes(saved)
+
+    pin = store.pin_set(ids[0], purpose="c8-restore")
+    try:
+        with pytest.raises(SystemBackupError) as protected:
+            retention._remove_set(config, store, descriptor)
+        assert protected.value.code == "SYSTEM_BACKUP_PROTECTED"
+    finally:
+        store.release_pin(pin)
+
+    monkeypatch.setattr(retention, "_HAS_DIRECTORY_FDS", False)
+    with pytest.raises(SystemBackupError) as unsupported:
+        retention._remove_set(config, store, descriptor)
+    assert unsupported.value.code == "SYSTEM_BACKUP_UNSUPPORTED"
+    monkeypatch.setattr(retention, "_HAS_DIRECTORY_FDS", True)
+
+    # Unlink that returns without removing the tree reports an honest residual and False.
+    monkeypatch.setattr(retention, "_unlink_exact", lambda target, plan: None)
+    ok, residual = retention._remove_set(config, store, descriptor)
+    assert ok is False and residual > 0
+    assert (storage.backup_root(config) / "sets" / ids[0]).exists()
+
+
+@pytest.mark.unit
+def test_cleanup_delete_preview_bound_to_absent_target_is_a_mismatch(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    store = _store(config)
+    ids = _seeded(config, store)
+    preview = retention.build_preview(
+        store, retention.CleanupPolicy(), actor=ACTOR, operation="delete", target_set_id=ids[0], now=NOW
+    )
+    stored = retention._PREVIEWS[preview.preview_id]
+    retention._PREVIEWS[preview.preview_id] = dataclasses.replace(stored, target_set_id=None)
+    with pytest.raises(SystemBackupError) as error:
+        retention.cleanup(
+            config,
+            store,
+            actor=ACTOR,
+            preview_id=preview.preview_id,
+            preview_hash_value=preview.preview_hash,
+            operation="delete",
+            target_set_id=ids[0],
+        )
+    assert error.value.code == "SYSTEM_BACKUP_PREVIEW_MISMATCH"
+
+
+@pytest.mark.unit
+def test_cleanup_reports_incomplete_when_removal_is_platform_unsupported_or_leaves_tree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _config(tmp_path)
+    store = _store(config)
+    ids = _seeded(config, store)
+    preview = retention.build_preview(store, retention.CleanupPolicy(), actor=ACTOR, operation="cleanup", now=NOW)
+    monkeypatch.setattr(retention, "_HAS_DIRECTORY_FDS", False)
+    result = retention.cleanup(
+        config, store, actor=ACTOR, preview_id=preview.preview_id, preview_hash_value=preview.preview_hash
+    )
+    assert result["removed_ids"] == [] and result["cleanup_complete"] is False
+    assert (storage.backup_root(config) / "sets" / ids[0]).exists()
+    monkeypatch.setattr(retention, "_HAS_DIRECTORY_FDS", True)
+
+    preview = retention.build_preview(store, retention.CleanupPolicy(), actor=ACTOR, operation="cleanup", now=NOW)
+    monkeypatch.setattr(retention, "_unlink_exact", lambda target, plan: None)
+    result = retention.cleanup(
+        config, store, actor=ACTOR, preview_id=preview.preview_id, preview_hash_value=preview.preview_hash
+    )
+    assert result["removed_ids"] == [] and result["cleanup_complete"] is False
+    assert result["residual_bytes"] > 0
+
+
+@pytest.mark.unit
+def test_protect_latest_pins_verified_point_and_returns_none_when_empty(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    store = _store(config)
+    assert retention.protect_latest(store) is None
+    ids = _seeded(config, store)
+    pin = retention.protect_latest(store)
+    assert isinstance(pin, int)
+    assert store.is_pinned(ids[2])
+
+
+@pytest.mark.unit
+def test_automatic_retention_stops_between_sets_and_handles_unsupported_or_residual(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _config(tmp_path)
+    store = _store(config)
+    ids = _seeded(config, store)
+    stopped = retention.run_scheduled_retention(config, store, now=NOW, stop=lambda: True)
+    assert stopped.applied is True and stopped.cleanup_complete is False and stopped.removed_ids == ()
+    assert (storage.backup_root(config) / "sets" / ids[0]).exists()
+
+    monkeypatch.setattr(retention, "_HAS_DIRECTORY_FDS", False)
+    unsupported = retention.run_scheduled_retention(config, store, now=NOW)
+    assert unsupported.applied is True and unsupported.cleanup_complete is False and unsupported.removed_ids == ()
+    assert (storage.backup_root(config) / "sets" / ids[0]).exists()
+    monkeypatch.setattr(retention, "_HAS_DIRECTORY_FDS", True)
+
+    monkeypatch.setattr(retention, "_unlink_exact", lambda target, plan: None)
+    partial = retention.run_scheduled_retention(config, store, now=NOW)
+    assert partial.applied is True and partial.cleanup_complete is False and partial.removed_ids == ()

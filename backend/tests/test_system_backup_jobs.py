@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -108,6 +111,69 @@ def test_should_reconcile_publishing_runs_without_guessing_success(tmp_path: Pat
     host.start(config)
     assert seen == [run_id]
     assert store.get_run(run_id).status == "failed"
+
+
+@pytest.mark.integration
+def test_should_reconcile_fifo_manifest_at_startup_and_continue_other_runs(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    store = _store(config)
+    publishing_id = _claimed(store, origin="scheduled")
+    for step in ("capturing", "rendering", "verifying"):
+        store.transition(publishing_id, to=step)
+    set_id = "d" * 32
+    store.transition(publishing_id, to="publishing", set_id=set_id)
+    store.release_active_owner(publishing_id)
+    other_claim = store.claim_due(
+        local_date="2026-12-14",
+        provenance=control.DueProvenance(zone="CST", offset_minutes=480, time="02:00"),
+    )
+    assert other_claim is not None
+    other_id = other_claim.run_id
+    root = Path(config.system_backup_root)
+    set_dir = root / "sets" / set_id
+    set_dir.mkdir(parents=True, mode=0o700)
+    manifest = set_dir / "manifest.json"
+    os.mkfifo(manifest, 0o600)
+    source_root = str(Path(control.__file__).resolve().parents[2])
+    script = """
+import sys
+sys.path.insert(0, sys.argv[1])
+from src.config import AppConfig, DatabaseConfig, StorageConfig
+from src.services import system_backup_worker as worker
+config = AppConfig(
+    database=DatabaseConfig(path=sys.argv[2]),
+    storage=StorageConfig(upload_path=sys.argv[3], system_backup_path=sys.argv[4]),
+)
+host = worker.BackupHost()
+host.start(config)
+"""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            script,
+            source_root,
+            config.db_path,
+            config.upload_path,
+            config.system_backup_root,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    publishing = store.get_run(publishing_id)
+    assert publishing.status == "failed"
+    assert publishing.error_code == "SYSTEM_BACKUP_INTEGRITY_FAILED"
+    assert publishing.set_id == set_id
+    other = store.get_run(other_id)
+    assert other.status == "interrupted"
+    assert other.error_code == "SYSTEM_BACKUP_INTERRUPTED"
+    assert manifest.is_fifo()
+    assert [item.name for item in set_dir.iterdir()] == ["manifest.json"]
+    store.close()
 
 
 @pytest.mark.integration
@@ -668,3 +734,219 @@ def test_should_not_auto_evict_a_manual_set_via_scheduled_retention(tmp_path: Pa
         assert (storage.backup_root(config) / "sets" / ("9" * 32)).exists(), "manual set auto-evicted"
     finally:
         store.close()
+
+
+# --- worker host edge conditions and scheduling retry ----------------------
+
+
+@pytest.mark.integration
+def test_worker_control_unavailable_before_start_and_tick_early_returns(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    host = worker.BackupHost(control_factory=lambda _cfg: _store(config))
+    with pytest.raises(SystemBackupError) as unavailable:
+        host.control()
+    assert unavailable.value.code == "SYSTEM_BACKUP_UNAVAILABLE"
+    # stop already set -> tick returns without touching control.
+    host.stop.set()
+    host.tick()
+    host.stop.clear()
+    assert host._in_grace() is False
+    assert worker.system_provenance_available(None) is False
+    assert worker.system_provenance_available(host) is False
+
+
+@pytest.mark.integration
+def test_worker_reconciles_more_than_one_page_of_runs(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    store = _store(config)
+    # Create 101 interrupted rows directly through claims sequentially? Use multiple due claims?
+    # Instead insert minimal run rows via sqlite for pagination: real store schema.
+    import sqlite3
+
+    with sqlite3.connect(store.path) as connection:
+        for index in range(105):
+            connection.execute(
+                "INSERT INTO run(run_id,origin,status,input_hash,created_at) VALUES(?,?,?,?,?)",
+                (f"{index + 1:032x}", "scheduled", "accepted", "x", "2026-12-13T00:00:00Z"),
+            )
+        connection.commit()
+    host = _host(config)
+    host.start(config)
+    page_one = store.list_runs(page=1, limit=100)
+    page_two = store.list_runs(page=2, limit=100)
+    assert all(run.status == "interrupted" for run in page_one.items + page_two.items)
+    store.close()
+
+
+@pytest.mark.integration
+def test_worker_transition_failure_logged_and_swallowed(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    store = _store(config)
+    run_id = _claimed(store)
+    host = _host(config)
+    host._config = config
+    host._control = store
+    real_transition = store.transition
+
+    def rejecting(target, *, to, **kwargs):
+        if to == "interrupted":
+            raise SystemBackupError("SYSTEM_BACKUP_STALE_STATE", "already terminal", 409)
+        return real_transition(target, to=to, **kwargs)
+
+    store.transition = rejecting
+    host._interrupt(store.get_run(run_id))
+    assert store.get_run(run_id).status == "accepted"
+
+    manual = _publishing_manual(store)
+    store.transition = real_transition
+    store.transition = lambda target, *, to, **kwargs: (
+        (_ for _ in ()).throw(SystemBackupError("SYSTEM_BACKUP_STALE_STATE", "already", 409))
+        if to == "failed"
+        else real_transition(target, to=to, **kwargs)
+    )
+    host._fail_unauthorized(store.get_run(manual))
+    assert store.get_run(manual).status == "publishing"
+    store.transition = real_transition
+    store.close()
+
+
+@pytest.mark.integration
+def test_worker_tick_retries_after_failed_due_and_submits_retry(tmp_path: Path) -> None:
+    from datetime import datetime, timedelta, timezone
+
+    config = _config(tmp_path)
+    store = _store(config)
+    due = store.claim_due(
+        local_date="2026-12-13",
+        provenance=control.DueProvenance(zone="CST", offset_minutes=480, time="02:00"),
+    )
+    assert due is not None
+    # Make the first run fail so the scheduler decision is retry.
+    for phase in ("capturing", "rendering"):
+        store.transition(due.run_id, to=phase)
+    store.transition(due.run_id, to="failed", error_code="SYSTEM_BACKUP_INTERNAL", error_detail="x")
+    runner = RecordingRunner()
+
+    async def scenario():
+        host = worker.BackupHost(
+            control_factory=lambda _cfg: store,
+            engine_runner=runner,
+            clock=lambda: datetime(2026, 12, 13, 2, 5, tzinfo=timezone(timedelta(hours=8))),
+            now_utc=lambda: datetime(2026, 12, 20, 18, 5, tzinfo=timezone.utc),
+            grace_seconds=0.0,
+        )
+        host.bind_loop()
+        host.start(config)
+        host.tick()
+        await asyncio.wait_for(host.join(), 10)
+        await host.shutdown()
+
+    asyncio.run(scenario())
+    assert runner.calls, "retry did not submit a run"
+    assert store.attempts_for("2026-12-13") == 2
+    store.close()
+
+
+@pytest.mark.integration
+def test_worker_submit_guards_unavailable_and_busy_and_manual_authorize_wrapper(tmp_path: Path) -> None:
+    from datetime import datetime, timedelta, timezone
+
+    config = _config(tmp_path)
+    store = _store(config)
+    host = _host(config)
+    with pytest.raises(SystemBackupError) as unavailable:
+        host._submit("a" * 32, "manual")
+    assert unavailable.value.code == "SYSTEM_BACKUP_UNAVAILABLE"
+
+    runner = RecordingRunner(stop_wait=5.0)
+
+    async def scenario():
+        loop_host = worker.BackupHost(
+            control_factory=lambda _cfg: store,
+            engine_runner=runner,
+            clock=lambda: datetime(2026, 12, 13, 1, 0, tzinfo=timezone(timedelta(hours=8))),
+        )
+        loop_host.bind_loop()
+        loop_host.start(config)
+        manual = _claimed(store)
+        loop_host.submit_manual(manual)
+        assert await asyncio.to_thread(runner.started.wait, 5)
+        with pytest.raises(SystemBackupError) as busy:
+            loop_host.submit_manual(manual)
+        assert busy.value.code == "SYSTEM_BACKUP_BUSY"
+        loop_host.stop_host()
+        await loop_host.join()
+        await loop_host.shutdown()
+        return manual
+
+    manual = asyncio.run(scenario())
+    assert manual
+    store.close()
+
+
+@pytest.mark.integration
+def test_worker_manual_authorize_requires_complete_actor_and_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _config(tmp_path)
+    store = _store(config)
+    host = _host(config)
+    host._config = config
+    host._control = store
+    from src.services.system_backup_control import RunView
+
+    base = dict(
+        run_id="a" * 32,
+        origin="manual",
+        status="publishing",
+        created_at="2026-12-13T00:00:00Z",
+        capture_started_at=None,
+        capture_completed_at=None,
+        completed_at=None,
+        set_id="c" * 32,
+        error_code=None,
+        error_detail=None,
+    )
+    assert (
+        host._authorize_current_admin(RunView(actor_user_id=None, actor_username=None, auth_version=None, **base))
+        is False
+    )
+    # Provider raises from get_engine -> fail closed False.
+    monkeypatch.setattr(
+        "src.database.get_engine",
+        lambda: (_ for _ in ()).throw(RuntimeError("db down")),
+    )
+    assert (
+        host._authorize_current_admin(RunView(actor_user_id=1, actor_username="admin", auth_version=0, **base)) is False
+    )
+    store.close()
+
+
+@pytest.mark.integration
+def test_worker_run_completed_and_retention_outcome_warning_paths(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    store = _store(config)
+    host = _host(config)
+    host._config = config
+    host._control = store
+    assert host._run_completed(store, "f" * 32) is False
+    host._retention_runner = lambda _cfg, _ctl, *, stop=None: type(
+        "Outcome", (), {"removed_ids": ("a" * 32,), "cleanup_complete": False, "warnings": ({"code": "X"},)}
+    )()
+    host._apply_scheduled_retention(config, store)
+    host._retention_runner = lambda _cfg, _ctl, *, stop=None: (_ for _ in ()).throw(RuntimeError("boom"))
+    host._apply_scheduled_retention(config, store)
+    store.close()
+
+
+@pytest.mark.integration
+def test_worker_cancel_drain_logs_and_utc_helpers(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    store = _store(config)
+    host = _host(config)
+    host._config = config
+    host._control = store
+    assert worker._utc_now().tzinfo is not None
+    assert isinstance(worker._monotonic(), float)
+    worker.acquire_owner(store, "a" * 32)
+    store.close()

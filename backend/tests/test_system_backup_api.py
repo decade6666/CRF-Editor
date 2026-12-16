@@ -27,6 +27,7 @@ from src.services import system_backup_manifest as manifest_module
 from src.services import system_backup_storage as storage
 from src.services.auth_service import create_access_token
 from src.services.system_backup_types import SetDescriptor
+from src.services.system_backup_errors import SystemBackupError
 
 PREFIX = "/api/admin/system-backups"
 
@@ -393,6 +394,96 @@ def test_should_preview_and_save_policy_with_bound_preview(api) -> None:
     )
     assert saved.status_code == 200
     assert saved.json()["generation"] == 1 and saved.json()["policy"]["schedule"]["time"] == "03:00"
+
+
+@pytest.mark.integration
+def test_should_return_status_while_publishing_run_references_missing_catalog_set(api) -> None:
+    store = _store(api.config)
+    claim = store.claim_due(
+        local_date="2026-12-13",
+        provenance=control.DueProvenance(zone="CST", offset_minutes=480, time="02:00"),
+    )
+    assert claim is not None
+    run_id = claim.run_id
+    for step in ("capturing", "rendering", "verifying"):
+        store.transition(run_id, to=step)
+    missing_set_id = "f" * 32
+    store.transition(run_id, to="publishing", set_id=missing_set_id)
+    response = api.client.get(PREFIX + "/status", headers=api.admin)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["active_run"]["id"] == run_id
+    assert body["active_run"]["status"] == "publishing"
+    assert body["active_run"]["set_id"] == missing_set_id
+    assert body["active_run"]["progress"] == {"projects_done": 0, "projects_total": None}
+    assert body["active_run"]["error"] is None
+    assert body["last_outcome"] is None
+    assert body["storage"]["residual_bytes"] == 0
+    assert isinstance(body["warnings"], list)
+    store.close()
+
+
+@pytest.mark.integration
+def test_should_return_status_after_failed_run_references_missing_catalog_set(api) -> None:
+    store = _store(api.config)
+    claim = store.claim_due(
+        local_date="2026-12-13",
+        provenance=control.DueProvenance(zone="CST", offset_minutes=480, time="02:00"),
+    )
+    assert claim is not None
+    run_id = claim.run_id
+    for step in ("capturing", "rendering", "verifying"):
+        store.transition(run_id, to=step)
+    missing_set_id = "f" * 32
+    store.transition(run_id, to="publishing", set_id=missing_set_id)
+    store.transition(
+        run_id,
+        to="failed",
+        error_code="SYSTEM_BACKUP_INTEGRITY_FAILED",
+        error_detail="合成发布校验失败",
+    )
+    response = api.client.get(PREFIX + "/status", headers=api.admin)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["active_run"] is None
+    assert body["last_outcome"]["id"] == run_id
+    assert body["last_outcome"]["status"] == "failed"
+    assert body["last_outcome"]["set_id"] == missing_set_id
+    assert body["last_outcome"]["progress"] == {"projects_done": 0, "projects_total": None}
+    assert body["last_outcome"]["error"] == {
+        "code": "SYSTEM_BACKUP_INTEGRITY_FAILED",
+        "detail": "合成发布校验失败",
+    }
+    store.close()
+
+
+@pytest.mark.integration
+def test_should_return_status_after_interrupted_run_references_missing_catalog_set(api) -> None:
+    store = _store(api.config)
+    claim = store.claim_due(
+        local_date="2026-12-13",
+        provenance=control.DueProvenance(zone="CST", offset_minutes=480, time="02:00"),
+    )
+    assert claim is not None
+    run_id = claim.run_id
+    for step in ("capturing", "rendering", "verifying"):
+        store.transition(run_id, to=step)
+    store.transition(run_id, to="publishing", set_id="f" * 32)
+    store.transition(
+        run_id,
+        to="interrupted",
+        error_code="SYSTEM_BACKUP_INTERRUPTED",
+        error_detail="服务重启导致备份中断，未完成",
+    )
+    response = api.client.get(PREFIX + "/status", headers=api.admin)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["active_run"] is None
+    assert body["last_outcome"]["id"] == run_id
+    assert body["last_outcome"]["status"] == "interrupted"
+    assert body["last_outcome"]["progress"] == {"projects_done": 0, "projects_total": None}
+    assert body["last_outcome"]["error"]["code"] == "SYSTEM_BACKUP_INTERRUPTED"
+    store.close()
 
 
 @pytest.mark.integration
@@ -910,3 +1001,128 @@ def test_should_keep_unexpected_renderer_exception_generic(api, monkeypatch: pyt
     response = _report_after_real_comparison(api, monkeypatch, RuntimeError(PRIVATE_TEXT))
     assert response.status_code == 500 and response.json() == _GENERIC_500
     assert PRIVATE_TEXT not in response.text and response.headers["Cache-Control"] == "no-store"
+
+
+# --- additional route/input validation and lifecycle edges -----------------
+
+
+@pytest.mark.integration
+def test_should_reject_non_integer_or_out_of_range_pagination(api) -> None:
+    for query in ("page=abc", "limit=xyz", "page=0", "limit=0"):
+        response = api.client.get(f"{PREFIX}/sets?{query}", headers=api.admin)
+        assert response.status_code == 400 and response.json()["code"] == "SYSTEM_BACKUP_INVALID_INPUT"
+        response = api.client.get(f"{PREFIX}/runs?{query}", headers=api.admin)
+        assert response.status_code == 400
+
+
+@pytest.mark.integration
+def test_should_reject_bad_hex_and_integer_path_segments_as_not_found(api) -> None:
+    upper = api.client.get(f"{PREFIX}/sets/" + "A" * 32, headers=api.admin)
+    assert upper.status_code == 404 and upper.json()["code"] == "SYSTEM_BACKUP_NOT_FOUND"
+    short = api.client.get(f"{PREFIX}/runs/short", headers=api.admin)
+    assert short.status_code == 404
+    descriptor = _build_set(api)
+    bad_project = api.client.get(f"{PREFIX}/sets/{descriptor.set_id}/projects/not-a-number/records", headers=api.admin)
+    assert bad_project.status_code == 404
+    huge_project = api.client.get(f"{PREFIX}/sets/{descriptor.set_id}/projects/{2**70}/records", headers=api.admin)
+    assert huge_project.status_code == 404
+
+
+@pytest.mark.integration
+def test_should_return_404_for_unknown_or_unadmitted_manual_run_and_request(api) -> None:
+    missing_request = api.client.get(PREFIX + "/runs/by-request/" + "d" * 32, headers=api.admin)
+    assert missing_request.status_code == 404
+    missing_run = api.client.get(PREFIX + "/runs/" + "d" * 32, headers=api.admin)
+    assert missing_run.status_code == 404
+    # Missing host returns fixed 409 unavailable and the failed outcome remains observable.
+    refused = api.client.post(PREFIX + "/runs", headers=api.admin, json={"request_id": "c" * 32, "confirmed": True})
+    assert refused.status_code == 409
+    lookup = api.client.get(PREFIX + "/runs/by-request/" + "c" * 32, headers=api.admin)
+    assert lookup.status_code == 200 and lookup.json()["status"] == "failed"
+
+
+@pytest.mark.integration
+def test_should_terminalize_owned_run_when_host_submission_raises_generic_or_domain(
+    api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = _store(api.config)
+    for index, exc in enumerate(
+        (RuntimeError("submission crashed"), SystemBackupError("SYSTEM_BACKUP_BUSY", "busy", 409))
+    ):
+
+        class _FailingHost:
+            _control = store
+
+            def available(self) -> bool:
+                return True
+
+            def busy(self) -> bool:
+                return False
+
+            def submit_manual(self, run_id: str) -> None:
+                raise exc
+
+            def stop_host(self) -> None:
+                return None
+
+        api.client.app.state.system_backup_host = _FailingHost()
+        request_id = f"{index + 1:032x}"
+        response = api.client.post(
+            PREFIX + "/runs", headers=api.admin, json={"request_id": request_id, "confirmed": True}
+        )
+        assert response.status_code == 409
+        run = store.find_by_request(control.Principal(1, "synthetic-backup-admin", 0), request_id)
+        assert run is not None and run.status == "failed" and run.error_code == "SYSTEM_BACKUP_UNAVAILABLE"
+    api.client.app.state.system_backup_host = None
+    store.close()
+
+
+@pytest.mark.integration
+def test_should_reject_invalid_original_kind_and_missing_record_detail(api) -> None:
+    descriptor = _build_set(api)
+    record = api.client.get(f"{PREFIX}/sets/{descriptor.set_id}/projects/11/records", headers=api.admin).json()[
+        "items"
+    ][0]
+    bad_kind = api.client.get(
+        f"{PREFIX}/sets/{descriptor.set_id}/projects/11/records/{record['id']}/originals/pdf", headers=api.admin
+    )
+    assert bad_kind.status_code == 404
+    missing_record = api.client.get(
+        f"{PREFIX}/sets/{descriptor.set_id}/projects/11/records/" + "f" * 32, headers=api.admin
+    )
+    assert missing_record.status_code == 404 and missing_record.headers["Cache-Control"] == "no-store"
+
+
+@pytest.mark.integration
+def test_should_refuse_duplicate_nested_policy_key_and_bad_filter_values(api) -> None:
+    raw = (
+        '{"expected_generation":0,"policy":{"schedule":{"enabled":true,"time":"02:00"},'
+        '"age":{"enabled":true,"days":30},"size":{"enabled":false,"bytes":null}},'
+        '"extra":{"a":1,"a":2}}'
+    )
+    response = api.client.post(
+        PREFIX + "/policy/preview",
+        headers={**api.admin, "Content-Type": "application/json"},
+        content=raw,
+    )
+    assert response.status_code == 400 and response.json()["code"] == "SYSTEM_BACKUP_INVALID_INPUT"
+    descriptor = _build_set(api)
+    route = f"{PREFIX}/sets/{descriptor.set_id}/projects/11/comparison"
+    bad_category = api.client.get(
+        route,
+        params={"before_id": "a" * 32, "after_id": "a" * 32, "category": "unknown"},
+        headers=api.admin,
+    )
+    assert bad_category.status_code == 400
+    bad_form = api.client.get(
+        route,
+        params={"before_id": "a" * 32, "after_id": "a" * 32, "form_id": "0"},
+        headers=api.admin,
+    )
+    assert bad_form.status_code == 400
+    bad_form_huge = api.client.get(
+        route,
+        params={"before_id": "a" * 32, "after_id": "a" * 32, "form_id": str(2**63)},
+        headers=api.admin,
+    )
+    assert bad_form_huge.status_code == 400

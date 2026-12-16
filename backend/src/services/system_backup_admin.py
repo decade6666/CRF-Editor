@@ -114,8 +114,12 @@ def set_payload(descriptor: SetDescriptor, protected_reasons: list[str]) -> dict
     }
 
 
+def _find_descriptor(control: ControlStore, set_id: str) -> SetDescriptor | None:
+    return next((item for item in retention._catalog_scan(control) if item.set_id == set_id), None)
+
+
 def _descriptor(control: ControlStore, set_id: str) -> SetDescriptor:
-    found = next((item for item in retention._catalog_scan(control) if item.set_id == set_id), None)
+    found = _find_descriptor(control, set_id)
     if found is None:
         raise SystemBackupError(SYSTEM_BACKUP_NOT_FOUND, "备份集合不存在", 404)
     return found
@@ -144,9 +148,28 @@ def _storage_summary(config: AppConfig, control: ControlStore) -> tuple[dict[str
     transport = _tree_bytes(root / "downloads") if (root / "downloads").is_dir() else 0
     pending = set(control.pending_tombstones())
     residual = 0
+    residual_incomplete = False
+    # Cleanup can move an ID between these independently read snapshots. Count it once.
+    accounted_ids = {item.set_id for item in sets}
     for set_id in pending:
-        # pending tombstones are the ones not yet reconciled; count the leftover bytes.
-        residual += _tree_bytes(root / "sets" / set_id) if (root / "sets" / set_id).exists() else 0
+        if set_id in accounted_ids:
+            continue
+        measured, complete = _pending_tree_bytes(root / "sets" / set_id)
+        accounted_ids.add(set_id)
+        residual += measured
+        if not complete:
+            residual_incomplete = True
+    for set_id, residual_bytes in control.positive_tombstone_residuals():
+        if set_id not in accounted_ids and residual_bytes > 0:
+            accounted_ids.add(set_id)
+            residual += residual_bytes
+    if residual_incomplete:
+        warnings.append(
+            {
+                "code": "SYSTEM_BACKUP_RESIDUAL_UNKNOWN",
+                "detail": "部分待回收残留无法完整测量，残留字节仅为已知下限。",
+            }
+        )
     free: int | None
     same_device: bool | None
     c6_reserve: int | None
@@ -191,6 +214,45 @@ def _tree_bytes(path: Path) -> int:
     return total
 
 
+def _pending_tree_bytes(path: Path) -> tuple[int, bool]:
+    """Measure one pending tombstone tree; flag any entry that cannot be fully measured."""
+    try:
+        root_info = path.lstat()
+    except FileNotFoundError:
+        return 0, True
+    except OSError:
+        return 0, False
+    if not stat.S_ISDIR(root_info.st_mode):
+        return 0, False
+    total = 0
+    complete = True
+
+    def _on_walk_error(_error: OSError) -> None:
+        nonlocal complete
+        complete = False
+
+    for current, dirs, files in os.walk(path, topdown=True, followlinks=False, onerror=_on_walk_error):
+        for name in dirs:
+            try:
+                info = (Path(current) / name).lstat()
+            except OSError:
+                complete = False
+                continue
+            if not stat.S_ISDIR(info.st_mode):
+                complete = False
+        for name in files:
+            try:
+                info = (Path(current) / name).lstat()
+            except OSError:
+                complete = False
+                continue
+            if stat.S_ISREG(info.st_mode):
+                total += info.st_size
+            else:
+                complete = False
+    return total, complete
+
+
 def status_payload(
     config: AppConfig,
     control: ControlStore,
@@ -202,8 +264,8 @@ def status_payload(
     last_due = control.get_last_due()
     claimed_today = last_due is not None and last_due.local_date == observation.local_date
     active, last = _active_and_last(control)
-    active_set = _descriptor(control, active.set_id) if active is not None and active.set_id else None
-    last_set = _descriptor(control, last.set_id) if last is not None and last.set_id else None
+    active_set = _find_descriptor(control, active.set_id) if active is not None and active.set_id else None
+    last_set = _find_descriptor(control, last.set_id) if last is not None and last.set_id else None
     clock_warning = None
     if last_due is not None and last_due.local_date > observation.local_date:
         clock_warning = (
@@ -464,12 +526,12 @@ def spool_transport(config: AppConfig, package: reader.PackageReader, transport_
     try:
         with os.fdopen(descriptor, "wb") as sink, zipfile.ZipFile(sink, "w", compression=zipfile.ZIP_STORED) as archive:
             manifest_path = Path(package.directory) / "manifest.json"
-            with archive.open("manifest.json", "w") as member:
+            with archive.open("manifest.json", "w", force_zip64=True) as member:
                 with open(manifest_path, "rb") as source:
                     for chunk in iter(lambda: source.read(_CHUNK), b""):
                         member.write(chunk)
             for entry in package.manifest.entries:
-                with archive.open(entry.logical_name, "w") as member:
+                with archive.open(entry.logical_name, "w", force_zip64=True) as member:
                     for chunk in _member_stream(Path(package.directory), entry):
                         member.write(chunk)
             sink.flush()

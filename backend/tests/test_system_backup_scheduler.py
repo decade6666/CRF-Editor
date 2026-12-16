@@ -319,3 +319,141 @@ def test_should_drain_a_running_tick_before_propagating_cancellation() -> None:
 
     asyncio.run(scenario())
     assert settled.is_set() is True
+
+
+# --- fresh round1: input validation, retries, tick wrapper and stop ---------
+
+
+@pytest.mark.unit
+def test_observe_rejects_naive_or_offsetless_instants() -> None:
+    class _Offsetless(datetime):
+        def utcoffset(self):
+            return None
+
+    with pytest.raises(ValueError):
+        scheduler.observe(datetime(2026, 12, 13, 2, 0))
+    with pytest.raises(ValueError):
+        scheduler.observe(_Offsetless(2026, 12, 13, 2, 0, tzinfo=TZ8))
+
+
+@pytest.mark.unit
+def test_parse_instant_rejects_bad_dates_and_defaults_to_utc() -> None:
+    assert scheduler._parse_instant(None) is None
+    assert scheduler._parse_instant("") is None
+    assert scheduler._parse_instant("not-a-date") is None
+    parsed = scheduler._parse_instant("2026-12-13T02:00:00")
+    assert parsed == datetime(2026, 12, 13, 2, 0, tzinfo=timezone.utc)
+    assert scheduler._parse_instant("2026-12-13T02:00:00Z").tzinfo == timezone.utc
+
+
+@pytest.mark.unit
+def test_day_rejects_invalid_local_date() -> None:
+    with pytest.raises(ValueError):
+        scheduler._day("2026-13-99")
+    with pytest.raises(ValueError):
+        scheduler._day("not-a-date")
+
+
+@pytest.mark.unit
+def test_retry_due_requires_terminal_status_bounded_attempts_and_completion() -> None:
+    completed = _utc(18, 0)
+    assert scheduler._retry_due(completed, _run("complete"), 1) is False
+    assert scheduler._retry_due(completed, _run("failed", completed=None), 1) is False
+    assert scheduler._retry_due(completed, _run("failed"), 0) is False
+    assert scheduler._retry_due(completed, _run("failed"), 3) is False
+    later = completed + timedelta(minutes=31)
+    assert scheduler._retry_due(later, _run("failed"), 1) is True
+
+
+@pytest.mark.unit
+def test_cancel_drain_logs_tick_failure_without_replacing_cancellation() -> None:
+    import asyncio
+    import threading
+
+    entered = threading.Event()
+
+    class _FailingState:
+        def __init__(self):
+            self.stop = threading.Event()
+            self.wake = asyncio.Event()
+
+        def tick(self):
+            entered.set()
+            self.stop.wait(5)
+            raise RuntimeError("synthetic tick failure")
+
+    async def scenario() -> None:
+        state = _FailingState()
+        task = asyncio.create_task(scheduler.scheduler_loop(state, interval=60.0))
+        await asyncio.to_thread(entered.wait, 5)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.unit
+def test_scheduler_loop_retries_after_interval_timeout() -> None:
+    import asyncio
+    import threading
+
+    calls = {"n": 0}
+
+    class _State:
+        def __init__(self):
+            self.stop = threading.Event()
+            self.wake = asyncio.Event()
+
+        def tick(self):
+            calls["n"] += 1
+            if calls["n"] >= 2:
+                self.stop.set()
+
+    async def scenario() -> None:
+        state = _State()
+        original_wait_for = asyncio.wait_for
+
+        async def fast_wait_for(awaitable, timeout):
+            return await original_wait_for(awaitable, timeout=0.001)
+
+        asyncio.wait_for = fast_wait_for
+        try:
+            await scheduler.scheduler_loop(state, interval=0.01)
+        finally:
+            asyncio.wait_for = original_wait_for
+
+    asyncio.run(scenario())
+    assert calls["n"] >= 2
+
+
+@pytest.mark.unit
+def test_make_tick_skips_when_stopped_and_swallows_one_failure() -> None:
+    import threading
+
+    stop = threading.Event()
+    calls: list[str] = []
+
+    def handler() -> None:
+        calls.append("called")
+        if len(calls) == 1:
+            raise RuntimeError("synthetic tick failure")
+
+    tick = scheduler.make_tick(handler, stop=stop)
+    tick()
+    tick()
+    stop.set()
+    tick()
+    assert calls == ["called", "called"]
+
+
+@pytest.mark.unit
+def test_startup_grace_remaining_and_stopping_context() -> None:
+    import threading
+
+    assert scheduler.startup_grace_remaining(100.0, 100.0) == scheduler.STARTUP_GRACE_SECONDS
+    assert scheduler.startup_grace_remaining(100.0, 100.0 + scheduler.STARTUP_GRACE_SECONDS + 5) == 0.0
+    stop = threading.Event()
+    with scheduler.stopping(stop):
+        assert stop.is_set() is False
+    assert stop.is_set() is True

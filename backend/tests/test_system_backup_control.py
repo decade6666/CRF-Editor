@@ -892,3 +892,145 @@ def test_wal_crash_recovery_preserves_state(tmp_path: Path) -> None:
         owner = connection.execute("SELECT kind, run_id FROM owner WHERE id = 1").fetchone()
         assert owner is not None and tuple(owner) == ("full", run.run_id)  # durable ownership
         assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+
+
+@pytest.mark.unit
+def test_should_validate_policy_shape_limits_and_missing_row(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.schemas.system_backup import policy_to_control
+    from src.schemas.system_backup import PolicyBody
+
+    store = control.ControlStore(_config(tmp_path))
+    store.initialize()
+    base = store.get_policy().policy
+    body = PolicyBody.model_validate(
+        {
+            "schedule": {"enabled": True, "time": "02:00"},
+            "age": {"enabled": True, "days": 30},
+            "size": {"enabled": False, "bytes": None},
+        }
+    )
+    mapped = policy_to_control(body)
+    assert (mapped.schedule_enabled, mapped.schedule_time, mapped.age_days) == (True, "02:00", 30)
+
+    with pytest.raises(SystemBackupError):
+        control._validate_policy("not-policy")  # type: ignore[arg-type]
+    with pytest.raises(SystemBackupError):
+        store.save_policy(expected_generation=0, policy=base.with_changes(schedule_time=None))
+    with pytest.raises(SystemBackupError):
+        store.save_policy(expected_generation=0, policy=base.with_changes(schedule_time="ab:cd"))
+    with pytest.raises(SystemBackupError):
+        store.save_policy(expected_generation=0, policy=base.with_changes(size_enabled=False, size_bytes=0))
+    with pytest.raises(SystemBackupError):
+        store.save_policy(expected_generation=0, policy=base.with_changes(schedule_time="24:00"))
+
+    with sqlite3.connect(store.path) as connection:
+        connection.execute("DELETE FROM policy")
+        connection.commit()
+    with pytest.raises(SystemBackupError):
+        store.get_policy()
+    store.close()
+
+
+@pytest.mark.unit
+def test_should_validate_control_operations_and_refuse_missing_targets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from src.services.system_backup_control import DueProvenance, OperationOwner
+
+    store = control.ControlStore(_config(tmp_path))
+    store.initialize()
+    actor = _actor()
+    with pytest.raises(SystemBackupError):
+        store.claim_manual("bad", request_id="a" * 32, input_hash="b" * 64)  # type: ignore[arg-type]
+    with pytest.raises(SystemBackupError):
+        store.claim_manual(actor, request_id="", input_hash="b" * 64)
+    with pytest.raises(SystemBackupError):
+        store.acquire_active_owner(OperationOwner(kind="other", run_id="a" * 32))
+    with pytest.raises(SystemBackupError):
+        store.transition("missing", to="capturing")
+    with pytest.raises(SystemBackupError):
+        store.transition("missing", to="invalid")
+    with pytest.raises(SystemBackupError):
+        store.claim_due(local_date="", provenance=DueProvenance(zone="CST", offset_minutes=480, time="02:00"))
+    with pytest.raises(SystemBackupError):
+        store.claim_due(local_date="2026-12-13", provenance="bad")  # type: ignore[arg-type]
+    assert store.claim_due_retry(local_date="2099-01-01") is None
+    with pytest.raises(SystemBackupError):
+        store.register_set("not-descriptor")  # type: ignore[arg-type]
+    with pytest.raises(SystemBackupError):
+        store.list_sets(page=0, limit=10)
+    with pytest.raises(SystemBackupError):
+        store.list_sets(page=1, limit=0)
+    with pytest.raises(SystemBackupError):
+        store.list_runs(page=0, limit=10)
+    store.initialize()
+    descriptor = SetDescriptor(
+        set_id="a" * 32,
+        run_id="b" * 32,
+        origin="manual",
+        captured_at="2026-12-13T00:00:00Z",
+        completed_at="2026-12-13T00:00:00Z",
+        byte_count=1,
+        project_count=0,
+        active_project_count=0,
+        manifest_sha256="c" * 64,
+        usable=True,
+    )
+    store.register_set(descriptor)
+    pin = store.pin_set(descriptor.set_id, purpose="test")
+    with pytest.raises(SystemBackupError) as protected:
+        store.tombstone_set(descriptor.set_id)
+    assert protected.value.code == "SYSTEM_BACKUP_PROTECTED"
+    store.release_pin(pin)
+    with pytest.raises(SystemBackupError):
+        store.reconcile_tombstone(descriptor.set_id, residual_bytes=-1)
+
+    # Root path mismatch vs re-validated backup root is refused.
+    config = _config(tmp_path / "other")
+    changed_root = tmp_path / "other" / "moved"
+    store2 = control.ControlStore(config)
+    store2._root = changed_root
+    monkeypatch.setattr(
+        "src.services.system_backup_storage.backup_root",
+        lambda _config: changed_root,
+    )
+    with pytest.raises(SystemBackupError):
+        store2.initialize()
+    store2.close()
+    store.close()
+
+
+@pytest.mark.unit
+def test_should_wrap_close_sqlite_errors_and_pragma_failures(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    store = control.ControlStore(_config(tmp_path))
+    store.initialize()
+    real_close = os.close
+
+    def broken_close(fd: int) -> None:
+        if store._guard_fd is not None and fd == store._guard_fd:
+            raise OSError("synthetic close")
+        real_close(fd)
+
+    monkeypatch.setattr(control.os, "close", broken_close)
+    store.close()
+    monkeypatch.undo()
+
+    # SQLite failure during a connection is wrapped as a safe store-invalid error.
+    store2 = control.ControlStore(_config(tmp_path / "sql"))
+    store2.initialize()
+    real_connect = sqlite3.connect
+
+    class BrokenConnection:
+        row_factory = None
+
+        def execute(self, *args, **kwargs):
+            raise sqlite3.OperationalError("synthetic")
+
+        def close(self):
+            return None
+
+    monkeypatch.setattr(control.sqlite3, "connect", lambda *a, **kw: BrokenConnection())
+    with pytest.raises(SystemBackupError):
+        store2.get_policy()
+    monkeypatch.setattr(control.sqlite3, "connect", real_connect)
+    store2.close()

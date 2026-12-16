@@ -782,6 +782,14 @@ class ControlStore:
             rows = connection.execute("SELECT set_id FROM tombstone WHERE residual_bytes IS NULL").fetchall()
         return tuple(row["set_id"] for row in rows)
 
+    def positive_tombstone_residuals(self) -> tuple[tuple[str, int], ...]:
+        self._ensure()
+        with self._connect(write=False) as connection:
+            rows = connection.execute(
+                "SELECT set_id, residual_bytes FROM tombstone WHERE residual_bytes > 0 ORDER BY set_id"
+            ).fetchall()
+        return tuple((row["set_id"], int(row["residual_bytes"])) for row in rows)
+
     def reconcile_tombstone(self, set_id: str, *, residual_bytes: int) -> None:
         self._ensure()
         if type(residual_bytes) is not int or residual_bytes < 0:

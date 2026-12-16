@@ -35,6 +35,7 @@ _HAS_DIRECTORY_FDS = all(function in os.supports_dir_fd for function in (os.open
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 _O_DIRECTORY = getattr(os, "O_DIRECTORY", 0)
 _BINARY = getattr(os, "O_BINARY", 0)
+_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
 _CONTROL_NAME = "control.sqlite3"
 _CONTROL_COMPANIONS = ("-wal", "-shm", "-journal")
 # Directory-fd paths SQLite can open through. This is a capability check only; the
@@ -418,13 +419,50 @@ def _identity(info: os.stat_result) -> tuple[int, ...]:
     return (info.st_dev, info.st_ino, info.st_size, info.st_nlink, info.st_mtime_ns, info.st_ctime_ns)
 
 
+def _precheck_regular_nofollow(path: Path) -> None:
+    try:
+        info = os.lstat(path)
+    except OSError as exc:
+        raise _integrity() from exc
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise _integrity()
+
+
 def _open_regular_nofollow(path: Path) -> tuple[int, os.stat_result]:
-    descriptor = os.open(path, os.O_RDONLY | _NOFOLLOW | _BINARY)
-    info = os.fstat(descriptor)
+    _precheck_regular_nofollow(path)
+    descriptor = os.open(path, os.O_RDONLY | _NOFOLLOW | _BINARY | _NONBLOCK)
+    try:
+        info = os.fstat(descriptor)
+    except OSError as exc:
+        os.close(descriptor)
+        raise _integrity() from exc
     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
         os.close(descriptor)
         raise _integrity()
     return descriptor, info
+
+
+def read_file_bounded(path: Path, *, max_bytes: int) -> bytes:
+    """Read one regular file with a pre-open type check and a hard byte cap."""
+    if type(max_bytes) is not int or max_bytes < 0:
+        raise _integrity()
+    try:
+        descriptor, before = _open_regular_nofollow(Path(path))
+    except SystemBackupError:
+        raise
+    except OSError as exc:
+        raise _integrity() from exc
+    try:
+        if before.st_size > max_bytes:
+            raise _integrity("备份文件超出大小上限")
+        with os.fdopen(descriptor, "rb", closefd=False) as stream:
+            content = stream.read(max_bytes + 1)
+            after = os.fstat(stream.fileno())
+    finally:
+        os.close(descriptor)
+    if len(content) > max_bytes or len(content) != before.st_size or _identity(after) != _identity(before):
+        raise _integrity()
+    return content
 
 
 def read_file_verified(path: Path, *, expected_sha256: str, expected_bytes: int) -> bytes:

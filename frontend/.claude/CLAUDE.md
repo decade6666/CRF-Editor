@@ -2,14 +2,14 @@
 
 # frontend Module Notes
 
-> Last updated: 2026-12-15
+> Last updated: 2026-12-16
 
 ## Module Responsibilities
 - Provide the Vue 3 single-page interface for the CRF editor.
 - Manage login, projects, visits, forms, fields, units, dictionaries, settings, and admin pages.
 - Handle template import, project import, Word import two-column evidence preview, export, theme switching, and sidebar interaction.
 - Provide CRF preview rendering, ordering, cache refresh, field instance quick edit, column width / row height dragging, and session countdown experience.
-- Provide the C7 global **System Full Backup** admin panel (`SystemBackupsPanel.vue` + `useSystemBackups.js`) inside the archive host: status/policy/manual request, paged sets/projects/records/originals/comparison, bounded full-set ZIP streaming through `useApi.downloadSystemBackup`, cleanup/delete previews and explicit confirmations. Real file picker/browser acceptance remains C5; automatic restore remains C8.
+- Provide the C7 global **System Full Backup** admin panel (`SystemBackupsPanel.vue` + `useSystemBackups.js`) inside the archive host: status/policy/manual request, paged sets/projects/records/originals/comparison, bounded full-set ZIP streaming through `useApi.downloadSystemBackup`, cleanup/delete previews and explicit confirmations. Real file picker/browser acceptance remains C5; automatic restore remains C8. Select a set row before view/download; handler guards also reject pending or mismatched targets. Preview warnings and incomplete/no-op/residual/refusal outcomes stay visible; only explicit removed IDs clear matching selected data/downloads (§20).
 
 ## Key Entry Points
 - `frontend/src/main.js`: creates the Vue app, mounts `App.vue`, and registers Element Plus with the zh-cn locale; it registers no Element Plus icons — every component imports the icons it renders from `@element-plus/icons-vue`.

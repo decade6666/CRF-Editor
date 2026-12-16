@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import io
 import json
@@ -232,6 +233,41 @@ def test_should_spool_and_stream_a_valid_zip_with_exact_members(tmp_path: Path) 
     assert not any(downloads.iterdir())
     sets = storage.backup_root(config) / "sets"
     assert [item.name for item in sets.iterdir()] == [descriptor.set_id]
+
+
+@pytest.mark.unit
+def test_should_spool_streamed_members_under_reduced_zip64_threshold_with_exact_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _config_with_ledger(tmp_path)
+    descriptor = _build(config)
+    package, _ = admin.open_verified(config, _store(config), descriptor.set_id)
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(zipfile, "ZIP64_LIMIT", 8)
+            try:
+                target = admin.spool_transport(config, package, "e" * 32)
+            except RuntimeError as error:
+                pytest.fail(f"streamed ZIP member failed at reduced ZIP64 threshold: {error}")
+        data = b"".join(admin.stream_spool(target, package))
+    finally:
+        package.close()
+    archive = zipfile.ZipFile(io.BytesIO(data))
+    try:
+        assert archive.testzip() is None
+        assert archive.read("manifest.json") == package.manifest.to_bytes()
+        names = set(archive.namelist())
+        expected_names = {"manifest.json", *(entry.logical_name for entry in package.manifest.entries)}
+        assert names == expected_names
+        for entry in package.manifest.entries:
+            member = archive.read(entry.logical_name)
+            assert len(member) == entry.byte_count
+            assert _sha(member) == entry.sha256
+            assert member == (Path(package.directory) / entry.logical_name).read_bytes()
+    finally:
+        archive.close()
+    assert not any((storage.backup_root(config) / "downloads").iterdir())
+    assert [item.name for item in (storage.backup_root(config) / "sets").iterdir()] == [descriptor.set_id]
 
 
 @pytest.mark.unit
@@ -475,3 +511,442 @@ def test_should_fail_closed_when_the_reserve_ledger_is_corrupt(tmp_path: Path) -
         assert error.value.code == "SYSTEM_BACKUP_STORAGE_FULL"
     finally:
         package.close()
+
+
+# --- admin projection, transport faults and policy preview boundaries ------
+
+
+def _preview_policy(time: str = "02:00", *, days: int = 30, size_enabled: bool = False, size_bytes=None) -> dict:
+    return {
+        "schedule": {"enabled": True, "time": time},
+        "age": {"enabled": True, "days": days},
+        "size": {"enabled": size_enabled, "bytes": size_bytes},
+    }
+
+
+@pytest.mark.unit
+def test_status_reports_clock_warning_and_storage_reserve_failures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from src.services import system_backup_scheduler as scheduler
+
+    config = _config_with_ledger(tmp_path)
+    store = _store(config)
+    due = store.claim_due(
+        local_date="2026-12-14",
+        provenance=control.DueProvenance(zone="CST", offset_minutes=480, time="02:00"),
+    )
+    assert due is not None
+    observation = scheduler.LocalObservation(
+        local_date="2026-12-13",
+        hour=12,
+        minute=0,
+        zone="CST",
+        offset_minutes=480,
+    )
+    body = admin.status_payload(config, store, host=None, observation=observation)
+    assert body["clock_warning"] is not None
+    assert any(item["code"] == "SYSTEM_BACKUP_CLOCK_BEHIND" for item in body["warnings"])
+    assert body["active_run"]["id"] == due.run_id
+
+    # Missing storage stats and reserve make capacity unknown with fixed warnings.
+    monkeypatch.setattr(admin.os, "statvfs", lambda _path: (_ for _ in ()).throw(OSError("no stats")))
+    monkeypatch.setattr(
+        "src.services.system_backup_service._protection_headroom",
+        lambda _config: (_ for _ in ()).throw(RuntimeError("reserve unavailable")),
+    )
+    broken = admin.status_payload(config, store, host=None, observation=observation)
+    storage = broken["storage"]
+    assert storage["free_bytes"] is None and storage["same_device"] is None
+    assert storage["c6_reserve_bytes"] is None
+    codes = {item["code"] for item in broken["warnings"]}
+    assert {"SYSTEM_BACKUP_STORAGE_UNKNOWN", "SYSTEM_BACKUP_RESERVE_UNKNOWN"} <= codes
+    store.close()
+
+
+@pytest.mark.unit
+def test_tree_bytes_skips_unstatable_files_and_pending_tombstone_residual_counts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from src.services import system_backup_scheduler as scheduler
+
+    config = _config_with_ledger(tmp_path)
+    store = _store(config)
+    descriptor = _build(config)
+    store.tombstone_set(descriptor.set_id)
+    assert store.pending_tombstones() == (descriptor.set_id,)
+    observation = scheduler.LocalObservation(local_date="2026-12-13", hour=12, minute=0, zone="CST", offset_minutes=480)
+    body = admin.status_payload(config, store, host=None, observation=observation)
+    assert body["storage"]["residual_bytes"] > 0
+
+    tree = tmp_path / "tree-bytes"
+    tree.mkdir()
+    (tree / "real.bin").write_bytes(b"123")
+    (tree / "dangling.bin").symlink_to(tmp_path / "missing")
+    assert admin._tree_bytes(tree) == 3
+    store.close()
+
+
+@pytest.mark.unit
+def test_admin_views_project_records_and_rejects_unknown_incarnation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _config_with_ledger(tmp_path)
+    descriptor = _build(config)
+    store = _store(config)
+    package, _ = admin.open_verified(config, store, descriptor.set_id)
+    try:
+        with pytest.raises(SystemBackupError) as missing:
+            admin.project_incarnation(package, 999)
+        assert missing.value.code == "SYSTEM_BACKUP_NOT_FOUND"
+        assert admin.project_incarnation(package, 11) == "6" * 32
+        projects = admin.projects_page(package, page=1, limit=10)
+        assert projects["total"] == 1
+        records = admin.records_page(package, 11, page=1, limit=10)
+        assert records["total"] == 1
+        record_id = records["items"][0]["id"]
+        detail = admin.record_detail(package, 11, record_id)
+        assert detail["project_incarnation"] == "6" * 32
+
+        real = package.read_record
+
+        def mismatched(project_id: int, identity: str):
+            original = real(project_id, identity)
+            return dataclasses.replace(original, info=original.info.model_copy(update={"id": "f" * 32}))
+
+        monkeypatch.setattr(package, "read_record", mismatched)
+        with pytest.raises(SystemBackupError) as mismatch:
+            admin.record_detail(package, 11, record_id)
+        assert mismatch.value.code == "SYSTEM_BACKUP_INTEGRITY_FAILED"
+
+        bad_columns = dataclasses.replace(real(11, record_id), column_widths_json="{broken")
+        monkeypatch.setattr(package, "read_record", lambda _p, _r: bad_columns)
+        with pytest.raises(SystemBackupError) as invalid_layout:
+            admin.record_detail(package, 11, record_id)
+        assert invalid_layout.value.code == "SYSTEM_BACKUP_INTEGRITY_FAILED"
+
+        not_dict = dataclasses.replace(real(11, record_id), column_widths_json="[1,2]")
+        monkeypatch.setattr(package, "read_record", lambda _p, _r: not_dict)
+        assert admin.record_detail(package, 11, record_id)["column_widths"] == {}
+        monkeypatch.undo()
+    finally:
+        package.close()
+        store.close()
+
+
+@pytest.mark.unit
+def test_member_stream_refuses_missing_mismatched_size_overrun_and_bad_hash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _config_with_ledger(tmp_path)
+    descriptor = _build(config)
+    directory = storage.backup_root(config) / "sets" / descriptor.set_id
+    target = directory / "database" / "main.sqlite3"
+    data = target.read_bytes()
+    entry = manifest_module.ManifestEntry(logical_name="database/main.sqlite3", byte_count=len(data), sha256=_sha(data))
+    assert b"".join(admin._member_stream(directory, entry)) == data
+
+    missing = manifest_module.ManifestEntry(logical_name="database/absent.sqlite3", byte_count=1, sha256="a" * 64)
+    with pytest.raises(SystemBackupError):
+        list(admin._member_stream(directory, missing))
+
+    too_long = manifest_module.ManifestEntry(
+        logical_name="database/main.sqlite3", byte_count=len(data) - 1, sha256=_sha(data)
+    )
+    with pytest.raises(SystemBackupError):
+        list(admin._member_stream(directory, too_long))
+
+    bad_hash = manifest_module.ManifestEntry(
+        logical_name="database/main.sqlite3", byte_count=len(data), sha256="0" * 64
+    )
+    with pytest.raises(SystemBackupError):
+        list(admin._member_stream(directory, bad_hash))
+
+    # Simulate a file growing after stat: read exceeds the declared byte count.
+    class FakeStat:
+        st_mode = 0o100600
+        st_nlink = 1
+        st_size = 2
+
+    real_isreg = admin.stat.S_ISREG
+    monkeypatch.setattr(admin.stat, "S_ISREG", lambda mode: mode == FakeStat.st_mode)
+    real_stat = admin.os.stat
+    monkeypatch.setattr(admin.os, "stat", lambda *a, **kw: FakeStat())
+    small = manifest_module.ManifestEntry(logical_name="database/main.sqlite3", byte_count=2, sha256=_sha(data[:2]))
+    with pytest.raises(SystemBackupError):
+        list(admin._member_stream(directory, small))
+    monkeypatch.setattr(admin.stat, "S_ISREG", real_isreg)
+    monkeypatch.setattr(admin.os, "stat", real_stat)
+
+
+@pytest.mark.unit
+def test_spool_transport_handles_existing_dir_mkdir_errors_and_post_size_limits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _config_with_ledger(tmp_path)
+    descriptor = _build(config)
+    store = _store(config)
+    package, _ = admin.open_verified(config, store, descriptor.set_id)
+    downloads = storage.backup_root(config) / "downloads"
+    transport_id = "1" * 32
+    existing = downloads / transport_id
+    existing.mkdir(parents=True, mode=0o700)
+    try:
+        target = admin.spool_transport(config, package, transport_id)
+        assert target == existing / "set.zip"
+        admin.cleanup_transport(target)
+    finally:
+        package.close()
+
+    package, _ = admin.open_verified(config, store, descriptor.set_id)
+    real_mkdir = admin.os.mkdir
+
+    def mkdir_denied(path, mode=0o777):
+        raise PermissionError("synthetic mkdir")
+
+    monkeypatch.setattr(admin.os, "mkdir", mkdir_denied)
+    try:
+        with pytest.raises(SystemBackupError) as denied:
+            admin.spool_transport(config, package, "2" * 32)
+        assert denied.value.code == "SYSTEM_BACKUP_STORAGE_FULL"
+    finally:
+        monkeypatch.setattr(admin.os, "mkdir", real_mkdir)
+        package.close()
+
+    # Make the final ZIP exceed the cap even though declared payload fit.
+    package, _ = admin.open_verified(config, store, descriptor.set_id)
+    payload = sum(entry.byte_count for entry in package.manifest.entries) + (
+        (storage.backup_root(config) / "sets" / descriptor.set_id / "manifest.json").stat().st_size
+    )
+    monkeypatch.setattr(admin, "MAX_SET_BYTES", max(1, payload - admin.TRANSPORT_OVERHEAD_BYTES))
+    monkeypatch.setattr(admin, "TRANSPORT_OVERHEAD_BYTES", max(0, payload - admin.MAX_SET_BYTES))
+    try:
+        with pytest.raises(SystemBackupError) as too_big:
+            admin.spool_transport(config, package, "3" * 32)
+        assert too_big.value.code == "SYSTEM_BACKUP_STORAGE_FULL"
+    except AssertionError:
+        raise
+    finally:
+        monkeypatch.undo()
+        admin.cleanup_transport(downloads / ("3" * 32) / "set.zip")
+        package.close()
+    assert not (downloads / ("3" * 32)).exists()
+
+
+@pytest.mark.unit
+def test_spool_transport_cleans_owned_temp_on_write_failure_and_survives_unlink_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _config_with_ledger(tmp_path)
+    descriptor = _build(config)
+    store = _store(config)
+    package, _ = admin.open_verified(config, store, descriptor.set_id)
+    real_fsync = admin.os.fsync
+    monkeypatch.setattr(admin.os, "fsync", lambda _fd: (_ for _ in ()).throw(OSError("fsync failed")))
+    try:
+        with pytest.raises(OSError):
+            admin.spool_transport(config, package, "4" * 32)
+    finally:
+        monkeypatch.setattr(admin.os, "fsync", real_fsync)
+        package.close()
+    leftover = storage.backup_root(config) / "downloads" / ("4" * 32)
+    assert not (leftover / "set.zip").exists()
+    admin.cleanup_transport(leftover / "set.zip")
+    assert not leftover.exists()
+
+    package, _ = admin.open_verified(config, store, descriptor.set_id)
+    monkeypatch.setattr(admin.os, "fsync", lambda _fd: (_ for _ in ()).throw(OSError("fsync failed")))
+    monkeypatch.setattr(admin.os, "unlink", lambda _p: (_ for _ in ()).throw(PermissionError("denied")))
+    try:
+        with pytest.raises(OSError):
+            admin.spool_transport(config, package, "5" * 32)
+    finally:
+        monkeypatch.undo()
+        package.close()
+
+
+@pytest.mark.unit
+def test_stream_spool_and_cleanup_tolerate_cleanup_errors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    config = _config_with_ledger(tmp_path)
+    directory = storage.backup_root(config) / "downloads" / ("6" * 32)
+    directory.mkdir(parents=True, mode=0o700)
+    target = directory / "set.zip"
+    target.write_bytes(b"not-a-real-spool")
+    admin.cleanup_transport(directory / "missing.zip")
+    admin.cleanup_transport(target)
+
+    descriptor = _build(config)
+    store = _store(config)
+    package, _ = admin.open_verified(config, store, descriptor.set_id)
+    spool = admin.spool_transport(config, package, "7" * 32)
+    real_unlink = admin.os.unlink
+    monkeypatch.setattr(admin.os, "unlink", lambda _p: (_ for _ in ()).throw(PermissionError("denied")))
+    data = b"".join(admin.stream_spool(spool, package))
+    assert data.startswith(b"PK")
+    monkeypatch.setattr(admin.os, "unlink", real_unlink)
+    assert spool.exists()
+    admin.cleanup_transport(spool)
+
+
+@pytest.mark.unit
+def test_transport_space_errors_are_fixed_507(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    config = _config_with_ledger(tmp_path)
+    descriptor = _build(config)
+    store = _store(config)
+    package, _ = admin.open_verified(config, store, descriptor.set_id)
+    monkeypatch.setattr(admin.os, "statvfs", lambda _p: (_ for _ in ()).throw(OSError("no statvfs")))
+    try:
+        with pytest.raises(SystemBackupError) as unavailable:
+            admin._check_transport_space(config, storage.backup_root(config) / "downloads", 1)
+        assert unavailable.value.code == "SYSTEM_BACKUP_STORAGE_FULL"
+        assert unavailable.value.status == 507
+    finally:
+        monkeypatch.undo()
+        package.close()
+
+
+@pytest.mark.unit
+def test_policy_preview_registry_bounds_eviction_and_consume_rechecks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from src.services.system_backup_control import Principal
+
+    config = _config_with_ledger(tmp_path)
+    store = _store(config)
+    actor = Principal(user_id=1, username="admin", auth_version=0)
+    body = _preview_policy()
+    admin.reset_policy_previews()
+    first = admin.build_policy_preview(store, actor=actor, expected_generation=0, policy_body=body, clock=lambda: 100.0)
+    assert first["current_generation"] == 0
+
+    # Stale expected generation is refused.
+    with pytest.raises(SystemBackupError) as stale:
+        admin.build_policy_preview(store, actor=actor, expected_generation=9, policy_body=body)
+    assert stale.value.code == "SYSTEM_BACKUP_STALE_STATE"
+
+    # Registry keeps at most 64 entries, evicting oldest.
+    for index in range(70):
+        admin.build_policy_preview(
+            store, actor=actor, expected_generation=0, policy_body=body, clock=lambda i=index: 1000.0 + i
+        )
+    assert len(admin._POLICY_PREVIEWS) == 64
+
+    # Missing and expired previews are refused.
+    with pytest.raises(SystemBackupError) as missing:
+        admin.consume_policy_preview(
+            store, actor=actor, preview_id="0" * 32, preview_hash="a" * 64, expected_generation=0, policy_body=body
+        )
+    assert missing.value.code == "SYSTEM_BACKUP_PREVIEW_EXPIRED"
+    with pytest.raises(SystemBackupError) as expired:
+        admin.consume_policy_preview(
+            store,
+            actor=actor,
+            preview_id=first["preview_id"],
+            preview_hash=first["preview_hash"],
+            expected_generation=0,
+            policy_body=body,
+            clock=lambda: 100.0 + admin._POLICY_TTL_SECONDS + 1,
+        )
+    assert expired.value.code == "SYSTEM_BACKUP_PREVIEW_EXPIRED"
+
+    fresh = admin.build_policy_preview(
+        store, actor=actor, expected_generation=0, policy_body=body, clock=lambda: 5000.0
+    )
+    with pytest.raises(SystemBackupError) as mismatch:
+        admin.consume_policy_preview(
+            store,
+            actor=Principal(user_id=2, username="other", auth_version=0),
+            preview_id=fresh["preview_id"],
+            preview_hash=fresh["preview_hash"],
+            expected_generation=0,
+            policy_body=body,
+            clock=lambda: 5001.0,
+        )
+    assert mismatch.value.code == "SYSTEM_BACKUP_PREVIEW_MISMATCH"
+
+    # Generation changes after preview -> stale on save.
+    current = store.get_policy()
+    store.save_policy(expected_generation=0, policy=admin._control_policy(body))
+    with pytest.raises(SystemBackupError) as changed:
+        admin.consume_policy_preview(
+            store,
+            actor=actor,
+            preview_id=fresh["preview_id"],
+            preview_hash=fresh["preview_hash"],
+            expected_generation=0,
+            policy_body=body,
+            clock=lambda: 5001.0,
+        )
+    assert changed.value.code == "SYSTEM_BACKUP_STALE_STATE"
+    assert current.generation == 0
+
+
+@pytest.mark.unit
+def test_policy_cleanup_projection_enforces_row_and_byte_preview_limits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from src.services.system_backup_control import Principal
+
+    config = _config_with_ledger(tmp_path)
+    descriptor = _build(config)
+    store = _store(config)
+    actor = Principal(user_id=1, username="admin", auth_version=0)
+    monkeypatch.setattr(admin.retention, "MAX_PREVIEW_ROWS", 0)
+    with pytest.raises(SystemBackupError) as rows:
+        admin.build_policy_preview(store, actor=actor, expected_generation=0, policy_body=_preview_policy())
+    assert rows.value.code == "SYSTEM_BACKUP_PREVIEW_LIMIT"
+    monkeypatch.setattr(admin.retention, "MAX_PREVIEW_ROWS", 100)
+    monkeypatch.setattr(admin.retention, "MAX_PREVIEW_BYTES", 1)
+    with pytest.raises(SystemBackupError) as size:
+        admin.build_policy_preview(store, actor=actor, expected_generation=0, policy_body=_preview_policy())
+    assert size.value.code == "SYSTEM_BACKUP_PREVIEW_LIMIT"
+    assert descriptor.set_id
+    store.close()
+
+
+@pytest.mark.unit
+def test_should_count_residual_once_when_pending_tombstone_becomes_known(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _config_with_ledger(tmp_path)
+    descriptor = _build(config)
+    store = _store(config)
+    store.tombstone_set(descriptor.set_id)
+    expected = admin._tree_bytes(Path(config.system_backup_root) / "sets" / descriptor.set_id)
+    pending = store.pending_tombstones
+
+    def reconcile_after_pending_read() -> tuple[str, ...]:
+        ids = pending()
+        store.reconcile_tombstone(descriptor.set_id, residual_bytes=expected)
+        return ids
+
+    monkeypatch.setattr(store, "pending_tombstones", reconcile_after_pending_read)
+    try:
+        summary, _warnings = admin._storage_summary(config, store)
+        assert summary["residual_bytes"] == expected
+    finally:
+        store.close()
+
+
+@pytest.mark.unit
+def test_should_not_count_catalog_snapshot_and_new_tombstone_twice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _config_with_ledger(tmp_path)
+    descriptor = _build(config)
+    store = _store(config)
+    scan = admin.retention._catalog_scan
+
+    def tombstone_after_catalog_read(current: control.ControlStore) -> list[SetDescriptor]:
+        descriptors = scan(current)
+        current.tombstone_set(descriptor.set_id)
+        current.reconcile_tombstone(descriptor.set_id, residual_bytes=descriptor.byte_count)
+        return descriptors
+
+    monkeypatch.setattr(admin.retention, "_catalog_scan", tombstone_after_catalog_read)
+    try:
+        summary, _warnings = admin._storage_summary(config, store)
+        assert summary["retained_bytes"] == descriptor.byte_count
+        assert summary["residual_bytes"] == 0
+    finally:
+        store.close()
