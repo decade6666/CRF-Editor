@@ -1701,3 +1701,42 @@ OID 大写功能已由用户在8888验收；独立记录测试宿主时钟回拨
 - 保留 /tmp/c7-independent-T-3a88qbci、/tmp/c7-closeout-ktRqs1 和历史恢复证据；任何清理需要另行授权。
 - 本任务按用户要求结束；后续若要解除验收缺口，需另行批准有效补测和前端整套超时诊断，不自动增加第 13 轮；Bandit 安装需单独授权。
 - 仅完成本地提交；不合并到 main、不推送、不部署、不操作 systemd/8888、不删除分支或工作树。
+
+
+## Session 45: C7遗留修复收尾与C8依赖交接
+<!-- trellis-session: v=2 fp=1a9f56af9a34c1e8 -->
+
+**Date**: 2026-12-16
+**Task**: C7遗留修复收尾与C8依赖交接
+**Branch**: `task/c7-followups`
+
+### Summary
+
+按用户决定接受当前C7状态并本地提交合并收尾；保留旧比较响应和后端覆盖率下降，技术验收不改写为通过。
+
+### Main Changes
+
+- 修补清单读取、状态、ZIP64、残留统计及管理员行操作反馈；产品与合同独立提交。
+- 归档12-16-c7-followups，父任务指向c8-handoff.md；不启动C8、不推送或部署、不删除工作树和临时目录。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `6d733ba` | fix(backup): 修补C7备份边界并补齐交接回归 |
+| `666be7f` | docs(spec): 同步C7故障反馈与C8交接边界 |
+| `991e9ea` | docs(spec): 明示C8交接保留的比较生命周期缺口 |
+
+### Testing
+
+- [PASS TESTS / FAIL NONDECREASE] 后端4938通过/32跳过；覆盖率93.428478%与源码93.520875%，高于80%及原始基线但低于紧邻修复前基线。
+- [PASS / NOT RUN NATIVE PICKER] 前端1284项Node与1750项组件通过，四项覆盖率达标，lint/build及Python规范通过；隔离浏览器13项通过，原生文件选择器未验证。
+- [SCAN WITH FINDINGS / FAIL REPRO / NOT RUN FINAL CHECKS] Bandit完成但78条中低提示未清零；延迟旧比较响应跨集合复现失败；额度用尽后未做新独立复测和两轮最终审查。
+
+### Status
+
+**Administratively completed with user-accepted known limits; technical acceptance BLOCKED.** Local merge authorized and pending at journal creation; no push/deployment/resource removal.
+
+### Next Steps
+
+- C8会话从归档交接及合并后的main核对备份集/外部控制协议，沿用其自身计划与实施授权；不得把C7比较回调作为恢复确认凭据。
