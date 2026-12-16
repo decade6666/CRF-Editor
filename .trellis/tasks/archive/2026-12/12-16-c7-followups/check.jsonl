@@ -1,0 +1,4 @@
+{"file":".trellis/tasks/12-16-c7-followups/product-remediation-plan.md","reason":"CURRENT exact remediation acceptance, writing and finite-round boundaries"}
+{"file":".trellis/tasks/12-16-c7-followups/final-audit-triage.md","reason":"Concrete verified defects to recheck without resetting history"}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Hermetic tests and comparable coverage gates"}
+{"file":".trellis/spec/frontend/quality-guidelines.md","reason":"Real component and browser evidence boundaries"}

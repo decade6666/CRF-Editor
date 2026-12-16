@@ -1,0 +1,71 @@
+{
+  "id": "c7-followups",
+  "name": "c7-followups",
+  "title": "C7 全量备份遗留验收修复",
+  "description": "对照父任务补齐 C7 覆盖率、前端全套超时诊断及最终安全审查，保留 C5/C8 与生产操作边界",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "decade",
+  "assignee": "decade",
+  "createdAt": "2026-12-16",
+  "completedAt": "2026-12-16",
+  "branch": "task/c7-followups",
+  "base_branch": "main",
+  "worktree_path": "/home/decade/crf-editor-c7-followups",
+  "commit": "6d733ba",
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "11-15-crf-versioned-delivery",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "archived_c7_closure": ".trellis/tasks/archive/2026-12/11-15-system-full-backups/task.json#meta.closure",
+    "authorization": "approved_via_structured_question_2026-12-16_two_bounded_rounds_npm_ci_network_lifecycle_and_separate_isolated_bandit_install",
+    "evidence_root": "/tmp/crf-c7-followups-we1Nez",
+    "continuation_status": "USER_ACCEPTED_CURRENT_C7_STATE_FOR_C8_HANDOFF_COMMIT_LOCAL_MERGE_CLOSEOUT",
+    "product_remediation_rounds_used": 2,
+    "product_remediation_rounds_max": 2,
+    "isolated_browser_authorized": true,
+    "repair_rounds_used": 3,
+    "automated_acceptance": "TESTS_PASS_BACKEND_NONDECREASE_FAIL_STALE_COMPARISON_REPRO_FAIL",
+    "final_technical_acceptance": "BLOCKED_STALE_COMPARISON_AND_BACKEND_COVERAGE_DECREASE",
+    "proposed_product_plan": "product-remediation-plan.md",
+    "current_authorized_round": 3,
+    "acceptance_change": "T5_single_case_timeout_5000_to_15000ms_no_assertion_or_global_config_changes_not_performance_fix",
+    "baseline_revision": "36621701e22bed091abe78b2025d3cf44d3fb523",
+    "historical_tested_source_map": "8d1dc01f450d69a851ee76f62c57de98b2a628feffc09054b545afc43fcb2f88",
+    "historical_tested_sources_matched": 70,
+    "plan_review": "plan-review.md",
+    "closure": {
+      "status": "administrative_closeout_with_user_accepted_known_limits",
+      "user_decision_date": "2026-12-16",
+      "user_request": "这样就行了，我的目的是满足C8执行的条件，合并提交收尾吧",
+      "authorized_operations": [
+        "commit",
+        "local_merge_main",
+        "archive_current_task",
+        "record_journal"
+      ],
+      "not_authorized": [
+        "push",
+        "deployment",
+        "worktree_or_branch_removal",
+        "temporary_resource_cleanup",
+        "C8_implementation"
+      ],
+      "c8_handoff": "c8-handoff.md",
+      "technical_acceptance": "BLOCKED_STALE_COMPARISON_AND_BACKEND_COVERAGE_DECREASE",
+      "fresh_post_product_independent_checks": "NOT_RUN_AFTER_REPAIR_STOP",
+      "repair_counters_reset": false,
+      "work_commits": [
+        "6d733ba",
+        "666be7f",
+        "991e9ea"
+      ]
+    }
+  }
+}

@@ -1,0 +1,4 @@
+{"file":".trellis/tasks/12-16-c7-followups/product-remediation-plan.md","reason":"CURRENT user-approved6group production/UI repair scope, fresh plan-review amendments, single-writer and runtime/round limits"}
+{"file":".trellis/tasks/12-16-c7-followups/final-audit-triage.md","reason":"Verified source defects and static evidence, not more write authority"}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Hermetic RED-first testing and no runtime/private data access"}
+{"file":".trellis/spec/frontend/quality-guidelines.md","reason":"Real component assertions and warning/clock/environment gates"}
