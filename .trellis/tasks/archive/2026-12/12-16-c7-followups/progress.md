@@ -1,6 +1,10 @@
 # Execution Progress — 2026-12-16
 
-## CURRENT — Archived with User-accepted C8 Handoff / Local Merge Pending
+## CURRENT — User-accepted C8 Handoff Archived and Integrated Locally
+
+Product6d733ba, spec666be7f/991e9ea, archive d33bc9c and journal008b344 commits completed; authorized fast-forward integration into main at008b344completed. Post-merge main all635tested source/test inputs match the final freeze, task branch clean, archive/handoff present. All111unrelated main dirty paths and their recorded metadata unchanged, zero collision. Main-checkout `npm run build -- --outDir /tmp/crf-c7-followups-we1Nez/main-merged-dist` exited0 (4.84s build); online dist/8888/systemd untouched. This final task-record update does not modify tested source. TechnicalBLOCKED and both known limits remain, not retrospective PASS. No push/deployment/branch/worktree removal/tempcleanup; C8 retains its own reviewed plan/execution gate.
+
+## Prior Archive / Merge Preparation (Retained)
 
 Authorized archive completed with --no-commit: task status completed/completedAt2026-12-16, original technicalBLOCKED/coverageFAIL/NOTRUN counters retained. Actual product6d733ba and spec666be7f/991e9ea commits completed with gitleaks/whitespace/Python/format pre-commit gates exit0. Only task/parent records remain before archive/journal commits and local main merge; no operation outcome assumed. No other task archived. All635source/test inputs remain byte-identical to final tested freeze; root context39758bytes after one-line history pointer.
 

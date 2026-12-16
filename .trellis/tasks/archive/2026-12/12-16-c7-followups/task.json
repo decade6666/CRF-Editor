@@ -65,7 +65,17 @@
         "6d733ba",
         "666be7f",
         "991e9ea"
-      ]
+      ],
+      "archive_commit": "d33bc9c",
+      "journal_commit": "008b344",
+      "local_merge": {
+        "status": "PASS_FAST_FORWARD",
+        "verified_integrated_tip": "008b344",
+        "tested_source_hashes_matched": 635,
+        "unrelated_main_dirty_paths_preserved": 111,
+        "main_build": "PASS_TEMP_OUTPUT_ONLY",
+        "online_static_output_changed": false
+      }
     }
   }
 }
