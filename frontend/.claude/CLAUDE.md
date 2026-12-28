@@ -141,6 +141,7 @@
 - Cross-stack fixture and its single authoritative generator (`frontend/scripts/generatePlannerFixtures.mjs`, loading `backend/tests/fixtures/planner_cases.json`): cross-stack §1.
 - For the codelist-free checkbox type (`复选`), `useCRFRenderer.js` resolves `checkbox_label || CHECKBOX_DEFAULT_TEXT` (`✔`), renders `□` plus that text, and uses the same control text in width planning so browser previews remain aligned with Word export. The control-text rule itself is owned by cross-stack §8.
 - `.wp-form-title` must stay `text-align: left` (cross-stack §5) to align with Word export `add_heading(level=1)` default left alignment; this is locked by `frontend/tests/wordPageGeometry.test.js`, and changing it back to `center` or introducing `margin: 0 auto` that causes block centering is forbidden.
+- Word export form titles are numbered natively by Word (single-level decimal list per document; the exported body title text is the raw form name). Preview identity and UI geometry are unchanged: `.wp-form-title` and both previews keep rendering the raw form name with no numeric prefix, and the numbered `N. name` strings exist only in the exported document's cached TOC display text and rendered outline. No frontend source change belongs to this contract.
 
 ## Authentication and Admin Interaction
 

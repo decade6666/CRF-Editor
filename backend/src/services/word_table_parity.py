@@ -120,6 +120,13 @@ def extract_docx_form_table_fields(docx_path: str | Path) -> list[TableFieldForm
             # 跳过含域代码的段落（如 TOC 预渲染条目），避免误判为表单标题
             if _has_field_codes(block):
                 continue
+            # 原生编号标题（Heading 1 + 显式激活 numPr）优先于旧版数字前缀正则；
+            # 原生标题文本即原始表单名，不再剥离其自身携带的数字前缀
+            native_name = _native_numbered_heading_name(block)
+            if native_name is not None:
+                current_form = TableFieldForm(name=native_name, tables=[])
+                forms.append(current_form)
+                continue
             match = FORM_HEADING_RE.match(block.text.strip())
             if match:
                 current_form = TableFieldForm(name=match.group(1), tables=[])
@@ -128,6 +135,33 @@ def extract_docx_form_table_fields(docx_path: str | Path) -> list[TableFieldForm
             current_form.tables.append(_extract_table(block))
 
     return forms
+
+
+def _native_numbered_heading_name(paragraph: Paragraph) -> str | None:
+    """返回原生编号 Heading-1 标题的原始文本；非原生编号表单标题返回 None。
+
+    导出端的表单标题约定：Heading 1 样式 + 显式激活的段落级 numPr（含
+    w:numId）。共享编号定义的真实性由导出测试保证；无 numPr 的脚手架标题、
+    普通带编号正文段落与旧版静态前缀标题都不在此分支识别。
+    """
+
+    # 个别文档可能没有默认段落样式（python-docx 返回 None），此时不视为原生编号
+    style = paragraph.style
+    if style is None or style.style_id != "Heading1":
+        return None
+    p_pr = paragraph._p.find(qn("w:pPr"))
+    if p_pr is None:
+        return None
+    num_pr = p_pr.find(qn("w:numPr"))
+    if num_pr is None:
+        return None
+    # w:numId w:val="0" 在 OOXML 中表示“移除编号”，与缺失/空值同样不算激活的原生编号
+    num_id = num_pr.find(qn("w:numId"))
+    val = num_id.get(qn("w:val")) if num_id is not None else None
+    if not val or val == "0":
+        return None
+    name = paragraph.text.strip()
+    return name or None
 
 
 def compare_table_field_forms(

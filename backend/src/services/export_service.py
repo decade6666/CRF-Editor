@@ -178,6 +178,8 @@ class ExportService:
         self._annotation_docpr_counter: int = 0
         self._column_width_overrides: Dict[Any, Any] = {}
         self._current_annotation_offsets: Dict[str, int] = {}
+        # 当前文档的表单标题编号实例 numId（每次导出重建，见 _ensure_form_numbering）
+        self._form_numbering_num_id: Optional[int] = None
 
     def _save_document(self, document: Any, output_path: str) -> None:
         if self._document_saver is None:
@@ -302,6 +304,7 @@ class ExportService:
 
             self._toc_pageref_values = {}
             self._annotation_docpr_counter = 0
+            self._form_numbering_num_id = None
 
             # 一次性 eager load 完整关系树，消除导出链路上的 N+1 查询
 
@@ -734,11 +737,17 @@ class ExportService:
         form_domain: str | None = None,
         annotated: bool = False,
         annotation_delta_y_01cm: int = 0,
+        toc_display_text: str | None = None,
     ):
         """添加标题段落并注册 TOC 条目。
 
         为标题插入唯一名 ``_Toc%08d`` 书签，并记录标题文本、层级与书签名
         到 ``_toc_entries`` 供 ``_populate_toc`` 生成预渲染条目。
+
+        ``toc_display_text`` 是目录条目的缓存展示文本；缺省时与正文标题文本一致。
+        表单标题的正文文本是原始表单名，序号由 Word 原生编号呈现，目录展示串
+        仍写入带序号的 ``f"{idx}. {form.name}"``。返回创建的标题段落，供调用方
+        追加原生编号等段落级属性。
         """
 
         self._toc_bookmark_counter += 1
@@ -793,7 +802,9 @@ class ExportService:
                 delta_y_01cm=annotation_delta_y_01cm,
             )
 
-        self._toc_entries.append((text, level, bookmark_name))
+        self._toc_entries.append((text if toc_display_text is None else toc_display_text, level, bookmark_name))
+
+        return heading_para
 
     def _next_annotation_docpr_id(self) -> int:
 
@@ -1515,16 +1526,107 @@ class ExportService:
         return form_to_visits
 
     def _add_form_heading(self, doc: Document, idx: int, form: Form, *, annotated: bool = False) -> None:
-        """添加表单标题并注册 TOC 条目（mixed / legacy 两条版式共用同一实参）。"""
+        """添加表单标题并注册 TOC 条目（mixed / legacy 两条版式共用同一实参）。
 
-        self._add_toc_heading(
+        正文标题文本是原始表单名（含其自身携带的数字前缀），序号由 Word 原生
+        编号呈现：段落挂上指向文档内共享单层 decimal 列表的直接 ``numPr``。
+        目录缓存的展示文本仍写入带序号的 ``f"{idx}. {form.name}"``，与渲染后的
+        PDF 大纲键一致（供页码预计算精确匹配）。
+        """
+
+        heading_para = self._add_toc_heading(
             doc,
-            f"{idx}. {form.name}",
+            form.name,
             level=1,
             form_domain=form.domain,
             annotated=annotated,
             annotation_delta_y_01cm=self._annotation_delta_y_for_key(ANNOTATION_FORM_KEY),
+            toc_display_text=f"{idx}. {form.name}",
         )
+
+        self._apply_form_numbering(heading_para, self._ensure_form_numbering(doc))
+
+    def _ensure_form_numbering(self, doc: Document) -> int:
+        """获取（或创建）当前文档的表单标题编号实例，返回 numId。
+
+        每个导出文档新建一条单层 decimal 编号定义（start=1、``%1.``、空格后缀）
+        并通过 ``add_num`` 实例化；所有表单标题共享同一实例，脚手架标题不参与。
+        缓存的 numId 随每次导出重置，服务实例复用时不会引用上一份文档的定义。
+        """
+
+        if self._form_numbering_num_id is not None:
+            return self._form_numbering_num_id
+
+        numbering = doc.part.numbering_part.element
+
+        abstract_num_id = self._next_abstract_num_id(numbering)
+        abstract_num = self._build_form_abstract_num(abstract_num_id)
+        # OOXML 要求 abstractNum* 全部位于 num* 之前
+        first_num = numbering.find(qn("w:num"))
+        if first_num is not None:
+            first_num.addprevious(abstract_num)
+        else:
+            numbering.append(abstract_num)
+
+        num = numbering.add_num(abstract_num_id)
+        self._form_numbering_num_id = num.numId
+
+        return num.numId
+
+    @staticmethod
+    def _next_abstract_num_id(numbering: Any) -> int:
+        """从文档实际编号定义中分配不冲突的 abstractNumId（不假设模板既有 ID）。"""
+
+        existing = [int(el.get(qn("w:abstractNumId"))) for el in numbering.findall(qn("w:abstractNum"))]
+        return max(existing, default=0) + 1
+
+    @staticmethod
+    def _build_form_abstract_num(abstract_num_id: int) -> Any:
+        """构建单层 decimal 编号定义：start=1、``%1.``、空格后缀（无制表位）。
+
+        级别末尾的显式 ``w:rPr/w:rFonts`` 使编号标签使用与标题文本相同的字体；
+        缺省时标签会继承 Heading 1 样式的主题字体（asciiTheme=majorHAnsi），
+        与正文标题的直接字体（Times New Roman / 宋体）不一致。
+        """
+
+        abstract_num = OxmlElement("w:abstractNum")
+        abstract_num.set(qn("w:abstractNumId"), str(abstract_num_id))
+        multi_level_type = OxmlElement("w:multiLevelType")
+        multi_level_type.set(qn("w:val"), "singleLevel")
+        abstract_num.append(multi_level_type)
+        lvl = OxmlElement("w:lvl")
+        lvl.set(qn("w:ilvl"), "0")
+        start = OxmlElement("w:start")
+        start.set(qn("w:val"), "1")
+        num_fmt = OxmlElement("w:numFmt")
+        num_fmt.set(qn("w:val"), "decimal")
+        suff = OxmlElement("w:suff")
+        suff.set(qn("w:val"), "space")
+        lvl_text = OxmlElement("w:lvlText")
+        lvl_text.set(qn("w:val"), "%1.")
+        lvl_jc = OxmlElement("w:lvlJc")
+        lvl_jc.set(qn("w:val"), "left")
+        r_pr = OxmlElement("w:rPr")
+        r_fonts = OxmlElement("w:rFonts")
+        r_fonts.set(qn("w:ascii"), ExportService.FONT_ASCII)
+        r_fonts.set(qn("w:hAnsi"), ExportService.FONT_ASCII)
+        r_fonts.set(qn("w:eastAsia"), ExportService.FONT_EAST_ASIA)
+        r_pr.append(r_fonts)
+        for element in (start, num_fmt, suff, lvl_text, lvl_jc, r_pr):
+            lvl.append(element)
+        abstract_num.append(lvl)
+        return abstract_num
+
+    def _apply_form_numbering(self, paragraph: Any, num_id: int) -> None:
+        """为表单标题段落挂上共享编号实例的直接 numPr（ilvl=0）。
+
+        直接段落级 numPr 不影响同样使用 Heading 1 的脚手架标题，
+        且仍可被 Word 导入的标题识别逻辑（显式 numPr）辨认。
+        """
+
+        num_pr = paragraph._p.get_or_add_pPr().get_or_add_numPr()
+        num_pr.get_or_add_ilvl().val = 0
+        num_pr.get_or_add_numId().val = num_id
 
     def _render_mixed_landscape_form(
         self,

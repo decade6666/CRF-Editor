@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
 from pathlib import Path
 import logging
 import math
@@ -12,6 +13,7 @@ from docx import Document
 from docx.enum.section import WD_ORIENT, WD_SECTION
 from docx.oxml.ns import qn
 from docx.shared import Cm
+from docx.text.paragraph import Paragraph
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -153,16 +155,147 @@ def assert_table_rows_at_least_one_centimeter(table) -> None:
         assert tr_height.get(qn("w:val")) == str(Cm(1).twips)
 
 
+def _iter_body_paragraphs(doc: Document) -> Iterator[Paragraph]:
+    """按文档顺序遍历正文全部段落（含表格单元格内段落）。"""
+    for paragraph_element in doc.element.body.iter(qn("w:p")):
+        yield Paragraph(paragraph_element, doc)
+
+
+def _direct_num_pr(paragraph: Paragraph) -> tuple[int, int] | None:
+    """返回段落 pPr 上的直接 (ilvl, numId)；无直接 numPr 时返回 None。"""
+    p_pr = paragraph._p.find(qn("w:pPr"))
+    if p_pr is None:
+        return None
+    num_pr = p_pr.find(qn("w:numPr"))
+    if num_pr is None:
+        return None
+    ilvl = num_pr.find(qn("w:ilvl"))
+    num_id = num_pr.find(qn("w:numId"))
+    assert ilvl is not None and num_id is not None, "numPr 缺少 ilvl 或 numId"
+    return int(ilvl.get(qn("w:val"))), int(num_id.get(qn("w:val")))
+
+
+def _assert_heading_style_has_no_numbering(doc: Document) -> None:
+    """Heading1 及其 basedOn 样式链不得定义 numPr（编号只能来自段落直接属性）。"""
+    styles_by_id = {style.get(qn("w:styleId")): style for style in doc.styles.element.findall(qn("w:style"))}
+    style = styles_by_id.get("Heading1")
+    assert style is not None, "缺少 Heading1 样式定义"
+    visited: set[str] = set()
+    while style is not None:
+        style_id = style.get(qn("w:styleId"))
+        assert style_id not in visited, "Heading1 样式 basedOn 链存在循环"
+        visited.add(style_id)
+        p_pr = style.find(qn("w:pPr"))
+        if p_pr is not None:
+            assert p_pr.find(qn("w:numPr")) is None, f"样式 {style_id} 不应定义 numPr"
+        based_on = style.find(qn("w:basedOn"))
+        style = styles_by_id.get(based_on.get(qn("w:val"))) if based_on is not None else None
+
+
+def _form_numbering_definition(doc: Document, num_id: int) -> tuple[int, str, str, str]:
+    """校验共享单层 decimal 编号定义，返回解析出的 (start, numFmt, lvlText, suffix)。"""
+    numbering = doc.part.numbering_part.element
+    matching_nums = [num for num in numbering.findall(qn("w:num")) if num.get(qn("w:numId")) == str(num_id)]
+    assert len(matching_nums) == 1, f"numId={num_id} 应恰有一个 w:num 定义"
+    num = matching_nums[0]
+    assert num.find(qn("w:lvlOverride")) is None, "共享编号实例不得含 lvlOverride"
+    assert num.find(".//" + qn("w:startOverride")) is None, "共享编号实例不得含 startOverride"
+    abstract_ref = num.find(qn("w:abstractNumId"))
+    assert abstract_ref is not None and abstract_ref.get(qn("w:val")), "w:num 缺少 abstractNumId"
+    abstract_id = abstract_ref.get(qn("w:val"))
+    abstracts = [
+        abstract
+        for abstract in numbering.findall(qn("w:abstractNum"))
+        if abstract.get(qn("w:abstractNumId")) == abstract_id
+    ]
+    assert len(abstracts) == 1, f"abstractNumId={abstract_id} 应唯一引用一个定义"
+    abstract = abstracts[0]
+    assert abstract.find(qn("w:styleLink")) is None, "abstractNum 不得含 styleLink"
+    assert abstract.find(qn("w:numStyleLink")) is None, "abstractNum 不得含 numStyleLink"
+    multi_level_type = abstract.find(qn("w:multiLevelType"))
+    assert multi_level_type is not None and multi_level_type.get(qn("w:val")) == "singleLevel"
+    levels = abstract.findall(qn("w:lvl"))
+    assert len(levels) == 1, "单层编号定义应恰有一个 w:lvl"
+    level = levels[0]
+    assert level.get(qn("w:ilvl")) == "0"
+    assert level.find(qn("w:pStyle")) is None, "级别不得绑定 pStyle"
+    assert level.find(qn("w:isLgl")) is None, "级别不得启用 isLgl"
+    assert level.find(".//" + qn("w:vanish")) is None, "级别不得启用 vanish"
+    start = level.find(qn("w:start"))
+    num_fmt = level.find(qn("w:numFmt"))
+    lvl_text = level.find(qn("w:lvlText"))
+    suff = level.find(qn("w:suff"))
+    assert start is not None and start.get(qn("w:val")) == "1"
+    assert num_fmt is not None and num_fmt.get(qn("w:val")) == "decimal"
+    assert lvl_text is not None and lvl_text.get(qn("w:val")) == "%1."
+    assert suff is not None and suff.get(qn("w:val")) == "space"
+    return 1, "decimal", "%1.", "space"
+
+
+def _format_heading_label(number: int, num_fmt: str, lvl_text: str, suffix: str, text: str) -> str:
+    """按解析出的编号定义与原始段落文本（不 strip）重建显示标签。"""
+    assert num_fmt == "decimal"
+    assert lvl_text.count("%1") == 1
+    suffix_text = {"space": " ", "tab": "\t", "nothing": ""}[suffix]
+    prefix, postfix = lvl_text.split("%1")
+    return f"{prefix}{number}{postfix}{suffix_text}{text}"
+
+
 def extract_form_headings(doc: Document) -> list[str]:
-    headings: list[str] = []
+    """按文档顺序重建原生编号表单标题的显示标签（无字面正则回退）。
+
+    要求正文（含表格）中全部直接编号段落与无域代码的 Heading1 编号段落逐一
+    对应且顺序一致，Heading1 及其 basedOn 样式链不继承编号，全部标题共享同一
+    合法单层 decimal 列表定义；标签由解析出的 start/format/suffix 与原始段落
+    文本（不 strip）拼出。
+    """
+    numbered_paragraphs = [
+        (paragraph, num_pr)
+        for paragraph in _iter_body_paragraphs(doc)
+        if (num_pr := _direct_num_pr(paragraph)) is not None
+    ]
+
+    heading_numbered: list[tuple[Paragraph, tuple[int, int]]] = []
     for paragraph in doc.paragraphs:
         # 跳过含域代码的段落（如 TOC 预渲染条目），避免误判为表单标题
         if any(True for _ in paragraph._p.iter(qn("w:fldChar"))):
             continue
+        num_pr = _direct_num_pr(paragraph)
+        if num_pr is None:
+            continue
+        assert paragraph.style is not None and paragraph.style.style_id == "Heading1", (
+            f"非 Heading1 段落不得携带表单编号: {paragraph.text!r}"
+        )
+        heading_numbered.append((paragraph, num_pr))
+
+    assert numbered_paragraphs, "未找到任何直接编号的正文段落"
+    assert [paragraph._p for paragraph, _ in numbered_paragraphs] == [
+        paragraph._p for paragraph, _ in heading_numbered
+    ], "正文（含表格）存在非 Heading1 或顺序不一致的直接编号段落"
+
+    ilvls = {num_pr[0] for _, num_pr in heading_numbered}
+    num_ids = {num_pr[1] for _, num_pr in heading_numbered}
+    assert ilvls == {0}, f"表单标题编号级别必须均为 0: {sorted(ilvls)}"
+    assert len(num_ids) == 1, f"全部表单标题必须共享同一 numId: {sorted(num_ids)}"
+    num_id = next(iter(num_ids))
+    assert num_id > 0, "表单标题编号 numId 必须为正整数"
+
+    _assert_heading_style_has_no_numbering(doc)
+    start, num_fmt, lvl_text, suffix = _form_numbering_definition(doc, num_id)
+
+    return [
+        _format_heading_label(start + index, num_fmt, lvl_text, suffix, paragraph.text)
+        for index, (paragraph, _) in enumerate(heading_numbered)
+    ]
+
+
+def _assert_no_literal_numbered_paragraphs(doc: Document) -> None:
+    """这两个夹具的表单名本身无数字前缀，正文不得出现手写“N. ”标题文本。"""
+    for paragraph in _iter_body_paragraphs(doc):
+        if any(True for _ in paragraph._p.iter(qn("w:fldChar"))):
+            continue
         text = paragraph.text.strip()
-        if re.match(r"^\d+\.\s+", text):
-            headings.append(text)
-    return headings
+        assert not re.match(r"^\d+\.\s+", text), f"发现手写数字前缀段落: {paragraph.text!r}"
 
 
 def _find_toc_paragraph_tokens(doc: Document) -> list[tuple[str, str]]:
@@ -433,7 +566,9 @@ def test_export_project_sorts_form_headings_by_order_index_then_id(
 
     doc = export_document(session, project.id, tmp_path)
 
-    assert extract_form_headings(doc) == [
+    headings = extract_form_headings(doc)
+    _assert_no_literal_numbered_paragraphs(doc)
+    assert headings == [
         "1. Zeta",
         "2. Alpha",
         "3. LaterById",
@@ -484,7 +619,9 @@ def test_export_toc_field_is_well_formed_and_keeps_heading_extraction_clean(
     # 其后是该条目自身的超链接与 PAGEREF 域（含 end），故本段允许出现 end
     assert begin_index == 0
     assert begin_index < instr_index < separate_index
-    assert extract_form_headings(doc) == ["1. 生命体征", "2. 实验室"]
+    headings = extract_form_headings(doc)
+    _assert_no_literal_numbered_paragraphs(doc)
+    assert headings == ["1. 生命体征", "2. 实验室"]
 
 
 def test_export_headings_have_unique_toc_bookmarks(
@@ -774,7 +911,11 @@ def test_export_toc_bakes_real_page_numbers_with_libreoffice(
     session: Session,
     tmp_path: Path,
 ) -> None:
-    """LibreOffice 可用时，目录每条页码被写死为真实页码（正整数、非空、递增）。"""
+    """LibreOffice 可用时，目录每条页码被写死为渲染大纲的真实页码。
+
+    必须命中全部预期大纲键（含原生编号表单键），逐条与渲染页码一致，
+    且不得整体退化为非空回退值 1。
+    """
     project = create_project(session)
     for i in range(1, 6):
         create_form(session, project.id, name=f"表单{i}", order_index=i)
@@ -783,14 +924,21 @@ def test_export_toc_bakes_real_page_numbers_with_libreoffice(
     ok = ExportService(session).export_project_to_word(project.id, str(output_path), bake_toc_page_numbers=True)
     assert ok is True
 
+    rendered_pages = toc_pagination.compute_heading_pages(str(output_path))
+    entry_keys = ["表单访视分布图"] + [f"{i}. 表单{i}" for i in range(1, 6)]
+    assert rendered_pages, "LibreOffice 渲染未取得大纲页码"
+    assert set(entry_keys) <= set(rendered_pages), f"大纲缺少预期键: {sorted(set(entry_keys) - set(rendered_pages))}"
+
     doc = Document(output_path)
     numbers = _toc_entry_page_numbers(doc)
     assert numbers, "未找到目录条目"
-    # 每条目录都写入了真实页码（数字），且随条目递增（表单依次在后续页）
+    # 每条目录都写入了与该条渲染大纲一致的真实页码（数字、递增、非全量回退 1）
     assert all(n.isdigit() for n in numbers), f"存在非数字页码: {numbers}"
     pages = [int(n) for n in numbers]
     assert all(p >= 1 for p in pages)
     assert pages == sorted(pages)
+    assert numbers == [str(rendered_pages[key]) for key in entry_keys]
+    assert any(int(n) > 1 for n in numbers), f"页码全部是回退值 1: {numbers}"
 
 
 def test_export_project_uses_next_page_section_break_between_portrait_forms(

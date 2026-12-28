@@ -25,7 +25,7 @@ from src.services.export_service import (
     ExportError,
     ExportService,
 )
-from src.services.word_table_parity import extract_docx_form_table_fields
+from src.services.word_table_parity import TableFieldForm, extract_docx_form_table_fields
 
 NS = {
     "w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
@@ -342,6 +342,23 @@ def _assert_annotation_counts(texts: list[str], expected_once: list[str], absent
         assert text not in texts, f"{text!r} should not be rendered as an annotation box"
 
 
+def _assert_parity_extraction_nonempty(forms: list[TableFieldForm], expected_names: list[str]) -> None:
+    """严格 parity 断言前置卫：两份提取结果都必须含预期表单与非空表格内容。
+
+    避免“两个空列表相等”造成的假绿灯：每个表单含表、每表含行、每行非空，
+    且每张表至少有一个非空单元格。
+    """
+    assert [form.name for form in forms] == expected_names
+    assert forms and all(form.tables for form in forms), f"表单提取结果为空: {forms}"
+    for form in forms:
+        for table in form.tables:
+            assert table, f"表单 {form.name!r} 含空表"
+            assert all(row for row in table), f"表单 {form.name!r} 含空行: {table!r}"
+            assert any(cell.strip() for row in table for cell in row), (
+                f"表单 {form.name!r} 的表格缺少非空单元格: {table!r}"
+            )
+
+
 def _make_engine():
     engine = create_engine(
         "sqlite+pysqlite:///:memory:",
@@ -398,7 +415,16 @@ def test_acrf_export_adds_expected_annotation_boxes_and_preserves_form_tables(tm
         _assert_anchors_wrapped_in_drawing(acrf_path)
         _assert_unique_docpr_ids(acrf_path)
         _assert_no_annotation_nodes(ecrf_path)
-        assert extract_docx_form_table_fields(acrf_path) == extract_docx_form_table_fields(ecrf_path)
+        ecrf_forms = extract_docx_form_table_fields(ecrf_path)
+        _assert_parity_extraction_nonempty(ecrf_forms, ["Legacy Form", "Inline Form"])
+        # 精确单元格文本抽查（原生编号标题按原始名识别；行序=字段序：regular/label/log）
+        assert ecrf_forms[0].tables[0][0][0] == "Regular Field"
+        assert ecrf_forms[0].tables[0][1][0] == "Section Label"
+        assert ecrf_forms[0].tables[0][2][0] == "Standalone log row"
+        assert ecrf_forms[1].tables[0][0][0] == "Inline One"
+        acrf_forms = extract_docx_form_table_fields(acrf_path)
+        _assert_parity_extraction_nonempty(acrf_forms, ["Legacy Form", "Inline Form"])
+        assert acrf_forms == ecrf_forms
     finally:
         engine.dispose()
 
@@ -486,7 +512,14 @@ def test_mixed_landscape_annotations_only_emit_boxes_for_annotated_output(tmp_pa
         assert _annotation_shape_count(annotated_path) == len(expected_texts)
         _assert_fill_alpha_only_on_annotation_background(annotated_path, len(expected_texts))
         _assert_unique_docpr_ids(annotated_path)
-        assert extract_docx_form_table_fields(annotated_path) == extract_docx_form_table_fields(plain_path)
+        plain_forms = extract_docx_form_table_fields(plain_path)
+        _assert_parity_extraction_nonempty(plain_forms, ["Mixed Form"])
+        assert len(plain_forms[0].tables) == 2, "mixed_landscape 表单应有普通组 + inline 组两张表"
+        assert plain_forms[0].tables[0][0][0] == "Regular Field"
+        assert plain_forms[0].tables[1][0][0] == "Uni Inline 1"
+        annotated_forms = extract_docx_form_table_fields(annotated_path)
+        _assert_parity_extraction_nonempty(annotated_forms, ["Mixed Form"])
+        assert annotated_forms == plain_forms
     finally:
         engine.dispose()
 
@@ -542,7 +575,13 @@ def test_acrf_export_applies_annotation_delta_y_offsets(tmp_path: Path) -> None:
         assert offsets["CLAMP_VAR"] == (
             ACRF_ANNOTATION_DEFAULT_VERTICAL_OFFSET_EMU + 200 * ACRF_ANNOTATION_EMU_PER_01CM
         )
-        assert extract_docx_form_table_fields(acrf_path) == extract_docx_form_table_fields(ecrf_path)
+        ecrf_forms = extract_docx_form_table_fields(ecrf_path)
+        _assert_parity_extraction_nonempty(ecrf_forms, ["Offset Form"])
+        assert ecrf_forms[0].tables[0][0][0] == "Offset Field"
+        assert ecrf_forms[0].tables[0][1][0] == "Clamp Field"
+        acrf_forms = extract_docx_form_table_fields(acrf_path)
+        _assert_parity_extraction_nonempty(acrf_forms, ["Offset Form"])
+        assert acrf_forms == ecrf_forms
     finally:
         engine.dispose()
 

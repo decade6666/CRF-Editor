@@ -309,6 +309,7 @@
         "backend/tests/test_docx_temp_isolation.py",
         "backend/tests/test_export_acrf.py",
         "backend/tests/test_export_column_width_override.py",
+        "backend/tests/test_export_form_numbering.py",
         "backend/tests/test_export_paper_orientation.py",
         "backend/tests/test_export_service.py",
         "backend/tests/test_export_speedup.py",
