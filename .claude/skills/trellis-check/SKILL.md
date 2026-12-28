@@ -1,104 +1,43 @@
 ---
 name: trellis-check
-description: "进行综合质量验证：规格符合性、lint、类型检查、测试、跨层数据流、代码复用和一致性检查。适用于代码写完后需要质量验证、提交前检查，或长会话中捕获上下文漂移。"
+description: "在改动完成后、验收前做最后检查。由主会话对照任务范围、验收标准和项目规范审查实际改动，并运行代码规范检查、类型检查和测试。"
 ---
 
-# Code Quality Check
+# Final Review
 
-Comprehensive quality verification for recently written code. Combines spec compliance, cross-layer safety, and pre-commit checks.
+A short checklist for the main session before accepting a change. This is the one
+review, not a per-step ritual.
 
-This is writer-owned self-checking for a slice on the non-relay path. It is **not** NEW independent testing or read-only review: a fresh non-forked testing-only agent and a fresh read-only reviewer cover those duties on the relay route. Never run this self-fixing check beside another writer of the same slice, and never spawn it on a relay task — including the final full-scope 2.2, which is read-only checklist validation; there, blocking findings go back to the sole writer as one counted repair.
-
----
-
-## Step 1: Identify What Changed
+## What changed
 
 ```bash
-git diff --name-only HEAD
-git status
+git diff --name-only
+git diff
 ```
 
-## Step 2: Read Task Artifacts and Applicable Specs
+Read the actual diff, not only a summary.
 
-Reuse the current task artifacts already in context (`prd.md`, `design.md` if
-present, `implement.md` if present); read them only if they were not loaded,
-were truncated, or changed since.
+## Against the task
 
-```bash
-python3 ./.trellis/scripts/get_context.py --mode packages
-```
+- Does the change satisfy the acceptance criteria in `prd.md`?
+- Does it follow the relevant `.trellis/spec/**/index.md` guidelines?
+- Does it touch files the task did not ask for?
 
-For each changed package/layer, read the spec index and follow its **Quality Check** section:
+## Quality
 
-```bash
-cat .trellis/spec/<package>/<layer>/index.md
-```
+- Lint, type-check, and tests pass for the changed scope.
+- New behavior has a test; bug fixes have a regression test.
+- No debug logging, suppressed warnings, or type-safety bypasses left in.
+- No abstraction, config, or fallback added for a case that cannot happen.
 
-Read the specific guideline files referenced — the index is a pointer, not the
-goal. For a long index or guideline file, locate the target heading and read
-that range; a skipped section is never acceptable when the change touches it.
+## Scope
 
-## Step 3: Run Project Checks
+- Any tidying of code the task did not require?
+- Any fix applied at the caller instead of where the behavior actually lives?
+- Any file changed that the acceptance criteria do not mention?
 
-Run the project's lint, type-check, and test commands. Fix any failures before proceeding.
+## Result
 
-## Step 4: Review Against Checklist
-
-### Code Quality
-
-- [ ] Linter passes?
-- [ ] Type checker passes (if applicable)?
-- [ ] Tests pass?
-- [ ] No debug logging left in?
-- [ ] No suppressed warnings or type-safety bypasses?
-
-### Test Coverage
-
-- [ ] New function → unit test added?
-- [ ] Bug fix → regression test added?
-- [ ] Changed behavior → existing tests updated?
-
-### Spec Sync
-
-- [ ] Does `.trellis/spec/` need updates? (new patterns, conventions, lessons learned)
-
-> "If I fixed a bug or discovered something non-obvious, should I document it so future me won't hit the same issue?" → If YES, update the relevant spec doc.
-
-## Step 5: Cross-Layer Dimensions (if applicable)
-
-Skip this step if your change is confined to a single layer.
-
-### A. Data Flow (changes touch 3+ layers)
-
-- [ ] Read flow traces correctly: Storage → Service → API → UI
-- [ ] Write flow traces correctly: UI → API → Service → Storage
-- [ ] Types/schemas correctly passed between layers?
-- [ ] Errors properly propagated to caller?
-
-### B. Code Reuse (modifying constants, creating utilities)
-
-- [ ] Searched for existing similar code before creating new?
-  ```bash
-  grep -r "pattern" src/
-  ```
-- [ ] If 2+ places define same value → extracted to shared constant?
-- [ ] After batch modification, all occurrences updated?
-
-### C. Import/Dependency (creating new files)
-
-- [ ] Correct import paths (relative vs absolute)?
-- [ ] No circular dependencies?
-
-### D. Same-Layer Consistency
-
-- [ ] Other places using the same concept are consistent?
-
----
-
-## Step 6: Report and Fix
-
-On the non-relay path, report violations found and fix them directly, then re-run project checks. On the relay route, do not self-fix or spawn a self-fixing check: record findings read-only and return them to the sole writer as one counted consolidated repair (or escalate when no round remains).
-
-Report exact commands, original exit statuses, the changed scope (worktree/revision plus dirty/untracked-state identity), thresholds/baselines, and NOT RUN / BLOCKED / NOT APPLICABLE items. Do not present a bare "Lint: Passed / TypeCheck: Passed" as if tests, coverage or browser validation also passed — state each duty separately.
-
-Repair stays within the central two logical repair rounds for the task. After the cap, stop and escalate with the failing check and evidence; do not loop "until green" or change requirements/acceptance to obtain a pass.
+Report mechanical issues and fix them in place; re-run the checks. For a design or
+judgment issue (naming, module boundary, public interface), record the evidence and
+your recommendation and stop — do not rewrite it inside the review.

@@ -25,7 +25,6 @@ from datetime import datetime
 from pathlib import Path
 
 from .config import (
-    get_codex_dispatch_mode,
     get_packages,
     get_session_auto_commit,
     is_monorepo,
@@ -231,50 +230,8 @@ def _restore_child_links(unlinked: dict[Path, str | None]) -> None:
 
 
 # =============================================================================
-# Sub-agent platform detection + JSONL context files
+# Task metadata helpers
 # =============================================================================
-
-# Config directories of platforms that consume implement.jsonl / check.jsonl.
-# Keep in sync with src/types/ai-tools.ts AI_TOOLS entries — these are the
-# platforms listed in workflow.md's "agent-capable" Skill Routing block.
-# Codex is checked separately because explicit inline mode does not consume
-# JSONL. Kilo / Antigravity / Devin are NOT in this list either: they load
-# specs through skills instead of JSONL.
-_SUBAGENT_CONFIG_DIRS: tuple[str, ...] = (
-    ".claude",
-    ".cursor",
-    ".kiro",
-    ".gemini",
-    ".opencode",
-    ".qoder",
-    ".codebuddy",
-    ".factory",   # Factory Droid
-    ".github/copilot",
-    ".pi",        # Pi Agent
-    ".trae",      # Trae IDE
-    ".omp",       # Oh My Pi
-    ".zcode",     # ZCode
-    ".grok",      # Grok Build
-    ".kimi-code", # Kimi Code
-)
-_CODEX_CONFIG_DIR = ".codex"
-
-
-def _has_subagent_platform(repo_root: Path) -> bool:
-    """Return True if any sub-agent-capable platform is configured.
-
-    Detected by probing well-known config directories at the repo root. Codex
-    counts by default through ``codex.dispatch_mode: auto`` (including the
-    legacy ``sub-agent`` alias); explicit inline mode loads context through
-    skills, not JSONL.
-    """
-    for config_dir in _SUBAGENT_CONFIG_DIRS:
-        if (repo_root / config_dir).is_dir():
-            return True
-    if (repo_root / _CODEX_CONFIG_DIR).is_dir():
-        return get_codex_dispatch_mode(repo_root) == "auto"
-    return False
-
 
 def _parse_meta_pairs(pairs: list[str] | None) -> dict[str, str] | None:
     """Parse repeatable ``--meta key=value`` pairs into a dict.
@@ -575,21 +532,6 @@ def cmd_create(args: argparse.Namespace) -> int:
             encoding="utf-8",
         )
 
-    # Create empty implement.jsonl / check.jsonl for sub-agent-capable
-    # platforms. They stay empty until the agent curates real entries during
-    # planning — a placeholder row would read as unresolved scaffolding to
-    # `task.py validate` and to PR preflight, so the curation instructions go
-    # to the console below instead of into the files. Agent-less platforms
-    # (Kilo / Antigravity / Devin) skip this — they load specs via the
-    # trellis-before-dev skill instead of JSONL.
-    created_jsonl = False
-    if _has_subagent_platform(repo_root):
-        for jsonl_name in ("implement.jsonl", "check.jsonl"):
-            jsonl_path = task_dir / jsonl_name
-            if not jsonl_path.exists():
-                jsonl_path.write_text("", encoding="utf-8")
-        created_jsonl = True
-
     # Establish the bidirectional link. Both sides were validated above, so a
     # failure here is a write failure, not a bad argument.
     if parent_dir is not None and parent_data is not None:
@@ -686,21 +628,6 @@ def cmd_create(args: argparse.Namespace) -> int:
     print("  - Fill prd.md with requirements and acceptance criteria", file=sys.stderr)
     print("  - Lightweight task: PRD-only is valid", file=sys.stderr)
     print("  - Complex task: add design.md and implement.md before task.py start", file=sys.stderr)
-    if created_jsonl:
-        print(
-            "  - Curate implement.jsonl / check.jsonl (created empty) as spec/research "
-            "manifests before task.py start when sub-agents need context:",
-            file=sys.stderr,
-        )
-        print(
-            '      one JSON object per line — {"file": "<path>", "reason": "<why>"}; '
-            "spec/research docs only, no code paths",
-            file=sys.stderr,
-        )
-        print(
-            "      list available specs: python3 .trellis/scripts/get_context.py --mode packages",
-            file=sys.stderr,
-        )
     print("  - Use /trellis:continue or phase context to decide the next step", file=sys.stderr)
     print("", file=sys.stderr)
 
@@ -1538,8 +1465,14 @@ def _auto_commit_archive(
         )
         return not source_was_tracked
 
+    # `source_rel` may only appear in a pathspec while git still knows that
+    # path. `git commit -- <pathspec>` rejects the whole argument list with
+    # "did not match any file(s) known to git" as soon as one entry matches
+    # nothing, and a task that was never committed before archiving has no
+    # source-side deletions staged either (see the `--ignore-unmatch` above).
+    commit_paths = [*paths, source_rel] if source_was_tracked else list(paths)
     rc, _, _ = run_git(
-        ["diff", "--cached", "--quiet", "--", *paths, source_rel],
+        ["diff", "--cached", "--quiet", "--", *commit_paths],
         cwd=repo_root,
     )
     if rc == 0:
@@ -1552,7 +1485,7 @@ def _auto_commit_archive(
     # chore commit (#579). `source_rel` is included so the source-side
     # deletions staged above land in the same commit.
     rc, _, err = run_git_retry_index_lock(
-        ["commit", "-m", commit_msg, "--", *paths, source_rel], cwd=repo_root
+        ["commit", "-m", commit_msg, "--", *commit_paths], cwd=repo_root
     )
     if rc == 0:
         print(f"[OK] Auto-committed: {commit_msg}", file=sys.stderr)
