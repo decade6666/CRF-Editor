@@ -1,0 +1,32 @@
+# Rg1/R1 — Main Test-Evidence Acceptance Gate (ACCEPTED, BOUNDED)
+
+## Main acceptance decision
+
+Accept Rg1 plus this first append-only evidence correction ONLY for cooperative C7 package checks, existing C8 full-set forwarding and acquired-source final-guard cleanup. Main full gate1634/663/463+25/all exits0, exact scope/product freeze, configured lint no-additions, prior unchanged-product source/security GO and fresh appended-evidence GO are reconciled. G1–G4 are closed at the reviewed granularity. This is not full source authority/root continuity, protection selection, readiness or whole-C8 completion. Earlier failed runs and procedural deviations remain; no retroactive approval or budget reset.
+
+## Scope / immutable inputs
+
+First main-reviewed Rg1 evidence correction under existing C8 execution authority. Sole requested-Sonnet worker a022bb26b6d6f3ea0 terminal/quiescent; no product writer. Exact frozen plan `Rg1-R1-test-evidence-plan.md`, SHA256 `da4968ff3d0026987db0c76ade3e36887627328945e815c905f50953e0aa4ad2`.
+
+Execution worktree `/home/decade/crf-editor-c8-exec`, branch `task/system-backup-recovery-exec`, base `e32c4663fa4a67aa47ffec4a5641d6b1f20d679d`. Dirty-state snapshot and 658 source hashes, six C oracles and 33 main records are in `/tmp/crf-c8-exec-8J0sYD/Rg1-R1-main-before.json`. Original Rg1 product hashes and source/security GO remain applicable only because product bytes are unchanged. All prior failed runs, issue counts, stops and procedural deviations remain recorded; no new allowance is created by this correction.
+
+## Completed main checks
+
+- **PASS**, scope audit original exit 0: exactly one changed path `backend/tests/test_system_backup_reader.py`, EOF append after **59,465 identical bytes**. Nine test functions and one helper; no redefined old names. All **657** other inputs (including all product), old tests, six C oracles and 33 records unchanged. Exact appended names/hash in `Rg1-R1-main-handoff-audit.json`; post-handoff acceptance inputs frozen by the same audit.
+- **PASS, delta only**, `Rg1-R1-main-ruff.py` original exit 0, identical stdin filename and explicit project Ruff config: **8 → 8**, no new/removed diagnostic. Both underlying Ruff exits 1 due to existing diagnostic debt. No absolute lint-clean claim.
+- Main actual worker chronology in `Rg1-R1-main-worker-chronology.json`: first Read plan; one metadata/hash guard command; two narrow source Reads; actual first behavioral append call **5** before further browsing. This satisfies the intended two-source-read early append, not a claim of only two total tool calls. Targeted first-test run2 PASS and final reader+eight main probes85 PASS, coverage77 PASS reported in actual tool results. No fabricated RED for stronger tests on frozen correct code.
+- Worker formatting and SIM117 findings were fixed only in the new appended suffix; all assertions and old byte prefixes stayed frozen. All observed targeted runtime runs passed. Main full gate below remains independent evidence, not acceptance from worker counts.
+
+## Pending gates
+
+- **PASS**, main full twelve-module recovery/C7/C6 gate `b9ec1lmdy`, original aggregate exit0 and all six child exits0/no timeouts: recovery **1634 PASS**, C7 **663 PASS**, C6 **463 PASS / 25 existing opt-in SKIP**, format/F/diff PASS. Exact commands/exits/XML and timings in `Rg1-R1-main-check-result.json`. Suites overlap, not a unique summed-test count. Source/status/oracles stable; twelve module floors ≥80%/immediate ratios nondecreased, reader **372/378**, six missing/zero excluded; verify **377/464**, 87 missing/zero excluded. Total measured statements **8121/9085**, no new changed executable gaps/exclusions, original four maintenance exclusions retained. The inherited result key says `eleven_floors...`, but the actual measured/floor set has twelve entries including the reader. Product stays byte-frozen; changed-source gap calculation is not a claim of new source code.
+- **GO**, fresh requested-Fable read-only appended test-evidence reviewer `a33c416c613510234`: all 17 cases close G1–G4 and adjacent checks; no blocker or old-test weakening. Main checked the actual per-yield/hash interval assertions and exact leased phase predicates. Review was static; no independent mutant runs or reviewer runtime tests claimed. Main's separate complete runtime gate supplies behavior evidence.
+- Nonblocking measurement limits retained: the extra os.lstat observer is not a complete Path-level stat observer, the new root-yield list records only its first yield so its length assertion alone is not all-yield proof, and moving unknown-name checks behind declared membership was not separately mutation-tested. Main accepts the combined source review, exact valid-package iteration counts, failure/lease probes and unknown-subtree behavior; no claim of exhaustive mutation coverage. Optional final-hash wrapper test observes closed fd/EOF after real hash, not direct failure injection at every final internal check. Reviewer's Python3.12.3 environment assertion conflicts with main command `/home/decade/.venvs/crf-editor/bin/python -B --version` -> **Python3.10.21**; main does not adopt the version assertion. Requested alias/self-reported Fable5.2 is not authenticated identity.
+
+## Delegated decisions / omissions
+
+G1–G4 strengthening follows confirmed independent findings and main source checks, not permission to change behavior. The earlier clock-wrapper capture correction was independently confirmed as harness-only; its original failure remains. Requested aliases, transcript model fields and self-report are not authenticated identity/diversity proof. Agy NOT RUN due to previously unavailable permitted privacy-safe invocation; no source transfer.
+
+S1 source-consumption planning remains read-only, recorded in `S1-source-consumption-decision-brief.md`; root/control continuity and atomic phase publication require concrete reviewed choices. No S1 writer before Rg1 acceptance. The earlier unproved analogy to a protection lease leak was corrected from actual source; protection loader has no package lease and returns no-op close. No invented repair.
+
+Global backend/frontend/browser/native/production coverage remains NOT RUN here. No hard cancellation of blocking I/O, source eligibility/root/readiness/API/UI/protection enablement, task completion, Git/live/service/data/provider/settings/dependency or cleanup authority follows. Scratch retained; no cleanup.

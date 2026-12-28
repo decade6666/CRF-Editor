@@ -1,4 +1,8 @@
-# Parent Execution Map — Planning Only
+# Parent Execution Map
+
+## CURRENT C8 Execution — 2026-12-17
+
+Formal human approval covers C8 A–F implementation and isolated credentials/services/crash verification in `/home/decade/crf-editor-c8-exec` on `task/system-backup-recovery-exec`, basee32c466. Current authority/board: `../11-15-system-backup-recovery/research/execution-state.md`; reviewed boundaries and own catalog/selection/epoch/crash gates remain binding. Preserve C7's accepted technical residuals and exhausted repair budget. Baseline first, no concurrent unowned writer, no real data/config/services/8888/systemd, Git commit/merge/push/archive/deploy or historical cleanup. Original parent planning board below is historical, not current implementation authority.
 
 ## Authorization / Board
 

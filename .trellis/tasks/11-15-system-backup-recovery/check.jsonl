@@ -1,4 +1,8 @@
+{"file": ".trellis/tasks/11-15-system-backup-recovery/research/execution-state.md", "reason": "CURRENT approved authority and baseline/owner/repair facts; verify exact frozen input state and honest PASS/FAIL/BLOCKED, never infer from old planning labels"}
 {"file": ".trellis/spec/backend/auth-security.md", "reason": "Verify non-admin denial, old JWT/Agent revocation, fresh admin login and preserved auth realm"}
 {"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Hermetic subprocess crash injection, rollback/fault tests and no production/private-data testing"}
-{"file": ".trellis/spec/guides/cross-stack-contracts.md", "reason": "Review sections 3,9,16 for maintenance/relogin compatibility without Agent tool/fingerprint/replay changes"}
+{"file": ".trellis/spec/guides/cross-stack-contracts.md", "reason": "Read exact original sections 3,9,16,17,18,20 for maintenance/relogin/C7 compatibility without Agent tool/fingerprint/replay changes; injection truncates"}
+{"file": ".trellis/tasks/11-15-system-backup-recovery/research/c7-handoff-update.md", "reason": "CURRENT accepted-limits handoff, independent restore catalog/hash/selection scope, post-followup baseline and required regressions; never reinterpret known C7 failure as PASS"}
+{"file": ".trellis/tasks/11-15-system-backup-recovery/research/source-handoff.md", "reason": "HISTORICAL source/stop evidence; current dependency record is c7-handoff-update.md; preserve old failures and distinguish plan versus runtime acceptance"}
+{"file": ".trellis/tasks/11-15-system-backup-recovery/research/activation-safety-contract.md", "reason": "Verify no old-editor revision collision or old JWT/Agent revival on target/rollback, preserved immutable source/history and actual bootstrap fixture ordering"}
 {"file": ".trellis/tasks/11-15-crf-versioned-delivery/research/evidence.md", "reason": "Check selected full-set recovery/exclusions/external audit and distinguish static evidence from runtime proof"}
