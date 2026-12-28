@@ -18,13 +18,15 @@ Less backend code to read, with identical API behavior.
 
 ## Acceptance criteria
 
-- [ ] Every deleted name has zero remaining references, re-checked against current `main` and against integrated C8 (190c762).
-- [ ] The ruff command above reports nothing for the listed files apart from intentional re-exports.
-- [ ] Reorder tests cover success, duplicate, foreign and incomplete ID lists; import tests cover all three endpoints for each error type.
-- [ ] No existing test assertion is changed or removed. Full backend suite passes; coverage is at least 80% and not below the pre-change figure.
+- [x] Every deleted name has zero remaining references, re-checked against current `main` and against integrated C8 (190c762).
+- [x] The ruff command above reports nothing for the listed files apart from intentional re-exports.
+- [x] Reorder tests cover success, duplicate, foreign and incomplete ID lists; import tests cover all three endpoints for each error type.
+- [x] No existing test assertion is changed or removed. Full backend suite passes; coverage is at least 80% and not below the pre-change figure.
 
 ## Out of scope
 
 C8 files, `system_backup_*`, the export files owned by `12-22-export-speedup`, `config.save_config`, and code referenced only by tests (see `12-22-post-c8-cleanup`).
 
 ## Handoff
+
+Verification: [integrated evidence and scope](../12-22-code-slimming/implement.md).

@@ -15,9 +15,9 @@ Less frontend code, one implementation of each shared behavior, and no visible c
 
 ## Acceptance criteria
 
-- [ ] For each of the five composables, a test shows state is cleared on `crf:auth-expired` and on a `crf_token` storage change, is not cleared for other storage keys, and nothing fires after dispose.
-- [ ] `npm test`, `npm run lint` (no new problems) and `npm run build` pass.
-- [ ] Light and dark themes look unchanged on the designer, admin and backup pages in a browser, or this is reported as not run.
+- [x] For each of the five composables, a test shows state is cleared on `crf:auth-expired` and on a `crf_token` storage change, is not cleared for other storage keys, and nothing fires after dispose.
+- [x] `npm test`, `npm run lint` (no new problems) and `npm run build` pass.
+- [x] Light and dark themes look unchanged on the designer, admin and backup pages in a browser, or this is reported as not run.
 
 ## Out of scope
 
@@ -26,3 +26,5 @@ Less frontend code, one implementation of each shared behavior, and no visible c
 - `is-bordered`, `session-timer--*` and `sortable-*` styles: these class names are set at runtime.
 
 ## Handoff
+
+Verification: [integrated evidence and scope](../12-22-code-slimming/implement.md).

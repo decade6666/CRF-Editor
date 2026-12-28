@@ -42,9 +42,9 @@ Verify all slices together in `task/slim-exec`. Re-check `main` before any separ
 ## Acceptance criteria
 
 - [x] All five code slices passed task-tree checks; the user explicitly deferred repository residue removal. Deployment target: Linux with browser validation; no Windows or native Office acceptance required.
-- [ ] On the integrated `main`, both eCRF and aCRF exports match the baseline part for part and take at most half the baseline time on the same machine.
-- [ ] A second page load does not re-download hashed assets.
-- [ ] Full suites, coverage, format, lint and build pass on the integrated `main`.
+- [x] On the integrated `main`, both eCRF and aCRF exports match the baseline part for part and take at most half the baseline time on the same machine.
+- [x] A second page load does not re-download hashed assets.
+- [x] Full suites, coverage, format, lint and build pass on the integrated `main`.
 
 ## Out of scope
 

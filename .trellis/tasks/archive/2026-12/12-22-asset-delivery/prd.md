@@ -24,11 +24,13 @@ Returning users stop re-downloading unchanged frontend files, and first loads th
 
 ## Acceptance criteria
 
-- [ ] New tests cover a hashed name, a name without a hash, a missing hashed file and a rejected path. The two existing `no-cache` assertions pass unmodified.
-- [ ] With a real build, loading the page twice in a browser serves hashed assets from cache the second time, and `index.html` is fetched again.
-- [ ] `nginx -t` accepts the example, or is reported as not run if Nginx is unavailable.
-- [ ] Full backend suite passes.
+- [x] New tests cover a hashed name, a name without a hash, a missing hashed file and a rejected path. The two existing `no-cache` assertions pass unmodified.
+- [x] With a real build, loading the page twice in a browser serves hashed assets from cache the second time, and `index.html` is fetched again.
+- [x] `nginx -t` passed on adapted local copies (high port, HTTP/2 directive omitted on nginx 1.24). Unmodified production configuration and live gzip not tested; user acceptance covers direct Linux browser access.
+- [x] Full backend suite passes.
 
 ## Handoff
 
 - Production: whether the live Nginx already compresses is unknown; the user must apply the example there. Record the README deployment wording here for the parent.
+
+Verification: [integrated evidence and scope](../12-22-code-slimming/implement.md).

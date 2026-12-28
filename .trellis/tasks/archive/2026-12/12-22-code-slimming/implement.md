@@ -13,7 +13,7 @@ Slice checkboxes track implementation and targeted verification only, not integr
 - [x] Residue: inventory only. User explicitly deferred all removals and untracking on 2026-12-28. No settings, files or worktrees removed.
 - [x] Post-C8: database.py, routers/agent_access.py and import_docx.py, services/system_backup_inventory.py; retained all 26 symbols reviewed.
 - [x] Integrated task-tree checks passed on task/slim-exec (product commit dfde073).
-- [ ] Verify merged main on Linux using an isolated browser and synthetic data. Windows packaging and native Word/WPS are not acceptance requirements per user clarification.
+- [x] Verify merged main on Linux using an isolated browser and synthetic data. Windows packaging and native Word/WPS are not acceptance requirements per user clarification.
 
 ## Evidence and review decisions
 
@@ -29,3 +29,15 @@ Slice checkboxes track implementation and targeted verification only, not integr
 - agy review follow-ups (Sonnet requested): invalid sibling entries had allowed long caching of valid entries, contrary to the approved fallback. Seven mixed cases failed before correction. Additional column-zero comment regression reproduced and corrected by lead. Final `pytest -q tests/test_asset_delivery.py tests/test_utils.py tests/test_app_security.py` exit 0, 59 passed (deprecation and old pytest temp cleanup permission warnings); `ruff format --check .` exit 0, 431 files. Isolated browser rerun: five warm transfers of 0 bytes, HTML 942 bytes, both themes, zero exceptions. Final full verification uses three separate coverage directories and explicit inputs.
 - Earlier single-process run (started before manifest implementation): 7937 passed / 32 skipped, exit 0, 32725/34827 below baseline. Source changed during that run; not final evidence.
 - Final isolated run at 278e97b + working changes: all 244 backend files assigned exactly once (81/82/81). Same pytest coverage arguments as baseline; 3071/2496/2388 passed, 10/22/0 skipped, each exit 0. Explicit `coverage combine --keep` of exactly three separate data files and `coverage json` succeeded. Total 7955 passed / 32 skipped, 32876/34827 = 94.39802% vs 94.13177% baseline, exact comparison passed. Collection differed (three processes vs one); no attribution of the delta to a particular change. Evidence: ignored `.context/current/branches/task/slim-exec/isolated-final/`. `git diff --check` passed. No main acceptance or production deployment claimed.
+
+## Post-merge verification — 2026-12-28
+
+Local main fast-forwarded to 355cf2a. Verified identical isolated checkout at that revision; no live data or deployment. Linux build and browser passed (two themes, three pages, zero exceptions; five warm transfers zero, HTML 942 B). Node 1287 and Vitest 2038 passed, coverage 91.17/85.84/92.31/94.48; lint 0 errors, 3149 warnings. Backend 7955 passed / 32 skipped, all three exits 0, combined 32876/34827 = 94.39802%; Ruff format passed for 431 files. Concurrent export timing 11.68/12.82 s was load-sensitive. After tests finished, sequential paired baseline vs main: eCRF 15.32 → 3.38 s, aCRF 14.98 → 3.72 s, both 181/181 parts identical, no TOC baking. Evidence in ignored main-355cf2a/ and quiet-{before,after}.json. Residue explicitly deferred; no push, deployment or archive.
+
+## WSL2 deployment acceptance — user-supplied report, 2026-12-28
+
+The user reported a successful production frontend build (8792-byte manifest), systemd service restart and direct browser acceptance on localhost:8888. This is separate from the isolated tests above; the closing session did not restart the service or access the live database.
+
+- Entry page no-store, hashed JS immutable for one year, missing resource 404 without long caching. Normal second navigation fetched the 942-byte entry only; five assets transferred zero bytes. An explicit refresh may refetch assets; no 304 support claimed.
+- Login, temporary project/form creation, two fields, label edit, reload persistence, visit association and both Word downloads passed. No JS errors; one CSP issue noted. Temporary accounts, test data, browser and temporary files were reported cleaned up.
+- Direct access did not verify reverse-proxy gzip. No Windows acceptance required. The separate [residue task](../../../12-22-repo-residue/prd.md) stays deferred; only the two worktrees and branches from this run were approved for removal.

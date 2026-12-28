@@ -1,6 +1,6 @@
 # 仓库残留文件与旧工作树清理
 
-Parent: `12-22-code-slimming` (ownership map and session rules).
+Former parent: [code-slimming](../archive/2026-12/12-22-code-slimming/prd.md). Independently deferred.
 
 ## Goal
 

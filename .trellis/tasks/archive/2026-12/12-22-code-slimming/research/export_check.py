@@ -33,7 +33,15 @@ from src.models.visit_form import VisitForm
 from src.services.export_service import ExportService
 
 init_db()
-KINDS = {0: "单选", 3: "单选（纵向）", 6: "多选", 9: "日期", 12: "标签", 15: "数值", 18: "多选（纵向）"}
+KINDS = {
+    0: "单选",
+    3: "单选（纵向）",
+    6: "多选",
+    9: "日期",
+    12: "标签",
+    15: "数值",
+    18: "多选（纵向）",
+}
 with Session(get_engine()) as s:
     u = User(username="bench")
     s.add(u)
@@ -45,7 +53,11 @@ with Session(get_engine()) as s:
     s.add(cl)
     s.flush()
     for j in range(6):
-        s.add(CodeListOption(codelist_id=cl.id, code=str(j), decode=f"选项{j}", order_index=j + 1))
+        s.add(
+            CodeListOption(
+                codelist_id=cl.id, code=str(j), decode=f"选项{j}", order_index=j + 1
+            )
+        )
     forms = []
     for i in range(60):
         f = Form(
@@ -70,7 +82,9 @@ with Session(get_engine()) as s:
             )
             s.add(fd)
             s.flush()
-            wide = i % 3 == 2  # 12-column inline block on landscape forms, 3 columns elsewhere
+            wide = (
+                i % 3 == 2
+            )  # 12-column inline block on landscape forms, 3 columns elsewhere
             s.add(
                 FormField(
                     form_id=f.id,
@@ -82,7 +96,15 @@ with Session(get_engine()) as s:
                     default_value="a\nb" if j == 14 else None,
                 )
             )
-        s.add(FormField(form_id=f.id, is_log_row=1, order_index=26, bg_color="CCCCCC", text_color="0000FF"))
+        s.add(
+            FormField(
+                form_id=f.id,
+                is_log_row=1,
+                order_index=26,
+                bg_color="CCCCCC",
+                text_color="0000FF",
+            )
+        )
     for i in range(15):
         v = Visit(project_id=p.id, name=f"访视{i}", code=f"V{i}", sequence=i + 1)
         s.add(v)
@@ -98,10 +120,16 @@ for kind in ("ecrf", "acrf"):
     path = f"{tmp}/{kind}.docx"
     with Session(get_engine()) as s:
         t = time.perf_counter()
-        assert ExportService(s).export_project_to_word(pid, path, annotated=kind == "acrf") is not False
+        assert (
+            ExportService(s).export_project_to_word(pid, path, annotated=kind == "acrf")
+            is not False
+        )
         seconds = round(time.perf_counter() - t, 2)
     with zipfile.ZipFile(path) as z:
-        result[kind] = {"seconds": seconds, "parts": {n: hashlib.sha256(z.read(n)).hexdigest() for n in z.namelist()}}
+        result[kind] = {
+            "seconds": seconds,
+            "parts": {n: hashlib.sha256(z.read(n)).hexdigest() for n in z.namelist()},
+        }
     print(kind, seconds, "s", len(result[kind]["parts"]), "parts")
 out.write_text(json.dumps(result, indent=1))
 if base:

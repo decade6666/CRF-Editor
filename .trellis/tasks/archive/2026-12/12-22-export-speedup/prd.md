@@ -22,14 +22,14 @@ Exporting a large project finishes in a fraction of the time and produces the sa
 
 ## Acceptance criteria
 
-- [ ] `export_check.py` reports no differing parts for eCRF and aCRF, and at most half the baseline time on the same machine.
-- [ ] New tests cover: a table with merged log and label rows keeps its structure; the number of full cell scans does not grow with row count; a failed logo logs a warning; a failed export returns the existing 500 body and leaves no temp file.
-- [ ] Export, frozen-render, width-planning and parity tests pass, then the full backend suite.
+- [x] `export_check.py` reports no differing parts for eCRF and aCRF, and at most half the baseline time on the same machine.
+- [x] New tests cover: a table with merged log and label rows keeps its structure; the number of full cell scans does not grow with row count; a failed logo logs a warning; a failed export returns the existing 500 body and leaves no temp file.
+- [x] Export, frozen-render, width-planning and parity tests pass, then the full backend suite.
 
 ## Verification
 
 ```bash
-S=/home/decade/CRF-Editor/.trellis/tasks/12-22-code-slimming/research/export_check.py
+S=/home/decade/CRF-Editor/.trellis/tasks/archive/2026-12/12-22-code-slimming/research/export_check.py
 ~/.venvs/crf-editor/bin/python $S <worktree>/backend /tmp/export_base.json                       # before editing
 ~/.venvs/crf-editor/bin/python $S <worktree>/backend /tmp/export_new.json /tmp/export_base.json  # after; exit 1 = output changed
 ```
@@ -41,3 +41,5 @@ The script uses a throwaway database. On unmodified `main` two runs matched on a
 `plan_unified_table_width`: only tests use it in the backend, but it mirrors a frontend function under cross-stack §1.
 
 ## Handoff
+
+Verification: [integrated evidence and scope](../12-22-code-slimming/implement.md).

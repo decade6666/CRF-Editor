@@ -18,10 +18,10 @@ Finish the cleanup in files that C8 is changing now, and settle code that only t
 
 ## Acceptance criteria
 
-- [ ] C8's merge commit is recorded here before work starts.
-- [ ] Every item above has a recorded outcome.
-- [ ] Upgrading an old database and starting twice gives the same schema and data as before the change.
-- [ ] Full backend suite passes; coverage is at least 80% and not below the pre-change figure.
+- [x] C8's merge commit is recorded here before work starts.
+- [x] Every item above has a recorded outcome.
+- [x] Upgrading an old database and starting twice gives the same schema and data as before the change.
+- [x] Full backend suite passes; coverage is at least 80% and not below the pre-change figure.
 
 ## Handoff — 190c762 integrated, archive e18a39e
 
@@ -33,3 +33,5 @@ Finish the cleanup in files that C8 is changing now, and settle code that only t
 | No production reference found; retirement candidates only | `active_projects`, `protect_latest`, `make_tick`, `startup_grace_remaining`, `control_path`, `RunIdentity`, `acquire_owner`, `system_provenance_available`, `policy_to_control`, `no_store`, `update_inline_mark`, `_set_task` | Test references; require separate approval before deleting any code or tests. |
 
 All 26 retained. `system_backup_available` remains live. 190 targeted cases passed, including restart and migration paths.
+
+Verification: [integrated evidence and scope](../12-22-code-slimming/implement.md).
