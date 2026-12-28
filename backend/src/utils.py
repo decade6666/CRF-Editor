@@ -3,9 +3,23 @@
 from __future__ import annotations
 
 from datetime import datetime
+import os
 import random
 import string
-from pathlib import Path
+from pathlib import Path, PurePath
+
+
+def _sqlite_readonly_uri(path: PurePath) -> str:
+    """Build a read-only SQLite URI; a Windows UNC host becomes a four-slash path."""
+    uri = path.as_uri()
+    if uri.startswith("file://") and not uri.startswith("file:///"):
+        uri = "file:////" + uri[len("file://") :]
+    return uri + "?mode=ro"
+
+
+def readonly_uri(path: str | os.PathLike[str]) -> str:
+    """Return a read-only SQLite file URI for ``path`` without resolving symlinks."""
+    return _sqlite_readonly_uri(Path(os.path.abspath(os.fspath(path))))
 
 
 def generate_code(prefix: str) -> str:

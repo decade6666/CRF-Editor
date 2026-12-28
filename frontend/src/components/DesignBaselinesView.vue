@@ -7,6 +7,7 @@ import QuickCleanupPreview from './QuickCleanupPreview.vue';
 import QuickRestoreReceipts from './QuickRestoreReceipts.vue';
 import QuickRestoreReviewDialog from './QuickRestoreReviewDialog.vue';
 import SystemBackupsPanel from './SystemBackupsPanel.vue';
+import SystemRecoveryPanel from './SystemRecoveryPanel.vue';
 import { useDesignBaselines } from '../composables/useDesignBaselines.js';
 import { HISTORY_ORIGIN_LABELS, historyCapabilityLabel } from '../composables/useDesignBaselineComparison.js';
 import { isRestoreReceiptItem, shortDigest, shortRevision } from '../composables/quickHistoryLabels.js';
@@ -129,6 +130,7 @@ onDeactivated(() => {
     />
     <QuickHistoryControls ref="controls" :active="active" @access-lost="loseArchiveAccess" />
     <SystemBackupsPanel :active="active" @access-lost="loseArchiveAccess" />
+    <SystemRecoveryPanel :active="active" @access-lost="loseArchiveAccess" />
     <div class="project-toolbar">
       <span id="archive-project-label">目标项目</span>
       <el-select

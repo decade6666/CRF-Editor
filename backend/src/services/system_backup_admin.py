@@ -599,6 +599,7 @@ class _StoredPolicyPreview:
     policy_body: dict[str, Any]
     payload: dict[str, Any]
     created: float
+    recovery_epoch: str | None = None
 
 
 def _policy_material(
@@ -681,6 +682,7 @@ def build_policy_preview(
     clock=time.time,
     moment: datetime | None = None,
 ) -> dict[str, Any]:
+    recovery_epoch = control.recovery_epoch()
     # Validate through A's own policy dataclass so invalid input is refused consistently.
     _control_policy(policy_body).validate()
     current = control.get_policy()
@@ -700,6 +702,7 @@ def build_policy_preview(
             policy_body=policy_body,
             payload=payload,
             created=created,
+            recovery_epoch=recovery_epoch,
         )
         if len(_POLICY_PREVIEWS) > 64:
             for key in sorted(_POLICY_PREVIEWS, key=lambda item: _POLICY_PREVIEWS[item].created)[:-64]:
@@ -745,6 +748,8 @@ def consume_policy_preview(
     digest = _policy_hash(actor, expected_generation, stored.policy_body, stored.payload)
     if digest != preview_hash:
         raise SystemBackupError(SYSTEM_BACKUP_PREVIEW_MISMATCH, "策略预览校验失败，请重新生成", 409)
+    if control.recovery_epoch() != stored.recovery_epoch:
+        raise SystemBackupError(SYSTEM_BACKUP_PREVIEW_MISMATCH, "策略预览与当前状态不一致，请重新生成", 409)
     if control.get_policy().generation != expected_generation:
         raise SystemBackupError(SYSTEM_BACKUP_STALE_STATE, "备份策略已变化，请重新获取后再保存", 409)
     saved = control.save_policy(expected_generation=expected_generation, policy=_control_policy(policy_body))

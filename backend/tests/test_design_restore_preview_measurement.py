@@ -273,7 +273,7 @@ def _seed_proposals(db: QuickDb, count: int) -> None:
         connection.execute(insert(AgentOperation), rows)
 
 
-def test_should_measure_a_near_max_bytes_preview(measure_db: QuickDb) -> None:
+def test_should_measure_a_near_max_bytes_preview(raw_client: Any, measure_db: QuickDb) -> None:
     _make_near_max(measure_db)
     [target] = insert_rows(measure_db, [(current_encoded(measure_db), NOW)])
     execute(measure_db, "UPDATE form SET name='改后表单' WHERE id=21")
@@ -285,7 +285,7 @@ def test_should_measure_a_near_max_bytes_preview(measure_db: QuickDb) -> None:
 
 
 @pytest.mark.parametrize("relabeled", [0, RELABELED_ROWS])
-def test_should_measure_a_near_max_rows_preview(measure_db: QuickDb, relabeled: int) -> None:
+def test_should_measure_a_near_max_rows_preview(raw_client: Any, measure_db: QuickDb, relabeled: int) -> None:
     _fill_rows(measure_db)
     [target] = insert_rows(measure_db, [(current_encoded(measure_db), NOW)])
     execute(measure_db, "UPDATE form SET name='改后表单' WHERE id=21")
@@ -303,7 +303,7 @@ def test_should_measure_a_near_max_rows_preview(measure_db: QuickDb, relabeled: 
     _report("near_max_rows", relabeled_rows=relabeled, **_design_size(measure_db), **result)
 
 
-def test_should_measure_the_pin_writer_with_5000_retirable_proposals(measure_db: QuickDb) -> None:
+def test_should_measure_the_pin_writer_with_5000_retirable_proposals(raw_client: Any, measure_db: QuickDb) -> None:
     _seed_proposals(measure_db, preview.MAX_RETIRABLE_PROPOSALS)
     [target] = insert_rows(measure_db, [(current_encoded(measure_db), NOW)])
 

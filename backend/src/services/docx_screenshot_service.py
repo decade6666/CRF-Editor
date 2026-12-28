@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from src.config import DocxScreenshotBackend, get_config
-from src.services import temp_paths
+from src.services import system_maintenance, temp_paths
 from src.services.toc_pagination import find_libreoffice
 
 logger = logging.getLogger(__name__)
@@ -38,6 +38,7 @@ _semaphore = threading.Semaphore(2)
 
 _LIBREOFFICE_TIMEOUT_SEC = 120
 _PROCESS_OUTPUT_SNIPPET = 1200
+_MAINTENANCE_FAILED_MESSAGE = "系统正在维护或回档，暂时无法生成预览截图，请稍后重试"
 
 
 @dataclass
@@ -139,6 +140,7 @@ class DocxScreenshotService:
         task: Optional[ScreenshotTask] = None
         done_task: Optional[ScreenshotTask] = None
         refresh_forms: Optional[List[dict]] = None
+        task_created = False
 
         with _tasks_lock:
             existing = _tasks.get(temp_id)
@@ -153,6 +155,7 @@ class DocxScreenshotService:
             else:
                 task = ScreenshotTask(status="starting")
                 _tasks[temp_id] = task
+                task_created = True
 
         if done_task:
             if refresh_forms is not None:
@@ -160,13 +163,42 @@ class DocxScreenshotService:
             return done_task
         assert task is not None
 
+        controller = system_maintenance.active_controller()
+        ticket = None
+        try:
+            if controller is not None:
+                ticket = controller.open_child_for_current("screenshot_thread")
+        except BaseException:
+            if task_created:
+                with _tasks_lock:
+                    if _tasks.get(temp_id) is task:
+                        _tasks.pop(temp_id, None)
+            raise
+
+        def _run_owned() -> None:
+            if ticket is None:
+                cls._run(temp_id, docx_path, task, forms_snapshot)
+                return
+            with system_maintenance.bind_ticket(ticket):
+                try:
+                    cls._run(temp_id, docx_path, task, forms_snapshot)
+                finally:
+                    ticket.close()
+
         # 后台线程执行完整转换
-        t = threading.Thread(
-            target=cls._run,
-            args=(temp_id, docx_path, task, forms_snapshot),
-            daemon=True,
-        )
-        t.start()
+        t = threading.Thread(target=_run_owned, args=(), daemon=True)
+        try:
+            if ticket is not None and controller is not None:
+                controller.attach_worker(ticket, t)
+            t.start()
+        except BaseException:
+            if ticket is not None:
+                ticket.close()
+            if task_created:
+                with _tasks_lock:
+                    if _tasks.get(temp_id) is task:
+                        _tasks.pop(temp_id, None)
+            raise
         return task
 
     @classmethod
@@ -244,6 +276,12 @@ class DocxScreenshotService:
         try:
             backend = cls._select_pdf_backend()
             with _semaphore:
+                controller = system_maintenance.active_controller()
+                if controller is not None and not controller.snapshot().admission_open:
+                    task.status = "failed"
+                    task.error = _MAINTENANCE_FAILED_MESSAGE
+                    logger.info("截图任务因系统维护未启动 temp_id=%s", temp_id)
+                    return
                 task.status = "running"
                 pages_dir = cls._get_pages_dir(temp_id)
                 pages_dir.mkdir(parents=True, exist_ok=True)

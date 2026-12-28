@@ -2,7 +2,7 @@
 import { ref, reactive, computed, watch, onMounted, nextTick, inject, onScopeDispose } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, DocumentCopy, EditPen, Plus } from '@element-plus/icons-vue'
-import { api, genFieldVarName, getApiSessionGeneration } from '../composables/useApi';
+import { api, genFieldVarName, getApiSessionGeneration, isMaintenanceHoldActive } from '../composables/useApi';
 import {
   advanceOwnSnapshot,
   cloneDesignState,
@@ -179,6 +179,9 @@ function openEdit(f) { resetProp(pickEditableProps(f)); selectedFieldId.value = 
 function clearSelection() { resetProp(); selectedFieldId.value = null; isCreating.value = false }
 
 async function save() {
+  if (isMaintenanceHoldActive()) {
+    return ElMessage.warning('服务正在维护，暂时无法保存，请稍后手动重试');
+  }
   if (saving.value || (!isCreating.value && !selectedFieldId.value)) return;
   if (!['标签', '日志行'].includes(editProp.field_type) && !isValidRequiredOid(editProp.variable_name)) {
     return ElMessage.warning(OID_ERROR)
@@ -202,8 +205,13 @@ async function save() {
   try {
     if (creating) {
       const created = await protectedApi.post(`/api/projects/${projectId}/field-definitions`, payload, { baseline });
-      isCreating.value = false; selectedFieldId.value = created.id
-      await load()
+      // 新增已提交：重读失败也不能让下一次保存再次执行新增。
+      isCreating.value = false;
+      selectedFieldId.value = created.id;
+      const reloaded = await load();
+      if (!reloaded) {
+        return ElMessage.warning('字段已新增，但列表刷新失败，请刷新后核对，勿重复提交');
+      }
       const latest = fields.value.find(f => f.id === created.id)
       if (latest) resetProp(pickEditableProps(latest))
       ElMessage.success('新增成功')
@@ -215,7 +223,10 @@ async function save() {
       }
       if (generation !== editGeneration || props.projectId !== projectId) return;
       await protectedApi.put(`/api/projects/${projectId}/field-definitions/${targetId}`, payload, { baseline });
-      await load()
+      const reloaded = await load();
+      if (!reloaded) {
+        return ElMessage.warning('字段已保存，但列表刷新失败，请刷新后核对，勿重复提交');
+      }
       const latest = fields.value.find(f => f.id === selectedFieldId.value)
       if (latest) resetProp(pickEditableProps(latest))
       ElMessage.success('保存成功')

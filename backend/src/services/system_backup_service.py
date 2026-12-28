@@ -24,6 +24,7 @@ from __future__ import annotations
 import errno
 import hashlib
 import json
+import logging
 import os
 import sqlite3
 import time
@@ -32,7 +33,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from sqlalchemy import create_engine, event
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import URL, Engine
 
 from src.config import AppConfig
 from src.services import system_backup_inventory as inventory
@@ -50,7 +51,9 @@ from src.services.system_backup_errors import (
 )
 from src.services.system_backup_guard import CaptureBlocked, capture_protection
 from src.services.system_backup_types import MAX_MANIFEST_BYTES, BackupLimits, SetDescriptor
+from src.utils import readonly_uri
 
+logger = logging.getLogger("src.services.system_backup_service")
 SYSTEM_PRODUCER = pairs.Producer(user_id=0, username="系统定时备份", auth_version=None)
 _SCHEMA_FINGERPRINT_QUERY = "SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name"
 _QUICK_ACCOUNTING_MAX = 2**63 - 1
@@ -142,7 +145,7 @@ def _app_version() -> str:
         value = json.loads(blob)["version"]
         if isinstance(value, str) and 0 < len(value) <= 64:
             return value
-    except (OSError, KeyError, ValueError):
+    except (OSError, KeyError, TypeError, ValueError):
         pass
     return "unavailable"
 
@@ -156,7 +159,7 @@ def _installation_id(config: AppConfig) -> str:
 
 
 def _schema_fingerprint(database: Path) -> str:
-    connection = sqlite3.connect(f"file:{database}?mode=ro", uri=True)
+    connection = sqlite3.connect(readonly_uri(database), uri=True)
     try:
         rows = connection.execute(_SCHEMA_FINGERPRINT_QUERY).fetchall()
     finally:
@@ -217,7 +220,7 @@ def _protection_headroom(config: AppConfig) -> int:
     only an explicit ``(NULL, NULL)`` configured-unconfigured ledger yields zero.
     """
     try:
-        connection = sqlite3.connect(f"file:{config.db_path}?mode=ro", uri=True)
+        connection = sqlite3.connect(readonly_uri(config.db_path), uri=True)
     except sqlite3.Error as exc:
         raise SystemBackupError(SYSTEM_BACKUP_INTERNAL, "无法确认安全存储预算，未执行备份", 500) from exc
     try:
@@ -264,7 +267,9 @@ class _Context:
 
 
 def _open_engine(database: Path) -> Engine:
-    engine = create_engine(f"sqlite+pysqlite:///{database}", connect_args={"check_same_thread": False})
+    engine = create_engine(
+        URL.create("sqlite+pysqlite", database=str(database)), connect_args={"check_same_thread": False}
+    )
 
     @event.listens_for(engine, "connect")
     def _configure(connection: Any, _record: Any) -> None:
@@ -575,7 +580,7 @@ def _write_project_index(context: _Context) -> manifest_module.ManifestEntry:
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     digest = hashlib.sha256()
     count = 0
-    connection = sqlite3.connect(f"file:{context.database}?mode=ro", uri=True)
+    connection = sqlite3.connect(readonly_uri(context.database), uri=True)
     try:
         sizes = connection.execute("SELECT COALESCE(SUM(length(CAST(name AS BLOB))),0) FROM project").fetchone()
         if sizes[0] > MAX_PROJECT_INDEX_BYTES:
@@ -622,6 +627,8 @@ def _seal(
     sidecar_descriptors: list[pairs.SidecarDescriptor],
     record_counts: dict[int, int],
     generated_entries: list[manifest_module.ManifestEntry],
+    *,
+    app_version: str | None = None,
 ) -> SetDescriptor:
     entries = [
         manifest_module.ManifestEntry(logical_name=item.logical_name, byte_count=item.byte_count, sha256=item.sha256)
@@ -661,7 +668,7 @@ def _seal(
         origin=context.origin,
         captured_at=context.run.capture_started_at or _occurred_at(),
         completed_at=_occurred_at(),
-        app_version=_app_version(),
+        app_version=_app_version() if app_version is None else app_version,
         schema_fingerprint=_schema_fingerprint(context.database),
         database_entry="database/main.sqlite3",
         database_sha256=final[0],
@@ -825,12 +832,27 @@ def run_full_backup(
         final = _finalize_database(context, engine)
         engine = None
         control.transition(run_id, to="verifying")
-        descriptor = _seal(context, control, inv, base, final, descriptors, _record_counts(sidecars), generated_entries)
+        app_version = _app_version()
+        descriptor = _seal(
+            context,
+            control,
+            inv,
+            base,
+            final,
+            descriptors,
+            _record_counts(sidecars),
+            generated_entries,
+            app_version=app_version,
+        )
         if run.origin == "manual":
             authorize()
         control.transition(run_id, to="publishing", set_id=set_id)
         _publish(context, descriptor)
         control.register_set(descriptor)
+        if app_version == "unavailable":
+            logger.warning(
+                "system backup recorded without app version: this backup cannot be restored in the application"
+            )
         control.transition(run_id, to="complete", set_id=set_id)
         return descriptor
     except BaseException as exc:

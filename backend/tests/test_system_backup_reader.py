@@ -915,3 +915,1059 @@ def test_should_reject_unsafe_member_names_and_nonregular_descriptor(
             reader._open_member(set_dir, "database/main.sqlite3")
     finally:
         pass
+
+
+# --- Rg1 cooperative check and bounded name collection (RED-first) -----------------
+
+
+class _Rg1Stop(Exception):
+    """Custom sentinel raised through the cooperative check callback."""
+
+
+def _rg1_snapshot(directory: Path) -> dict[str, tuple]:
+    snapshot: dict[str, tuple] = {}
+    for path in sorted(directory.rglob("*")):
+        info = path.lstat()
+        relative = path.relative_to(directory).as_posix()
+        if path.is_symlink():
+            snapshot[relative] = ("link", info.st_ino, info.st_mode, os.readlink(path))
+        elif path.is_dir():
+            snapshot[relative] = ("dir", info.st_ino, info.st_mode)
+        else:
+            snapshot[relative] = (
+                "file",
+                info.st_ino,
+                info.st_nlink,
+                info.st_mode,
+                info.st_size,
+                _sha(path.read_bytes()),
+            )
+    return snapshot
+
+
+def _rg1_assert_removable(directory: Path) -> None:
+    from src.services import system_backup_storage as storage
+
+    with storage.set_removal_lease(directory.parent, directory.name, timeout=0):
+        pass
+
+
+def _rg1_public_results(package) -> tuple:
+    projects = [
+        (item.project_id, item.name, item.deleted, item.incarnation, item.records_count)
+        for item in package.list_projects()
+    ]
+    records = package.list_records(11)
+    record_ids = [record.info.id for record in records]
+    record = package.read_record(11, record_ids[0])
+    descriptor = package.original(11, record_ids[0], "ecrf")
+    with descriptor.open() as stream:
+        original = stream.read()
+    return (projects, record_ids, record.info.id, descriptor.storage_key, descriptor.kind, original)
+
+
+@pytest.mark.unit
+def test_guarded_open_package_should_accept_optional_check_keyword_without_alias_change(tmp_path: Path) -> None:
+    set_dir, built = _build_set(tmp_path, project_ids=(11,), active=(11,))
+    digest = _sha(built.to_bytes())
+    # Prove the fixture is valid before exercising the optional keyword argument.
+    with reader.open_package(set_dir, expected_manifest_sha256=digest) as default_package:
+        assert default_package.manifest.set_id == set_dir.name
+    calls: list[str] = []
+    with reader.open_package(set_dir, expected_manifest_sha256=digest, check=lambda: calls.append("check")) as package:
+        assert package.manifest.set_id == set_dir.name
+    assert calls
+    reader.verify_sealed_members(set_dir, built)
+    _rg1_assert_removable(set_dir)
+
+
+@pytest.mark.parametrize("fault_type", [_Rg1Stop, OSError])
+@pytest.mark.unit
+def test_guarded_open_should_stop_after_first_real_member_chunk_with_unwrapped_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault_type
+) -> None:
+    import errno
+
+    set_dir, built = _build_set(tmp_path, project_ids=(11,), active=(11,))
+    digest = _sha(built.to_bytes())
+    before = _rg1_snapshot(set_dir)
+    real_open_member = reader._open_member
+    real_read = os.read
+    opened_names: list[str] = []
+    database_fds: list[int] = []
+    reads: list[tuple[int, int]] = []
+    phases: list[str] = []
+    failure = fault_type("synthetic stop after first real member chunk")
+
+    def observing_open_member(base: Path, logical_name: str) -> int:
+        opened_names.append(logical_name)
+        descriptor = real_open_member(base, logical_name)
+        if logical_name == "database/main.sqlite3":
+            database_fds.append(descriptor)
+        return descriptor
+
+    def observing_read(descriptor: int, size: int) -> bytes:
+        chunk = real_read(descriptor, size)
+        if descriptor in database_fds:
+            reads.append((len(chunk), size))
+        return chunk
+
+    def check() -> None:
+        if reads:
+            phases.append("after-first-real-chunk")
+            raise failure
+
+    monkeypatch.setattr(reader, "_STREAM_CHUNK", 4)
+    monkeypatch.setattr(reader, "_open_member", observing_open_member)
+    monkeypatch.setattr(os, "read", observing_read)
+    with pytest.raises(fault_type) as error:
+        reader.open_package(set_dir, expected_manifest_sha256=digest, check=check)
+    assert error.value is failure
+    assert opened_names == ["database/main.sqlite3"]
+    assert reads == [(4, 4)]
+    assert phases == ["after-first-real-chunk"]
+    assert len(database_fds) == 1
+    with pytest.raises(OSError) as closed:
+        os.fstat(database_fds[0])
+    assert closed.value.errno == errno.EBADF
+    assert _rg1_snapshot(set_dir) == before
+    _rg1_assert_removable(set_dir)
+
+
+@pytest.mark.parametrize("fault_type", [_Rg1Stop, OSError])
+@pytest.mark.unit
+def test_guarded_hash_member_pre_open_check_error_should_propagate_unwrapped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault_type
+) -> None:
+    set_dir, built = _build_set(tmp_path, project_ids=(11,), active=(11,))
+    digest = _sha(built.to_bytes())
+    before = _rg1_snapshot(set_dir)
+    real_hash = reader._hash_member
+    real_open_member = reader._open_member
+    failure = fault_type("synthetic pre-open member failure")
+    state = {"in_hash": False}
+    opened: list[str] = []
+
+    def observing_hash(base: Path, entry: manifest_module.ManifestEntry, *args, **kwargs):
+        state["in_hash"] = True
+        try:
+            return real_hash(base, entry, *args, **kwargs)
+        finally:
+            state["in_hash"] = False
+
+    def observing_open_member(base: Path, logical_name: str) -> int:
+        opened.append(logical_name)
+        return real_open_member(base, logical_name)
+
+    def check() -> None:
+        if state["in_hash"] and not opened:
+            raise failure
+
+    monkeypatch.setattr(reader, "_hash_member", observing_hash)
+    monkeypatch.setattr(reader, "_open_member", observing_open_member)
+    with pytest.raises(fault_type) as error:
+        reader.open_package(set_dir, expected_manifest_sha256=digest, check=check)
+    assert error.value is failure
+    assert opened == []
+    assert _rg1_snapshot(set_dir) == before
+    _rg1_assert_removable(set_dir)
+
+
+def _rg1_phase_observers(
+    set_dir: Path, monkeypatch: pytest.MonkeyPatch, phase: str, failure: Exception
+) -> tuple[dict, object]:
+    from contextlib import contextmanager
+
+    from src.services import system_backup_storage as storage
+
+    real_lease = storage.set_read_lease
+    real_read_file = reader.storage.read_file_verified
+    real_parse = reader.manifest_module.parse_manifest
+    real_verify = reader._verify_sealed_members
+    state: dict[str, object] = {
+        "lease_active": False,
+        "lease_entries": 0,
+        "manifest_read": False,
+        "parsed": False,
+        "verified": False,
+        "triggers": [],
+        "busy_checked": [],
+    }
+
+    @contextmanager
+    def observing_lease(root: Path, key: str):
+        state["lease_entries"] = int(state["lease_entries"]) + 1
+        with real_lease(root, key):
+            state["lease_active"] = True
+            try:
+                yield
+            finally:
+                state["lease_active"] = False
+
+    def observing_read_file(path, *, expected_sha256, expected_bytes):
+        value = real_read_file(path, expected_sha256=expected_sha256, expected_bytes=expected_bytes)
+        if Path(path).name == "manifest.json":
+            state["manifest_read"] = True
+        return value
+
+    def observing_parse(blob, *, max_bytes=None):
+        value = real_parse(blob, max_bytes=max_bytes)
+        state["parsed"] = True
+        return value
+
+    def observing_verify(directory, manifest, *args, **kwargs):
+        value = real_verify(directory, manifest, *args, **kwargs)
+        state["verified"] = True
+        return value
+
+    predicates = {
+        "before-lease": lambda: (
+            not state["lease_active"] and not state["manifest_read"] and not state["parsed"] and not state["verified"]
+        ),
+        "after-lease": lambda: (
+            state["lease_active"] and not state["manifest_read"] and not state["parsed"] and not state["verified"]
+        ),
+        "after-manifest-read": lambda: (
+            state["lease_active"] and state["manifest_read"] and not state["parsed"] and not state["verified"]
+        ),
+        "after-parse": lambda: state["parsed"] and not state["verified"],
+        "after-member-verification": lambda: state["verified"],
+    }
+
+    def check() -> None:
+        if predicates[phase]():
+            if phase == "after-lease":
+                with (
+                    pytest.raises(SystemBackupError) as busy,
+                    storage.set_removal_lease(set_dir.parent, set_dir.name, timeout=0),
+                ):
+                    pass
+                busy_checked = state["busy_checked"]
+                assert isinstance(busy_checked, list)
+                busy_checked.append(busy.value.code)
+            triggers = state["triggers"]
+            assert isinstance(triggers, list)
+            triggers.append(phase)
+            raise failure
+
+    monkeypatch.setattr(storage, "set_read_lease", observing_lease)
+    monkeypatch.setattr(reader.storage, "read_file_verified", observing_read_file)
+    monkeypatch.setattr(reader.manifest_module, "parse_manifest", observing_parse)
+    monkeypatch.setattr(reader, "_verify_sealed_members", observing_verify)
+    return state, check
+
+
+@pytest.mark.parametrize(
+    "phase",
+    ["before-lease", "after-lease", "after-manifest-read", "after-parse", "after-member-verification"],
+)
+@pytest.mark.unit
+def test_guarded_open_should_release_lease_after_callback_failure_at_each_phase(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str
+) -> None:
+    set_dir, built = _build_set(tmp_path, project_ids=(11,), active=(11,))
+    digest = _sha(built.to_bytes())
+    before = _rg1_snapshot(set_dir)
+    failure = _Rg1Stop(f"synthetic stop at {phase}")
+    state, check = _rg1_phase_observers(set_dir, monkeypatch, phase, failure)
+    with pytest.raises(_Rg1Stop) as error:
+        reader.open_package(set_dir, expected_manifest_sha256=digest, check=check)
+    assert error.value is failure
+    assert state["triggers"] == [phase]
+    assert state["lease_active"] is False
+    assert _rg1_snapshot(set_dir) == before
+    _rg1_assert_removable(set_dir)
+    if phase == "before-lease":
+        assert state["lease_entries"] == 0
+    else:
+        assert state["lease_entries"] == 1
+    if phase == "after-lease":
+        assert state["busy_checked"] == ["SYSTEM_BACKUP_BUSY"]
+
+
+@pytest.mark.unit
+def test_guarded_walk_should_stop_during_directory_name_iteration_before_any_hash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    set_dir, built = _build_set(tmp_path, project_ids=(11,), active=(11,))
+    digest = _sha(built.to_bytes())
+    real_walk = reader.os.walk
+    real_hash = reader._hash_member
+    events: list[tuple[str, object]] = []
+    hashes: list[str] = []
+
+    def observing_walk(*args, **kwargs):
+        try:
+            for row in real_walk(*args, **kwargs):
+                events.append(("yield", row[0]))
+                yield row
+        finally:
+            events.append(("closed", None))
+
+    def observing_hash(*args, **kwargs):
+        hashes.append("hash")
+        return real_hash(*args, **kwargs)
+
+    def check() -> None:
+        if any(kind == "yield" for kind, _ in events):
+            events.append(("trigger", None))
+            raise _Rg1Stop("synthetic stop during name iteration")
+
+    monkeypatch.setattr(reader.os, "walk", observing_walk)
+    monkeypatch.setattr(reader, "_hash_member", observing_hash)
+    with pytest.raises(_Rg1Stop) as error:
+        reader.open_package(set_dir, expected_manifest_sha256=digest, check=check)
+    assert isinstance(error.value, _Rg1Stop)
+    assert hashes == []
+    yields = [value for kind, value in events if kind == "yield"]
+    assert len(yields) == 1
+    assert Path(yields[0]).resolve() == set_dir.resolve()
+    assert ("trigger", None) in events
+    assert events[-1] == ("closed", None)
+    _rg1_assert_removable(set_dir)
+
+
+@pytest.mark.unit
+def test_guarded_walk_should_prune_undeclared_subtree_and_report_exact_extra_member(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    set_dir, built = _build_set(tmp_path, project_ids=(11,), active=(11,))
+    digest = _sha(built.to_bytes())
+    unknown = set_dir / "unknown" / "nested"
+    unknown.mkdir(parents=True)
+    (unknown / "secret.bin").write_bytes(b"not declared")
+    real_walk = reader.os.walk
+    yields: list[str] = []
+    close_events: list[bool] = []
+
+    def observing_walk(*args, **kwargs):
+        try:
+            for row in real_walk(*args, **kwargs):
+                yields.append(row[0])
+                yield row
+        finally:
+            close_events.append(True)
+
+    monkeypatch.setattr(reader.os, "walk", observing_walk)
+    calls: list[str] = []
+    with pytest.raises(SystemBackupError) as error:
+        reader.open_package(set_dir, expected_manifest_sha256=digest, check=lambda: calls.append("check"))
+    assert error.value.code == "SYSTEM_BACKUP_INTEGRITY_FAILED"
+    assert error.value.detail == "备份包含未声明的成员"
+    assert calls
+    relative_yields = [str(Path(item).relative_to(set_dir)) for item in yields]
+    assert "unknown" not in relative_yields
+    assert "unknown/nested" not in relative_yields
+    assert close_events == [True]
+    _rg1_assert_removable(set_dir)
+
+
+@pytest.mark.parametrize("scenario", ["missing", "extra", "nested-extra", "missing-and-extra", "tampered"])
+@pytest.mark.unit
+def test_guarded_and_default_should_keep_same_member_failure_priority(tmp_path: Path, scenario: str) -> None:
+    def build(root: Path) -> tuple[Path, str]:
+        set_dir, built = _build_set(root, project_ids=(11,), active=(11,))
+        digest = _sha(built.to_bytes())
+        database = set_dir / "database" / "main.sqlite3"
+        if scenario in {"missing", "missing-and-extra"}:
+            database.unlink()
+        if scenario in {"extra", "missing-and-extra"}:
+            (set_dir / "records" / "extra.json").write_bytes(b"{}")
+        if scenario == "nested-extra":
+            target = set_dir / "undeclared" / "nested"
+            target.mkdir(parents=True)
+            (target / "extra.bin").write_bytes(b"x")
+        if scenario == "tampered":
+            data = bytearray(database.read_bytes())
+            data[-1] ^= 0xFF
+            database.write_bytes(bytes(data))
+        return set_dir, digest
+
+    default_dir, default_digest = build(tmp_path / "default")
+    with pytest.raises(SystemBackupError) as default_error:
+        reader.open_package(default_dir, expected_manifest_sha256=default_digest)
+    guarded_dir, guarded_digest = build(tmp_path / "guarded")
+    with pytest.raises(SystemBackupError) as guarded_error:
+        reader.open_package(guarded_dir, expected_manifest_sha256=guarded_digest, check=lambda: None)
+    assert (guarded_error.value.code, guarded_error.value.detail, guarded_error.value.status) == (
+        default_error.value.code,
+        default_error.value.detail,
+        default_error.value.status,
+    )
+    if scenario in {"missing", "missing-and-extra"}:
+        assert guarded_error.value.detail == "备份成员缺失"
+    if scenario in {"extra", "nested-extra"}:
+        assert guarded_error.value.detail == "备份包含未声明的成员"
+    _rg1_assert_removable(guarded_dir)
+
+
+@pytest.mark.parametrize("case", ["symlink", "hardlink", "fifo", "tamper", "wrong-manifest"])
+@pytest.mark.unit
+def test_guarded_noop_callback_should_keep_strict_member_rejections(tmp_path: Path, case: str) -> None:
+    set_dir, built = _build_set(tmp_path, project_ids=(11,), active=(11,))
+    digest = _sha(built.to_bytes())
+    database = set_dir / "database" / "main.sqlite3"
+    if case == "symlink":
+        victim = tmp_path / "victim.sqlite3"
+        victim.write_bytes(database.read_bytes())
+        database.unlink()
+        database.symlink_to(victim)
+    elif case == "hardlink":
+        alias = tmp_path / "alias.sqlite3"
+        os.link(database, alias)
+    elif case == "fifo":
+        database.unlink()
+        os.mkfifo(database, 0o600)
+    elif case == "tamper":
+        data = bytearray(database.read_bytes())
+        data[-1] ^= 0xFF
+        database.write_bytes(bytes(data))
+    elif case == "wrong-manifest":
+        digest = "0" * 64
+    with pytest.raises(SystemBackupError) as error:
+        reader.open_package(set_dir, expected_manifest_sha256=digest, check=lambda: None)
+    assert error.value.code == "SYSTEM_BACKUP_INTEGRITY_FAILED"
+    if case == "fifo":
+        assert database.is_fifo()
+    if case == "hardlink":
+        assert database.lstat().st_nlink == 2
+    if case == "symlink":
+        assert database.is_symlink()
+    _rg1_assert_removable(set_dir)
+
+
+@pytest.mark.unit
+def test_guarded_happy_path_should_match_default_and_close_every_tracked_descriptor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    set_dir, built = _build_set(tmp_path, project_ids=(11,), active=(11,))
+    digest = _sha(built.to_bytes())
+    before = _rg1_snapshot(set_dir)
+    expected_names = [entry.logical_name for entry in built.entries]
+    events: list[tuple] = []
+    real_open_member = reader._open_member
+    real_verify = reader._verify_sealed_members
+    real_parse = reader.manifest_module.parse_manifest
+    real_read_file = reader.storage.read_file_verified
+    real_os_open = os.open
+    real_os_close = os.close
+    real_os_read = os.read
+    tracker = {"serial": 0}
+    active: dict[int, int] = {}
+    closed_serials: set[int] = set()
+    member_fds: set[int] = set()
+    member_serials: list[int] = []
+    member_opens: list[str] = []
+    member_reads: list[tuple[int, int]] = []
+    read_sizes: list[int] = []
+
+    def tracking_open(*args, **kwargs):
+        descriptor = real_os_open(*args, **kwargs)
+        tracker["serial"] += 1
+        active[descriptor] = tracker["serial"]
+        return descriptor
+
+    def tracking_close(descriptor: int) -> None:
+        result = real_os_close(descriptor)
+        serial = active.pop(descriptor, None)
+        if serial is not None:
+            closed_serials.add(serial)
+        return result
+
+    def observing_read_file(path, *, expected_sha256, expected_bytes):
+        value = real_read_file(path, expected_sha256=expected_sha256, expected_bytes=expected_bytes)
+        if Path(path).name == "manifest.json":
+            events.append(("manifest-read",))
+        return value
+
+    def observing_parse(blob, *, max_bytes=None):
+        value = real_parse(blob, max_bytes=max_bytes)
+        events.append(("parsed",))
+        return value
+
+    def observing_verify(directory, manifest, *args, **kwargs):
+        value = real_verify(directory, manifest, *args, **kwargs)
+        events.append(("verify-done",))
+        return value
+
+    def observing_open_member(base: Path, logical_name: str) -> int:
+        descriptor = real_open_member(base, logical_name)
+        member_fds.add(descriptor)
+        serial = active.get(descriptor)
+        assert serial is not None
+        member_serials.append(serial)
+        member_opens.append(logical_name)
+        events.append(("member-open", logical_name))
+        return descriptor
+
+    def observing_read(descriptor: int, size: int) -> bytes:
+        chunk = real_os_read(descriptor, size)
+        if descriptor in member_fds:
+            read_sizes.append(size)
+            member_reads.append((len(chunk), size))
+            events.append(("member-read", descriptor, len(chunk)))
+        return chunk
+
+    def check() -> None:
+        events.append(("check",))
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(os, "open", tracking_open)
+        scoped.setattr(os, "close", tracking_close)
+        scoped.setattr(os, "read", observing_read)
+        scoped.setattr(reader, "_open_member", observing_open_member)
+        scoped.setattr(reader, "_verify_sealed_members", observing_verify)
+        scoped.setattr(reader.manifest_module, "parse_manifest", observing_parse)
+        scoped.setattr(reader.storage, "read_file_verified", observing_read_file)
+        guarded_package = reader.open_package(set_dir, expected_manifest_sha256=digest, check=check)
+        assert active == {}
+        assert set(member_serials) <= closed_serials
+    with guarded_package as package:
+        guarded_results = _rg1_public_results(package)
+    assert active == {}
+    expected_eof = sum(1 for length, _ in member_reads if length == 0)
+    assert member_opens == expected_names
+    assert expected_eof == len(member_opens)
+    assert read_sizes and max(read_sizes) <= 1024 * 1024
+    for index, event in enumerate(events):
+        if event[0] in {"member-open", "member-read"}:
+            assert index > 0 and events[index - 1] == ("check",)
+    assert events[-1] == ("check",)
+    check_count = sum(1 for event in events if event[0] == "check")
+    assert check_count >= len(member_opens) + len(member_reads) + 1
+    positions = {
+        name: next(index for index, event in enumerate(events) if event[0] == name)
+        for name in ("manifest-read", "parsed", "verify-done")
+    }
+    assert positions["manifest-read"] < positions["parsed"] < positions["verify-done"] < len(events) - 1
+    assert any(event[0] == "check" for event in events[: positions["manifest-read"]])
+    with reader.open_package(set_dir, expected_manifest_sha256=digest) as default_package:
+        default_results = _rg1_public_results(default_package)
+    assert guarded_results == default_results
+    assert _rg1_snapshot(set_dir) == before
+    _rg1_assert_removable(set_dir)
+
+
+@pytest.mark.parametrize("digest", ["a" * 64, "invalid"])
+@pytest.mark.unit
+def test_rg1r1_entry_callback_should_refuse_before_path_stat_or_lease(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, digest: str
+) -> None:
+    sentinel = _Rg1Stop("rg1r1 synthetic entry refusal")
+    calls: list[str] = []
+    real_lstat = os.lstat
+    real_abspath = os.path.abspath
+    real_lease = reader.storage.set_read_lease
+
+    def observing_lstat(*args, **kwargs):
+        calls.append("lstat")
+        return real_lstat(*args, **kwargs)
+
+    def observing_abspath(*args, **kwargs):
+        calls.append("abspath")
+        return real_abspath(*args, **kwargs)
+
+    def observing_lease(*args, **kwargs):
+        calls.append("lease")
+        return real_lease(*args, **kwargs)
+
+    def check() -> None:
+        calls.append("check")
+        raise sentinel
+
+    missing = tmp_path / "absent"
+    assert not missing.exists()
+    monkeypatch.setattr(os, "lstat", observing_lstat)
+    monkeypatch.setattr(os.path, "abspath", observing_abspath)
+    monkeypatch.setattr(reader.storage, "set_read_lease", observing_lease)
+    with pytest.raises(_Rg1Stop) as error:
+        reader.open_package(missing, expected_manifest_sha256=digest, check=check)
+    assert error.value is sentinel
+    assert type(error.value) is _Rg1Stop
+    assert calls == ["check"]
+
+
+@pytest.mark.unit
+def test_rg1r1_verification_should_measure_exact_walk_and_hash_callback_boundaries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    set_dir, built = _build_set(tmp_path, project_ids=(11,), active=(11,))
+    digest = _sha(built.to_bytes())
+    before = _rg1_snapshot(set_dir)
+    events: list[tuple] = []
+    real_walk = reader.os.walk
+    real_verify = reader._verify_sealed_members
+    real_hash = reader._hash_member
+
+    def observing_walk(*args, **kwargs):
+        try:
+            for dirpath, dirnames, filenames in real_walk(*args, **kwargs):
+                events.append(("yield", dirpath, tuple(dirnames), tuple(filenames)))
+                yield dirpath, dirnames, filenames
+                events.append(("resumed", dirpath))
+        finally:
+            events.append(("walker_close",))
+
+    def observing_verify(directory, manifest, *args, **kwargs):
+        events.append(("verify_enter",))
+        value = real_verify(directory, manifest, *args, **kwargs)
+        events.append(("verify_return",))
+        return value
+
+    def observing_hash(base, entry, *args, **kwargs):
+        events.append(("hash_enter", entry.logical_name))
+        value = real_hash(base, entry, *args, **kwargs)
+        events.append(("hash_return", entry.logical_name))
+        return value
+
+    def check() -> None:
+        events.append(("check",))
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(reader.os, "walk", observing_walk)
+        scoped.setattr(reader, "_verify_sealed_members", observing_verify)
+        scoped.setattr(reader, "_hash_member", observing_hash)
+        with reader.open_package(set_dir, expected_manifest_sha256=digest, check=check) as package:
+            assert package.manifest.set_id == set_dir.name
+    assert events.count(("verify_enter",)) == 1
+    assert events.count(("verify_return",)) == 1
+    assert events.count(("walker_close",)) == 1
+    verify_enter_index = events.index(("verify_enter",))
+    verify_return_index = events.index(("verify_return",))
+    yield_indices = [index for index, event in enumerate(events) if event[0] == "yield"]
+    assert yield_indices
+    first_yield_index = yield_indices[0]
+    expected_names = [entry.logical_name for entry in built.entries]
+    expected_pre_walk_checks = sum(1 + (len(name.split("/")) - 1) for name in expected_names)
+    pre_walk_events = events[verify_enter_index + 1 : first_yield_index]
+    assert all(event == ("check",) for event in pre_walk_events)
+    assert len(pre_walk_events) == expected_pre_walk_checks
+    root_yield = events[first_yield_index]
+    assert Path(root_yield[1]).resolve() == set_dir.resolve()
+    assert root_yield[2]
+    assert "manifest.json" in root_yield[3]
+    for yield_index in yield_indices:
+        yield_event = events[yield_index]
+        next_yields = [index for index in yield_indices if index > yield_index]
+        resumed_index = next(index for index in range(yield_index + 1, len(events)) if events[index][0] == "resumed")
+        assert events[resumed_index][1] == yield_event[1]
+        if next_yields:
+            assert resumed_index < next_yields[0]
+        between = events[yield_index + 1 : resumed_index]
+        assert all(event == ("check",) for event in between)
+        assert len(between) == 1 + len(yield_event[2]) + len(yield_event[3])
+    hash_events = [(index, event) for index, event in enumerate(events) if event[0] in {"hash_enter", "hash_return"}]
+    assert [event[0] for _, event in hash_events] == ["hash_enter", "hash_return"] * len(expected_names)
+    assert [event[1] for _, event in hash_events] == [name for name in expected_names for _ in range(2)]
+    walker_close_index = events.index(("walker_close",))
+    first_hash_index = hash_events[0][0]
+    assert events[walker_close_index + 1 : first_hash_index] == [("check",), ("check",)]
+    for position in range(len(expected_names) - 1):
+        previous_return_index = hash_events[2 * position + 1][0]
+        next_enter_index = hash_events[2 * (position + 1)][0]
+        assert events[previous_return_index + 1 : next_enter_index] == [("check",), ("check",)]
+    for position, entry in enumerate(built.entries):
+        enter_index = hash_events[2 * position][0]
+        return_index = hash_events[2 * position + 1][0]
+        internal = events[enter_index + 1 : return_index]
+        assert internal
+        assert all(event == ("check",) for event in internal)
+        chunks = (entry.byte_count + reader._STREAM_CHUNK - 1) // reader._STREAM_CHUNK
+        assert len(internal) == 4 + chunks
+    assert verify_enter_index < walker_close_index < first_hash_index < hash_events[-1][0] < verify_return_index
+    assert _rg1_snapshot(set_dir) == before
+    _rg1_assert_removable(set_dir)
+
+
+@pytest.mark.unit
+def test_rg1r1_walk_should_stop_on_second_callback_after_real_root_yield(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    set_dir, built = _build_set(tmp_path, project_ids=(11,), active=(11,))
+    digest = _sha(built.to_bytes())
+    before = _rg1_snapshot(set_dir)
+    failure = _Rg1Stop("rg1r1 synthetic stop on first name callback after root yield")
+    events: list[tuple] = []
+    real_walk = reader.os.walk
+    real_hash = reader._hash_member
+    hash_calls: list[str] = []
+    state = {
+        "root_yielded": False,
+        "callbacks_after_root": 0,
+        "root_dirnames": (),
+        "root_filenames": (),
+    }
+
+    def observing_walk(*args, **kwargs):
+        try:
+            for dirpath, dirnames, filenames in real_walk(*args, **kwargs):
+                if not state["root_yielded"]:
+                    state["root_yielded"] = True
+                    state["root_dirnames"] = tuple(dirnames)
+                    state["root_filenames"] = tuple(filenames)
+                    events.append(("root_yield", dirpath))
+                yield dirpath, dirnames, filenames
+        finally:
+            events.append(("walker_close",))
+
+    def observing_hash(base, entry, *args, **kwargs):
+        hash_calls.append(entry.logical_name)
+        return real_hash(base, entry, *args, **kwargs)
+
+    def check() -> None:
+        if not state["root_yielded"]:
+            return
+        state["callbacks_after_root"] += 1
+        if state["callbacks_after_root"] == 2:
+            events.append(("trigger", state["callbacks_after_root"]))
+            raise failure
+
+    monkeypatch.setattr(reader.os, "walk", observing_walk)
+    monkeypatch.setattr(reader, "_hash_member", observing_hash)
+    with pytest.raises(_Rg1Stop) as error:
+        reader.open_package(set_dir, expected_manifest_sha256=digest, check=check)
+    assert error.value is failure
+    assert state["callbacks_after_root"] == 2
+    assert events.count(("trigger", 2)) == 1
+    root_yields = [event for event in events if event[0] == "root_yield"]
+    assert len(root_yields) == 1
+    assert Path(root_yields[0][1]).resolve() == set_dir.resolve()
+    assert state["root_dirnames"]
+    assert state["root_filenames"]
+    assert "manifest.json" in state["root_filenames"]
+    assert all((set_dir / name).is_dir() for name in state["root_dirnames"])
+    assert all((set_dir / name).is_file() for name in state["root_filenames"])
+    assert hash_calls == []
+    assert events[-1] == ("walker_close",)
+    assert _rg1_snapshot(set_dir) == before
+    _rg1_assert_removable(set_dir)
+
+
+@pytest.mark.parametrize("fault_type", [_Rg1Stop, OSError])
+@pytest.mark.unit
+def test_rg1r1_guarded_hash_should_stop_after_database_descriptor_before_first_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault_type
+) -> None:
+    import errno
+
+    set_dir, built = _build_set(tmp_path, project_ids=(11,), active=(11,))
+    digest = _sha(built.to_bytes())
+    before = _rg1_snapshot(set_dir)
+    failure = fault_type("rg1r1 synthetic stop after database descriptor acquisition")
+    real_open_member = reader._open_member
+    real_read = os.read
+    opened_names: list[str] = []
+    database_fds: list[int] = []
+    member_reads: list[tuple[int, int]] = []
+    triggers: list[str] = []
+
+    def observing_open_member(base: Path, logical_name: str) -> int:
+        descriptor = real_open_member(base, logical_name)
+        opened_names.append(logical_name)
+        if logical_name == "database/main.sqlite3":
+            database_fds.append(descriptor)
+        return descriptor
+
+    def observing_read(descriptor: int, size: int) -> bytes:
+        chunk = real_read(descriptor, size)
+        if descriptor in database_fds:
+            member_reads.append((len(chunk), size))
+        return chunk
+
+    def check() -> None:
+        if database_fds and not member_reads:
+            triggers.append("after-descriptor-before-first-read")
+            raise failure
+
+    monkeypatch.setattr(reader, "_open_member", observing_open_member)
+    monkeypatch.setattr(os, "read", observing_read)
+    with pytest.raises(fault_type) as error:
+        reader.open_package(set_dir, expected_manifest_sha256=digest, check=check)
+    assert error.value is failure
+    assert opened_names == ["database/main.sqlite3"]
+    assert len(database_fds) == 1
+    assert member_reads == []
+    assert triggers == ["after-descriptor-before-first-read"]
+    with pytest.raises(OSError) as closed:
+        os.fstat(database_fds[0])
+    assert closed.value.errno == errno.EBADF
+    assert _rg1_snapshot(set_dir) == before
+    _rg1_assert_removable(set_dir)
+
+
+def _rg1r1_phase_observers(
+    set_dir: Path, monkeypatch: pytest.MonkeyPatch, phase: str, failure: Exception
+) -> tuple[dict, object]:
+    from contextlib import contextmanager
+
+    from src.services import system_backup_storage as storage
+
+    real_lease = storage.set_read_lease
+    real_parse = reader.manifest_module.parse_manifest
+    real_verify = reader._verify_sealed_members
+    events: list[str] = []
+    triggers: list[str] = []
+    busy_codes: list[str] = []
+    state: dict[str, object] = {
+        "lease_active": False,
+        "lease_entries": 0,
+        "lease_exits": 0,
+        "parsed": False,
+        "verify_entered": False,
+        "verified": False,
+        "triggers": triggers,
+        "busy_codes": busy_codes,
+        "events": events,
+    }
+
+    @contextmanager
+    def observing_lease(root: Path, key: str):
+        state["lease_entries"] = int(state["lease_entries"]) + 1
+        with real_lease(root, key):
+            state["lease_active"] = True
+            events.append("lease-enter")
+            try:
+                yield
+            finally:
+                state["lease_active"] = False
+                state["lease_exits"] = int(state["lease_exits"]) + 1
+                events.append("lease-exit")
+
+    def observing_parse(blob, *, max_bytes=None):
+        value = real_parse(blob, max_bytes=max_bytes)
+        state["parsed"] = True
+        events.append("parse-done")
+        return value
+
+    def observing_verify(directory, manifest, *args, **kwargs):
+        state["verify_entered"] = True
+        events.append("verify-enter")
+        value = real_verify(directory, manifest, *args, **kwargs)
+        state["verified"] = True
+        events.append("verify-done")
+        return value
+
+    def check() -> None:
+        if phase == "after-parse":
+            matched = state["lease_active"] and state["parsed"] and not state["verify_entered"]
+        else:
+            matched = state["lease_active"] and state["verified"]
+        if not matched:
+            return
+        with (
+            pytest.raises(SystemBackupError) as busy,
+            storage.set_removal_lease(set_dir.parent, set_dir.name, timeout=0),
+        ):
+            pass
+        busy_codes.append(busy.value.code)
+        triggers.append(phase)
+        events.append(f"trigger:{phase}")
+        raise failure
+
+    monkeypatch.setattr(storage, "set_read_lease", observing_lease)
+    monkeypatch.setattr(reader.manifest_module, "parse_manifest", observing_parse)
+    monkeypatch.setattr(reader, "_verify_sealed_members", observing_verify)
+    return state, check
+
+
+@pytest.mark.parametrize("phase", ["after-parse", "after-member-verification"])
+@pytest.mark.unit
+def test_rg1r1_guarded_open_should_hold_busy_read_lease_at_exact_phase_trigger(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str
+) -> None:
+    set_dir, built = _build_set(tmp_path, project_ids=(11,), active=(11,))
+    digest = _sha(built.to_bytes())
+    before = _rg1_snapshot(set_dir)
+    failure = _Rg1Stop(f"rg1r1 synthetic stop at {phase}")
+    state, check = _rg1r1_phase_observers(set_dir, monkeypatch, phase, failure)
+    with pytest.raises(_Rg1Stop) as error:
+        reader.open_package(set_dir, expected_manifest_sha256=digest, check=check)
+    assert error.value is failure
+    assert state["triggers"] == [phase]
+    assert state["busy_codes"] == ["SYSTEM_BACKUP_BUSY"]
+    assert state["lease_entries"] == 1
+    assert state["lease_exits"] == 1
+    assert state["lease_active"] is False
+    assert state["parsed"] is True
+    if phase == "after-parse":
+        assert state["verify_entered"] is False
+        assert state["verified"] is False
+        assert state["events"] == ["lease-enter", "parse-done", "trigger:after-parse", "lease-exit"]
+    else:
+        assert state["verify_entered"] is True
+        assert state["verified"] is True
+        assert state["events"] == [
+            "lease-enter",
+            "parse-done",
+            "verify-enter",
+            "verify-done",
+            "trigger:after-member-verification",
+            "lease-exit",
+        ]
+    assert _rg1_snapshot(set_dir) == before
+    _rg1_assert_removable(set_dir)
+
+
+@pytest.mark.parametrize("mode", ["default", "noop"])
+@pytest.mark.parametrize(
+    "scenario",
+    ["tampered-only", "tampered-plus-undeclared", "tampered-plus-missing-later"],
+)
+@pytest.mark.unit
+def test_rg1r1_hash_failure_should_precede_undeclared_or_later_missing_member(
+    tmp_path: Path, mode: str, scenario: str
+) -> None:
+    set_dir, built = _build_set(tmp_path, project_ids=(11,), active=(11,))
+    digest = _sha(built.to_bytes())
+    assert built.entries[0].logical_name == built.database_entry
+    assert built.database_entry == "database/main.sqlite3"
+    later_entry = built.entries[1]
+    assert later_entry.logical_name != built.database_entry
+    later_path = set_dir / later_entry.logical_name
+    assert later_path.is_file()
+    database = set_dir / built.database_entry
+    data = bytearray(database.read_bytes())
+    data[-1] ^= 0xFF
+    database.write_bytes(bytes(data))
+    if scenario == "tampered-plus-undeclared":
+        (set_dir / "records" / "undeclared-rg1r1.json").write_bytes(b"{}")
+    elif scenario == "tampered-plus-missing-later":
+        later_path.unlink()
+    else:
+        assert scenario == "tampered-only"
+    after_mutation = _rg1_snapshot(set_dir)
+    if mode == "default":
+        with pytest.raises(SystemBackupError) as error:
+            reader.open_package(set_dir, expected_manifest_sha256=digest)
+    else:
+        with pytest.raises(SystemBackupError) as error:
+            reader.open_package(set_dir, expected_manifest_sha256=digest, check=lambda: None)
+    assert error.value.code == "SYSTEM_BACKUP_INTEGRITY_FAILED"
+    assert error.value.status == 422
+    assert error.value.status_code == 422
+    assert error.value.detail == "备份包缺失或校验失败"
+    assert _rg1_snapshot(set_dir) == after_mutation
+    _rg1_assert_removable(set_dir)
+
+
+@pytest.mark.unit
+def test_rg1r1_entry_callback_should_refuse_malformed_digest_before_existing_set_work(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    set_dir, _built = _build_set(tmp_path, project_ids=(11,), active=(11,))
+    before = _rg1_snapshot(set_dir)
+    sentinel = _Rg1Stop("rg1r1 synthetic malformed-digest refusal")
+    calls: list[str] = []
+    real_lstat = os.lstat
+    real_abspath = os.path.abspath
+    real_lease = reader.storage.set_read_lease
+
+    def observing_lstat(*args, **kwargs):
+        calls.append("lstat")
+        return real_lstat(*args, **kwargs)
+
+    def observing_abspath(*args, **kwargs):
+        calls.append("abspath")
+        return real_abspath(*args, **kwargs)
+
+    def observing_lease(*args, **kwargs):
+        calls.append("lease")
+        return real_lease(*args, **kwargs)
+
+    def check() -> None:
+        calls.append("check")
+        raise sentinel
+
+    monkeypatch.setattr(os, "lstat", observing_lstat)
+    monkeypatch.setattr(os.path, "abspath", observing_abspath)
+    monkeypatch.setattr(reader.storage, "set_read_lease", observing_lease)
+    with pytest.raises(_Rg1Stop) as error:
+        reader.open_package(set_dir, expected_manifest_sha256="invalid", check=check)
+    assert error.value is sentinel
+    assert type(error.value) is _Rg1Stop
+    assert calls == ["check"]
+    assert _rg1_snapshot(set_dir) == before
+    _rg1_assert_removable(set_dir)
+
+
+@pytest.mark.unit
+def test_rg1r1_default_hash_member_hook_should_receive_two_positional_args_and_delegate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    set_dir, built = _build_set(tmp_path, project_ids=(11,), active=(11,))
+    digest = _sha(built.to_bytes())
+    before = _rg1_snapshot(set_dir)
+    real_hash = reader._hash_member
+    calls: list[tuple] = []
+
+    def observing_hash(*args, **kwargs):
+        calls.append((args, kwargs))
+        return real_hash(*args, **kwargs)
+
+    monkeypatch.setattr(reader, "_hash_member", observing_hash)
+    with reader.open_package(set_dir, expected_manifest_sha256=digest) as package:
+        assert package.manifest.set_id == set_dir.name
+    expected_names = [entry.logical_name for entry in built.entries]
+    assert len(calls) == len(expected_names)
+    assert all(len(args) == 2 and kwargs == {} for args, kwargs in calls)
+    assert [args[1].logical_name for args, _ in calls] == expected_names
+    for args, _ in calls:
+        assert Path(args[0]).resolve() == set_dir.resolve()
+        assert isinstance(args[1], manifest_module.ManifestEntry)
+    assert _rg1_snapshot(set_dir) == before
+    _rg1_assert_removable(set_dir)
+
+
+@pytest.mark.unit
+def test_rg1r1_guarded_hash_wrapper_should_observe_closed_database_fd_after_eof(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import errno
+
+    set_dir, built = _build_set(tmp_path, project_ids=(11,), active=(11,))
+    digest = _sha(built.to_bytes())
+    before = _rg1_snapshot(set_dir)
+    failure = _Rg1Stop("rg1r1 synthetic stop after database hash EOF before return")
+    real_hash = reader._hash_member
+    real_open_member = reader._open_member
+    real_read = os.read
+    database_fds: list[int] = []
+    database_reads: list[tuple[int, int]] = []
+    observations: list[tuple] = []
+
+    def observing_open_member(base: Path, logical_name: str) -> int:
+        descriptor = real_open_member(base, logical_name)
+        if logical_name == built.database_entry:
+            database_fds.append(descriptor)
+        return descriptor
+
+    def observing_read(descriptor: int, size: int) -> bytes:
+        chunk = real_read(descriptor, size)
+        if descriptor in database_fds:
+            database_reads.append((len(chunk), size))
+        return chunk
+
+    def observing_hash(base, entry, *args, **kwargs):
+        value = real_hash(base, entry, *args, **kwargs)
+        if entry.logical_name == built.database_entry:
+            try:
+                os.fstat(database_fds[0])
+            except OSError as exc:
+                observations.append(("closed", exc.errno))
+            else:
+                observations.append(("open", None))
+            observations.append(("eof", database_reads[-1] if database_reads else None))
+            raise failure
+        return value
+
+    monkeypatch.setattr(reader, "_open_member", observing_open_member)
+    monkeypatch.setattr(os, "read", observing_read)
+    monkeypatch.setattr(reader, "_hash_member", observing_hash)
+    with pytest.raises(_Rg1Stop) as error:
+        reader.open_package(set_dir, expected_manifest_sha256=digest, check=lambda: None)
+    assert error.value is failure
+    assert database_fds
+    assert database_reads and database_reads[-1][0] == 0
+    assert observations == [("closed", errno.EBADF), ("eof", (0, reader._STREAM_CHUNK))]
+    assert _rg1_snapshot(set_dir) == before
+    _rg1_assert_removable(set_dir)

@@ -13,17 +13,16 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Response
 from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from src.dependencies import get_current_user, verify_project_owner
+from src.dependencies import _REFRESHED_TOKEN_HEADER, get_current_user, verify_project_owner
 from src.models.organization_preset import OrganizationPreset
 from src.models.project import Project
 from src.schemas.project import ProjectProfileMetadata, ProjectResponse
 from src.services import logo_storage_service as storage
-from src.services.auth_service import create_access_token
 from src.services.design_revision_service import assert_design_identity, read_design_revision
 
 logger = logging.getLogger("src.project_profile")
@@ -152,11 +151,12 @@ def update_project_profile(
         if new_logo or clear_logo:
             project.company_logo_path = new_logo
         session.flush()
-        user = get_current_user(token=token, session=session)
+        refreshed_channel = Response()
+        get_current_user(token=token, session=session, response=refreshed_channel)
         result = ProfileWriteResult(
             body=ProjectResponse.model_validate(project).model_dump_json().encode("utf-8"),
             revision=read_design_revision(session, project_id),
-            refreshed_token=create_access_token(user.id, user.username, user.auth_version),
+            refreshed_token=refreshed_channel.headers[_REFRESHED_TOKEN_HEADER],
         )
         commit_attempted = True
         session.commit()

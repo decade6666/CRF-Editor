@@ -41,6 +41,22 @@ SRC_ROOT = Path(__file__).resolve().parents[1] / "src"
 #   owner_separate     – private backup-store sink owned by slice A (self-owned)
 #   retained_set_removal – private sealed-set unlink under its matching removal lease;
 #                          classification does not certify retention/authorization policy.
+#
+# C8 recovery static categories (static ownership completeness ONLY; not permission,
+# security, readiness, or cleanup guarantees):
+#   recovery_lock_inode – persistent exclusive lock inode beside DB; lifecycle must
+#                         retain the lock for the process lifetime.
+#   recovery_control_anchor – own exclusive marker temp/atomic replace/cleanup; not a
+#                          managed live payload; exact configured marker placement and
+#                          transaction ordering remain unproven.
+#   recovery_sidecar – caller-path manifest/sidecar/receipt atomic writes; caller
+#                      containment/role remains an obligation, not certified here.
+#   recovery_pair_removal – fixed protection/stage/old names recorded in recovery_pair_removal; static ownership only, not a capture or cleanup guarantee.
+#   recovery_switch_open – OPEN label only for the durable rename that can move between
+#                          artifacts and LIVE managed namespaces; live switch/startup
+#                          coordinator/capture exclusion/true drain are NOT proven.
+#                          Enablement blocker for A2c/B/C-D integration; NEVER a
+#                          certification of publication or protected removal.
 CLASSIFICATION: dict[tuple[str, str, str], str] = {
     ("config.py", "save_config", "open(write)"): "temp",
     ("config.py", "update_config", "os.replace"): "temp",
@@ -101,6 +117,44 @@ CLASSIFICATION: dict[tuple[str, str, str], str] = {
     ("services/system_backup_storage.py", "_safe_unlink", "os.unlink"): "owner_separate",
     ("services/system_backup_storage.py", "remove_known_tree", "os.rmdir"): "owner_separate",
     ("services/system_backup_storage.py", "remove_known_tree", "os.unlink"): "owner_separate",
+    # C8 recovery static inventory: ownership accounting only, not runtime/readiness or
+    # capture/retention exclusion proof; OPEN boundaries noted beside each group.
+    ("services/system_recovery_bootstrap.py", "acquire_process_lock", "os.open(create/write)"): "recovery_lock_inode",
+    # Own exclusive marker temp in trusted parent, same-directory replace and own cleanup;
+    # configured marker placement/path equivalence with switched paths is not established here.
+    ("services/system_recovery_generation.py", "_write_marker", "os.open(create/write)"): "recovery_control_anchor",
+    ("services/system_recovery_generation.py", "_write_marker", "os.replace"): "recovery_control_anchor",
+    ("services/system_recovery_generation.py", "_write_marker", "os.unlink"): "recovery_control_anchor",
+    # Exclusive new protection directory; not permission to delete committed protection.
+    ("services/system_recovery_protection.py", "_create_dir_exclusive", "os.mkdir"): "uncommitted_create",
+    # Only per-call created list, path-based failure cleanup; no guarantee cleanup completes.
+    ("services/system_recovery_protection.py", "_cleanup_created", ".unlink"): "uncommitted_create",
+    ("services/system_recovery_protection.py", "_cleanup_created", "shutil.rmtree"): "uncommitted_create",
+    # Fresh private recovery scratch; retention/admin traversal exclusion remains OPEN.
+    ("services/system_recovery_protection.py", "capture_protection", "tempfile.mkdtemp"): "temp",
+    ("services/system_recovery_protection.py", "capture_protection", "shutil.rmtree"): "temp",
+    # New exclusive stage siblings; abandoned-stage lifecycle/retention recognition is OPEN.
+    ("services/system_recovery_service.py", "stage_target", "os.mkdir"): "uncommitted_stage",
+    # Caller destination exclusive create/own unlink; caller/sibling stage/protection
+    # capture-retention-enumeration exclusion is unproven (preview scratch stays private).
+    ("services/system_recovery_storage.py", "copy_file_verified", "os.open(create/write)"): "uncommitted_create",
+    ("services/system_recovery_storage.py", "copy_file_verified", "os.unlink"): "uncommitted_create",
+    # HARD OPEN: rename can move LIVE managed namespaces; capture exclusion/startup
+    # coordinator/true drain NOT proven. Enablement blocker, never publication/removal.
+    ("services/system_recovery_storage.py", "rename_durable", "os.rename"): "recovery_switch_open",
+    # Caller-path manifest/sidecar/receipt sidecars (service receipt write lives in
+    # _mark_receipt_authoritative); caller containment/role remains an unproven obligation.
+    ("services/system_recovery_storage.py", "write_immutable_file", "os.open(create/write)"): "recovery_sidecar",
+    ("services/system_recovery_storage.py", "write_immutable_file", "os.unlink"): "recovery_sidecar",
+    ("services/system_recovery_storage.py", "write_atomic_file", "os.open(create/write)"): "recovery_sidecar",
+    ("services/system_recovery_storage.py", "write_atomic_file", "os.replace"): "recovery_sidecar",
+    ("services/system_recovery_storage.py", "write_atomic_file", "os.unlink"): "recovery_sidecar",
+    # Fixed protection/stage/old names of a pair recorded in recovery_pair_removal; does not use removal_slot; static ownership only, not a capture or cleanup guarantee.
+    ("services/system_recovery_retention.py", "_remove_row", "os.unlink"): "recovery_pair_removal",
+    ("services/system_recovery_retention.py", "_remove_row", "shutil.rmtree"): "recovery_pair_removal",
+    # Fresh private recovery scratch; arbitrary-root exclusion/cleanup completion unproven.
+    ("services/system_recovery_verify.py", "preview_recovery_source", "tempfile.mkdtemp"): "temp",
+    ("services/system_recovery_verify.py", "preview_recovery_source", "shutil.rmtree"): "temp",
     ("services/toc_pagination.py", "compute_heading_pages", "tempfile.TemporaryDirectory"): "temp",
     ("services/upload_streaming.py", "_remove_partial", ".unlink"): "temp",
     ("services/upload_streaming.py", "stream_upload_to_file", "os.open(create/write)"): "temp",

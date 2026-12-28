@@ -60,7 +60,7 @@ def _snapshot_ids(db: QuickDb) -> set[str]:
 
 
 def test_should_compute_the_diff_while_another_connection_can_take_the_writer(
-    quick_db: QuickDb, monkeypatch: pytest.MonkeyPatch
+    raw_client: Any, quick_db: QuickDb, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     [target] = insert_rows(quick_db, [(current_encoded(quick_db), NOW)])
     rename_form(quick_db, "改后表单")
@@ -82,7 +82,7 @@ def test_should_compute_the_diff_while_another_connection_can_take_the_writer(
     assert _reviews(quick_db) == [(result["review"]["id"], target)]
 
 
-def test_should_refuse_write_free_when_the_review_writer_is_busy(quick_db: QuickDb) -> None:
+def test_should_refuse_write_free_when_the_review_writer_is_busy(raw_client: Any, quick_db: QuickDb) -> None:
     [target] = insert_rows(quick_db, [(current_encoded(quick_db), NOW)])
     before = bookkeeping(quick_db), rows(quick_db)
     holder = hold_writer(quick_db.path)
@@ -98,7 +98,7 @@ def test_should_refuse_write_free_when_the_review_writer_is_busy(quick_db: Quick
     assert _preview(quick_db, target)["review"]["id"]
 
 
-def test_should_keep_a_reviewed_target_through_an_s2_cleanup_unit(quick_db: QuickDb) -> None:
+def test_should_keep_a_reviewed_target_through_an_s2_cleanup_unit(raw_client: Any, quick_db: QuickDb) -> None:
     encoded = current_encoded(quick_db)
     reviewed, unreviewed, latest = insert_rows(
         quick_db,

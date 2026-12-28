@@ -1,12 +1,17 @@
 """数据库 Session 管理"""
 
+import errno
 import logging
+import os
 import re
-from typing import Optional
+import stat
+import threading
+import time
+from dataclasses import dataclass
 
 from sqlalchemy import create_engine, event, text, inspect
 
-from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.engine import URL, Connection, Engine
 
 from sqlalchemy.orm import Session
 
@@ -40,7 +45,7 @@ _FORM_FIELD_REQUIRED_SOURCE_COLUMNS = frozenset(
 )
 
 
-from src.config import get_config
+from src.config import AppConfig, get_config
 
 from src.models import Base
 from src.services.admin_bootstrap_service import heal_reserved_admin_account
@@ -51,31 +56,341 @@ logger = logging.getLogger("src.database")
 
 
 _engine = None
+_engine_lock = threading.RLock()
+_engine_stats_lock = threading.Lock()
+_engine_stats: dict[str, int] | None = None
+_CHECKOUT_OWNED_INFO_KEY = "_crf_c8_checked_out"
+
+
+class EngineQuiescenceError(RuntimeError):
+    """The business database cannot be proven quiescent for maintenance."""
+
+    def __init__(self, reason: str, *, checked_out: int = 0, open_handles: int = 0) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.checked_out = checked_out
+        self.open_handles = open_handles
+
+
+@dataclass(frozen=True)
+class EngineQuiescenceProof:
+    checked_out_connections: int
+    open_db_handles: int
+    disposed_engine: bool
+
+
+_RECOVERY_MARKER_INFIX = ".crf-recovery-"
+_BRANCH_R_MESSAGE = (
+    "检测到系统恢复文件。整组文件指主文件、-wal、-shm、-journal，存在的都算。"
+    "只把截断路径的整组文件移到其他目录保存；不要移动、替换或新建配置路径的文件，"
+    "也不要改动任何 .crf-recovery- 文件。然后启动，让自动恢复先完成。如果需要的是移走的那组数据，"
+    "请等应用正常启动后再停止服务，先移走配置路径的整组文件，再把那组数据整组放到配置路径并对应改名。"
+    "如果启动后应用里没有数据，移走的那组很可能才是当前数据：不要录入，立即停止服务并按上一句处理。"
+    "如果仍处于受限模式，不要再改动文件，请联系支持。"
+)
+_BRANCH_N_MESSAGE = (
+    "A. 截断文件是当前数据（配置路径不存在或为 0 字节时通常如此）：先把配置路径的整组文件"
+    "（主文件、-wal、-shm、-journal，存在的都算）移到其他目录，再把截断文件整组移到配置路径并对应改名。\n"
+    "B. 配置路径的文件是当前数据：把截断文件整组移到其他目录。若截断文件属于其他程序、不能移动，"
+    "则把配置路径的整组文件在同一目录内改为不含 ? 的名称，并修改 database.path / CRF_DATABASE_PATH。"
+    "如果 ? 在上级目录的名称里，不要自行移动，请联系支持。"
+)
+
+
+def _stat_result(path: str) -> tuple[os.stat_result | None, str | None]:
+    """Return (stat, error text); an absent path (ENOENT/ENOTDIR) is (None, None)."""
+    try:
+        return os.stat(path), None
+    except OSError as exc:
+        if exc.errno in (errno.ENOENT, errno.ENOTDIR):
+            return None, None
+        return None, exc.strerror or type(exc).__name__
+
+
+def _is_dangling_symlink(path: str) -> bool:
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return False
+    if not stat.S_ISLNK(info.st_mode):
+        return False
+    try:
+        os.stat(path)
+    except OSError as exc:
+        return exc.errno in (errno.ENOENT, errno.ENOTDIR)
+    return False
+
+
+def _refusal_reason(truncated: str, real: str) -> str | None:
+    """Decide whether old truncated-path data could be hidden; never opens any file."""
+    if _is_dangling_symlink(truncated):
+        return f"截断路径 {truncated} 是指向不存在目标的符号链接"
+    for suffix in ("", "-wal", "-journal"):
+        candidate = real + suffix
+        info, error = _stat_result(candidate)
+        if error is not None:
+            return f"无法检查 {candidate}：{error}"
+        if info is not None and stat.S_ISREG(info.st_mode) and info.st_size > 0:
+            return f"{candidate} 是 {info.st_size} 字节的普通文件"
+    return None
+
+
+def _describe_file(path: str) -> str | None:
+    try:
+        link_info = os.lstat(path)
+    except OSError as exc:
+        if exc.errno in (errno.ENOENT, errno.ENOTDIR):
+            return None
+        return f"无法检查（{exc.strerror or type(exc).__name__}）"
+    if stat.S_ISLNK(link_info.st_mode):
+        try:
+            info = os.stat(path)
+        except OSError as exc:
+            return f"无法检查（符号链接目标不可访问：{exc.strerror or type(exc).__name__}）"
+    else:
+        info = link_info
+    if not stat.S_ISREG(info.st_mode):
+        return None
+    moment = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(info.st_mtime))
+    return f"{info.st_size} 字节，修改时间 {moment}"
+
+
+def _collect_file_lines(exact: str, real: str) -> list[str]:
+    lines: list[str] = []
+    seen: set[str] = set()
+    for label, base in (("配置路径", exact), ("截断路径", real)):
+        for suffix in ("", "-wal", "-shm", "-journal"):
+            path = base + suffix
+            if path in seen:
+                continue
+            description = _describe_file(path)
+            if description is None:
+                continue
+            seen.add(path)
+            lines.append(f"{label}：{path}（{description}）")
+    return lines
+
+
+def _has_recovery_files(exact: str) -> bool:
+    directory = os.path.dirname(exact) or "."
+    prefix = os.path.basename(exact) + _RECOVERY_MARKER_INFIX
+    try:
+        names = os.listdir(directory)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return True
+    return any(name.startswith(prefix) for name in names)
+
+
+def _branch_message(exact: str) -> str:
+    if _has_recovery_files(exact):
+        return _BRANCH_R_MESSAGE
+    return _BRANCH_N_MESSAGE
+
+
+def _build_refusal_message(path: str, truncated: str, real: str, reason: str) -> str:
+    lines = [
+        "本次启动已停止，未创建或移动任何文件。",
+        "原因：数据库路径包含 '?'，旧版本会把路径拼进连接地址并在 '?' 处截断，"
+        f"实际打开的是截断路径，可能隐藏或误用现有数据（{reason}）。",
+        f"截断路径={truncated}，配置路径={path}。",
+    ]
+    if os.path.islink(truncated):
+        link_line = f"截断路径 {truncated} 是符号链接，实际路径={real}。"
+        if _is_dangling_symlink(truncated):
+            link_line += "请先确认目标所在的磁盘是否已挂载；确认不再需要后，把这个符号链接移到其他目录。"
+        else:
+            link_line += "移动时请移动实际路径的文件，然后把这个符号链接移到其他目录；不要把链接本身放到配置路径。"
+        lines.append(link_line)
+    file_lines = _collect_file_lines(path, real)
+    lines.append("现有文件：" if file_lines else "现有文件：无。")
+    lines.extend(file_lines)
+    lines.append("注意：仅凭修改时间不能判断哪一组是当前数据，因为最近的提交可能只保存在 -wal 文件里。")
+    lines.append("请先停止服务（systemd 会每隔几秒自动重启它），然后备份上面列出的所有文件。")
+    lines.append(_branch_message(path))
+    return "\n".join(lines)
+
+
+def ensure_safe_database_path(config: AppConfig | None = None) -> None:
+    """Refuse a ``?`` database path when old truncated-path data could be hidden.
+
+    Older versions built ``sqlite:///{path}``, so a configured path containing ``?`` opened
+    the part before the first ``?``. The exact path now opens exactly; if the truncated
+    path (or its ``-wal``/``-journal``) holds a non-empty regular file, a stat check fails
+    for any reason other than "not found", or the truncated path is a dangling symlink,
+    starting is refused. Nothing is opened, read, created, or moved here.
+    """
+    active = config if config is not None else get_config()
+    path = active.db_path
+    if "?" not in path:
+        return
+    truncated = path.split("?", 1)[0]
+    real = os.path.realpath(truncated)
+    reason = _refusal_reason(truncated, real)
+    if reason is None:
+        return
+    message = _build_refusal_message(path, truncated, real, reason)
+    logger.error("%s", message)
+    raise RuntimeError(message)
 
 
 def get_engine():
 
-    global _engine
+    global _engine, _engine_stats
 
+    from src.services.system_maintenance import EngineFencedError, ensure_engine_allowed
+
+    ensure_engine_allowed()
     if _engine is None:
-        config = get_config()
+        with _engine_lock:
+            ensure_engine_allowed()
+            if _engine is None:
+                config = get_config()
+                engine = create_engine(
+                    URL.create("sqlite", database=config.db_path), connect_args={"check_same_thread": False}
+                )
+                stats = {"checked_out": 0}
 
-        _engine = create_engine(f"sqlite:///{config.db_path}", connect_args={"check_same_thread": False})
+                def _assert_engine_allowed() -> None:
+                    if _engine is not engine:
+                        raise EngineFencedError("engine generation is no longer current")
+                    ensure_engine_allowed()
 
-        # SQLite 默认不启用外键约束，必须每次连接时手动开启；同时启用 WAL 模式提升并发性能
+                @event.listens_for(engine, "do_connect")
+                def _gate_do_connect(dialect, conn_rec, cargs, cparams):
+                    _assert_engine_allowed()
 
-        @event.listens_for(_engine, "connect")
-        def _configure_sqlite(dbapi_conn, connection_record):
+                @event.listens_for(engine, "connect")
+                def _configure_sqlite(dbapi_conn, connection_record):
+                    _assert_engine_allowed()
 
-            dbapi_conn.execute("PRAGMA foreign_keys = ON")
+                    dbapi_conn.execute("PRAGMA foreign_keys = ON")
 
-            dbapi_conn.execute("PRAGMA journal_mode=WAL")
+                    dbapi_conn.execute("PRAGMA journal_mode=WAL")
 
-            dbapi_conn.execute("PRAGMA busy_timeout=5000")
+                    dbapi_conn.execute("PRAGMA busy_timeout=5000")
 
-            dbapi_conn.execute("PRAGMA synchronous=NORMAL")
+                    dbapi_conn.execute("PRAGMA synchronous=NORMAL")
+
+                @event.listens_for(engine, "checkout")
+                def _on_checkout(dbapi_conn, connection_record, connection_proxy):
+                    _assert_engine_allowed()
+                    with _engine_stats_lock:
+                        record_info = connection_record.record_info
+                        if record_info is not None and not record_info.get(_CHECKOUT_OWNED_INFO_KEY):
+                            record_info[_CHECKOUT_OWNED_INFO_KEY] = True
+                            stats["checked_out"] += 1
+
+                @event.listens_for(engine, "checkin")
+                def _on_checkin(dbapi_conn, connection_record):
+                    with _engine_stats_lock:
+                        record_info = connection_record.record_info
+                        if record_info is not None and record_info.pop(_CHECKOUT_OWNED_INFO_KEY, False):
+                            if stats["checked_out"] > 0:
+                                stats["checked_out"] -= 1
+
+                _engine_stats = stats
+                _engine = engine
 
     return _engine
+
+
+def engine_checked_out_count() -> int:
+    global _engine_stats
+    with _engine_stats_lock:
+        stats = _engine_stats
+        return int(stats["checked_out"]) if stats is not None else 0
+
+
+def _count_open_database_family_handles(db_path: str) -> int:
+    target = os.path.realpath(os.path.abspath(db_path))
+    family = {target, target + "-wal", target + "-shm", target + "-journal"}
+    try:
+        entries = os.listdir("/proc/self/fd")
+    except OSError as exc:
+        raise EngineQuiescenceError("fd_scan_unavailable") from exc
+    count = 0
+    for entry in entries:
+        try:
+            link = os.readlink(f"/proc/self/fd/{entry}")
+        except OSError as exc:
+            if exc.errno == errno.ENOENT:
+                continue
+            raise EngineQuiescenceError("fd_scan_unavailable") from exc
+        if not link.startswith("/"):
+            continue
+        cleaned = link[:-10] if link.endswith(" (deleted)") else link
+        if cleaned in family:
+            count += 1
+            continue
+        try:
+            resolved = os.path.realpath(cleaned)
+        except OSError:
+            resolved = cleaned
+        if resolved in family:
+            count += 1
+    return count
+
+
+def quiesce_engine_for_maintenance(*, db_path: str | None = None) -> EngineQuiescenceProof:
+    """Require a fenced, zero-checkout engine with no open raw main-file handles."""
+    global _engine, _engine_stats
+    from src.services.system_maintenance import active_controller
+
+    controller = active_controller()
+    if controller is None or controller.engine_gate_allowed():
+        raise EngineQuiescenceError("fence_not_closed")
+    with _engine_lock:
+        stats = _engine_stats
+        checked_out = int(stats["checked_out"]) if stats is not None else 0
+        if checked_out != 0:
+            raise EngineQuiescenceError("checked_out_connections", checked_out=checked_out)
+        engine = _engine
+        target = db_path or controller.database_path()
+        if engine is not None:
+            engine_db = getattr(getattr(engine, "url", None), "database", None)
+            if target is None and engine_db:
+                target = str(engine_db)
+        target = str(target) if target else None
+        if target is None:
+            raise EngineQuiescenceError("db_path_unknown")
+        if engine is not None:
+            try:
+                engine.dispose()
+            except Exception as exc:  # noqa: BLE001
+                raise EngineQuiescenceError("dispose_failed") from exc
+            _engine = None
+            _engine_stats = None
+            disposed = True
+        else:
+            disposed = False
+        if target != ":memory:" and not target.startswith("file::memory:"):
+            open_handles = _count_open_database_family_handles(target)
+            if open_handles > 0:
+                raise EngineQuiescenceError("unexplained_db_handles", open_handles=open_handles)
+        else:
+            open_handles = 0
+        return EngineQuiescenceProof(
+            checked_out_connections=0,
+            open_db_handles=open_handles,
+            disposed_engine=disposed,
+        )
+
+
+def reopen_engine_after_abort() -> None:
+    """Allow lazy engine creation again after a proven pre-fence drain."""
+    global _engine, _engine_stats
+    with _engine_lock:
+        if _engine is not None:
+            raise EngineQuiescenceError("engine_not_quiesced")
+        with _engine_stats_lock:
+            stats = _engine_stats
+            checked_out = int(stats["checked_out"]) if stats is not None else 0
+        if checked_out != 0:
+            raise EngineQuiescenceError("checked_out_connections", checked_out=checked_out)
+        _engine = None
+        _engine_stats = None
 
 
 def _migrate_add_code_columns(engine):

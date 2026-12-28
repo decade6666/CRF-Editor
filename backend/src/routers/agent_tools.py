@@ -51,6 +51,7 @@ from src.services.agent_shared_change_service import (
     apply_shared_definition_change,
     preview_shared_definition_change,
 )
+from src.services.await_drain import await_with_drain
 
 router = APIRouter(tags=["agent-tools"])
 
@@ -121,7 +122,7 @@ async def call_agent_tool(tool_name: str, request: Request, engine: Engine = Dep
         # BEGIN IMMEDIATE 锁等待与指纹计算）经 Starlette 线程池执行，
         # 不阻塞事件循环——并发浏览器请求与 loop 调度的锁释放依赖 loop 时间
         body = await parse_bounded_json_body(request)
-        result = await run_in_threadpool(_execute_tool, tool_name, spec, request, body, engine)
+        result = await await_with_drain(run_in_threadpool(_execute_tool, tool_name, spec, request, body, engine))
         return JSONResponse(content=result, headers={"Cache-Control": "no-store"})
     except AgentToolError as exc:
         return agent_error_response(exc, CODE_INTERNAL)
@@ -275,7 +276,7 @@ async def get_agent_operation_result(request_id: str, request: Request, engine: 
         # 预鉴权 IP 限流先于任何请求体读取（与派发一致）
         limit_agent_ip(request)
         body = await parse_bounded_json_body(request)
-        envelope = await run_in_threadpool(_load_operation_result, request_id, body, request, engine)
+        envelope = await await_with_drain(run_in_threadpool(_load_operation_result, request_id, body, request, engine))
         if envelope is None:
             # 结果未知 ≠ 失败证明
             return JSONResponse(

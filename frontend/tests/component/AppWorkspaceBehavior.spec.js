@@ -381,7 +381,7 @@ describe('App 项目管理', () => {
 
     expect(api.clearAllCache).toHaveBeenCalledTimes(1);
     expect(projectLoads()).toBe(loadsBefore + 1);
-    expect(ElMessage.success).toHaveBeenCalledWith('数据已刷新');
+    expect(ElMessage.success).toHaveBeenCalledWith('项目列表已更新');
   });
 
   it('再次点击当前项目不重置工作区页签', async () => {

@@ -12,6 +12,7 @@ from helpers import auth_headers, login_as, seed_user
 from src.config import AppConfig, AuthConfig
 from src.models.user import User
 from src.rate_limit import limiter
+from src.services import system_recovery_auth as recovery_auth
 from src.services.auth_service import create_access_token, verify_password
 
 _TEST_CONFIG = AppConfig(auth=AuthConfig(secret_key="test-secret-key-for-testing"))
@@ -122,7 +123,7 @@ def test_no_token_returns_401(client: TestClient):
     assert response.status_code == 401
 
 
-def test_create_access_token_uses_configured_expire_minutes() -> None:
+def test_create_access_token_uses_configured_expire_minutes(raw_client: TestClient) -> None:
     configured_auth = AuthConfig(
         secret_key="test-secret-key-for-testing",
         access_token_expire_minutes=60,
@@ -146,6 +147,9 @@ def test_create_access_token_uses_configured_expire_minutes() -> None:
     assert payload["username"] == "carol"
     assert payload["ver"] == 3
     assert expected_min <= payload["exp"] <= expected_max
+    context = recovery_auth.current_recovery_auth_context()
+    assert context.mode == recovery_auth.MODE_GENERATION
+    assert payload[recovery_auth.RECOVERY_GENERATION_CLAIM] == context.snapshot.generation
 
 
 def test_authenticated_request_returns_refreshed_token_header(client: TestClient):

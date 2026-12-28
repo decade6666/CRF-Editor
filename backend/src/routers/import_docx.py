@@ -27,6 +27,8 @@ from src.models.user import User
 
 from src.services.docx_import_service import TEMP_ID_PATTERN, DocxImportService
 
+from src.services.await_drain import await_with_drain
+
 from src.services.upload_streaming import stream_upload_to_file
 
 from src.services.field_type_policy import allows_multiselect
@@ -232,7 +234,9 @@ async def preview_docx_import(
     try:
         try:
             allow_multi = allows_multiselect(getattr(project, "db_type", None))
-            full_forms = await run_in_threadpool(DocxImportService.parse_full, file_path, allow_multiselect=allow_multi)
+            full_forms = await await_with_drain(
+                run_in_threadpool(DocxImportService.parse_full, file_path, allow_multiselect=allow_multi)
+            )
 
         except Exception:
             DocxImportService.discard_upload(temp_id)
@@ -251,8 +255,10 @@ async def preview_docx_import(
 
         # 启动截图任务（异步，不阻塞响应）
 
-        await run_in_threadpool(
-            DocxScreenshotService.start, temp_id=temp_id, docx_path=file_path, forms_data=filtered_forms_data
+        await await_with_drain(
+            run_in_threadpool(
+                DocxScreenshotService.start, temp_id=temp_id, docx_path=file_path, forms_data=filtered_forms_data
+            )
         )
 
         response = DocxPreviewResponse(
@@ -381,8 +387,8 @@ async def start_docx_screenshot(
         if form_names:
             try:
                 allow_multi = allows_multiselect(getattr(project, "db_type", None))
-                full_forms = await run_in_threadpool(
-                    DocxImportService.parse_full, file_path, allow_multiselect=allow_multi
+                full_forms = await await_with_drain(
+                    run_in_threadpool(DocxImportService.parse_full, file_path, allow_multiselect=allow_multi)
                 )
 
                 forms_data = []
@@ -400,7 +406,7 @@ async def start_docx_screenshot(
 
                 forms_data = [{"name": name, "fields": []} for name in form_names]
 
-    task = await run_in_threadpool(DocxScreenshotService.start, temp_id, file_path, forms_data)
+    task = await await_with_drain(run_in_threadpool(DocxScreenshotService.start, temp_id, file_path, forms_data))
 
     return ScreenshotStartResponse(status=task.status)
 
@@ -506,7 +512,7 @@ async def cleanup_screenshots(days: int = 7, current_user: User = Depends(requir
 
     """
 
-    result = await run_in_threadpool(DocxScreenshotService.cleanup_old_caches, days)
+    result = await await_with_drain(run_in_threadpool(DocxScreenshotService.cleanup_old_caches, days))
 
     return CleanupResponse(
         deleted_count=result["deleted_count"],

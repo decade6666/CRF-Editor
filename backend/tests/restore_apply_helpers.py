@@ -169,7 +169,7 @@ def seed(engine: Engine) -> None:
 
 
 @pytest.fixture
-def restore_db(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> Engine:
+def restore_db(engine: Engine, raw_client: Any, monkeypatch: pytest.MonkeyPatch) -> Engine:
     """A real init_db() schema (migration-only uniques, child indexes, every guard) with the seed graph."""
     monkeypatch.setattr(database, "get_engine", lambda: engine)
     database.init_db()

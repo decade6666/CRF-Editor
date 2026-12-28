@@ -137,6 +137,22 @@ class _Gate:
 
 _GATE = _Gate()
 
+_PREVIEW_ACTIVE = threading.Event()
+
+
+@contextmanager
+def recovery_preview_slot() -> Iterator[None]:
+    """Mark the single running restore preview; new full backups and restores are refused meanwhile."""
+    _PREVIEW_ACTIVE.set()
+    try:
+        yield
+    finally:
+        _PREVIEW_ACTIVE.clear()
+
+
+def recovery_preview_active() -> bool:
+    return _PREVIEW_ACTIVE.is_set()
+
 
 def capture_protection(
     *, timeout: float | None = DEFAULT_CAPTURE_TIMEOUT, stop: Callable[[], bool] | None = None

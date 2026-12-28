@@ -811,7 +811,10 @@ def test_worker_transition_failure_logged_and_swallowed(tmp_path: Path) -> None:
 
 
 @pytest.mark.integration
-def test_worker_tick_retries_after_failed_due_and_submits_retry(tmp_path: Path) -> None:
+def test_worker_tick_retries_after_failed_due_and_submits_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(control, "_now", lambda: "2026-12-20T17:00:00Z")
     from datetime import datetime, timedelta, timezone
 
     config = _config(tmp_path)

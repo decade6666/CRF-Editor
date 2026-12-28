@@ -577,7 +577,7 @@ def _wal_rows(db: QuickDb) -> tuple[list[Any], list[Any]]:
         )
 
 
-def test_should_refuse_write_free_when_another_connection_holds_the_writer(quick_db: QuickDb) -> None:
+def test_should_refuse_write_free_when_another_connection_holds_the_writer(raw_client: Any, quick_db: QuickDb) -> None:
     with Session(quick_db.engine) as session:
         credential = AgentCredential(
             project_id=PROJECT,

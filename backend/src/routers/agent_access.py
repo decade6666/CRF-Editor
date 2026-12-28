@@ -47,8 +47,9 @@ from src.services.agent_access_service import (
     list_credentials,
     revoke_credential,
 )
-from src.services.auth_service import create_access_token, decode_token
-from src.dependencies import _REFRESHED_TOKEN_HEADER
+from src.services import system_recovery_auth as recovery_auth
+from src.services.auth_service import decode_token, refresh_access_token
+from src.dependencies import _REFRESHED_TOKEN_HEADER, _auth_unavailable
 
 
 class NoStoreOwnerRoute(APIRoute):
@@ -98,6 +99,8 @@ def _principal(request: Request):
         return None
     try:
         return decode_token(auth[7:].strip())
+    except recovery_auth.RecoveryAuthError:
+        raise _auth_unavailable()
     except Exception:
         return None
 
@@ -106,8 +109,19 @@ def _unauthorized_response():
     return agent_error_response(HTTPException(401, "未授权", headers={"WWW-Authenticate": "Bearer"}), CODE_INTERNAL)
 
 
+def _local_refresh(owner: User, principal) -> str:
+    try:
+        return refresh_access_token(owner.id, owner.username, owner.auth_version, context=principal.recovery_context)
+    except recovery_auth.RecoveryAuthError:
+        raise _auth_unavailable()
+
+
 def _revalidated_owner(session: Session, principal):
     """锁内重新校验当前身份：auth_version/用户名与令牌 principal 一致。"""
+    try:
+        recovery_auth.require_recovery_auth_context(principal.recovery_context)
+    except recovery_auth.RecoveryAuthError:
+        raise _auth_unavailable()
     fresh = session.get(User, principal.user_id)
     if fresh is None or fresh.username != principal.username or fresh.auth_version != principal.auth_version:
         raise HTTPException(401, "未授权")
@@ -138,7 +152,7 @@ def _owner_write_transaction(engine: Engine, principal, project_id: int, body: C
             owner = _revalidated_owner(session, principal)
             project = _owned_active_project(session, project_id, owner)
             result = body(session, owner, project)
-            refreshed = create_access_token(owner.id, owner.username, owner.auth_version)
+            refreshed = _local_refresh(owner, principal)
             session.commit()
         except HTTPException:
             session.rollback()
@@ -181,7 +195,7 @@ def list_project_credentials(
                 )
                 for c in list_credentials(session, project)
             ]
-            refreshed = create_access_token(owner.id, owner.username, owner.auth_version)
+            refreshed = _local_refresh(owner, principal)
         return JSONResponse(content=[c.model_dump() for c in credentials], headers=_no_store_headers(refreshed))
     except AgentToolError as exc:
         return agent_error_response(exc, CODE_INTERNAL)
@@ -288,7 +302,7 @@ def list_project_changes(
                 offset=offset,
                 has_more=offset + len(operations) < (total or 0),
             )
-        refreshed = create_access_token(owner.id, owner.username, owner.auth_version)
+        refreshed = _local_refresh(owner, principal)
         return JSONResponse(content=changes.model_dump(), headers=_no_store_headers(refreshed))
     except AgentToolError as exc:
         return agent_error_response(exc, CODE_INTERNAL)
@@ -331,7 +345,7 @@ def get_project_change_detail(
                 "expires_at": _iso(operation.expires_at),
                 "created_at": _iso(operation.created_at),
             }
-        refreshed = create_access_token(owner.id, owner.username, owner.auth_version)
+        refreshed = _local_refresh(owner, principal)
         return JSONResponse(content=detail, headers=_no_store_headers(refreshed))
     except AgentToolError as exc:
         return agent_error_response(exc, CODE_INTERNAL)

@@ -24,6 +24,9 @@ __pycache__/
 *.db-shm
 *.db-wal
 *.db.bak
+*.crf-recovery-*
+.crf-recovery-installation.json*
+crf-recovery-lifecycle.lock
 database/
 data/
 uploads/

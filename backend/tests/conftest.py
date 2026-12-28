@@ -61,6 +61,17 @@ _config_module.CONFIG_FILE = TEST_ROOT / "config.yaml"
 # 配置），此处强制清空缓存，让 import main 首次求值必然走重定向后的来源。
 _config_module.get_config.cache_clear()
 
+# C8 测试会话锚点：在 import main / 首次 TestClient 之前用真实生产 provider 初始化
+# 会话孤儿安装（全部位于 TEST_ROOT 下）；业务 DB 只是空 SQLite 文件占位，测试仍用隔离引擎/路径。
+import sqlite3 as _sqlite3
+
+_bootstrap_db = _sqlite3.connect(str(DB_PATH))
+_bootstrap_db.close()
+os.chmod(DB_PATH, 0o600)
+from src.services.system_recovery_bootstrap import initialize_hermetic_installation as _initialize_recovery
+
+_initialize_recovery(_config_module.get_config())
+
 warnings.filterwarnings(
     "ignore",
     message="Please use `import python_multipart` instead.",

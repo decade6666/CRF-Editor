@@ -446,7 +446,9 @@ def test_agent_write_threadpool_keeps_loop_live_while_browser_lock_held(file_eng
 # ── C14 回归（I2：同一事件循环上的真实浏览器/agent ASGI 写并发） ──
 
 
-def test_same_event_loop_browser_write_wins_agent_gets_stale_409(file_engine, monkeypatch, reset_agent_limiter):
+def test_same_event_loop_browser_write_wins_agent_gets_stale_409(
+    file_engine, raw_client, monkeypatch, reset_agent_limiter
+):
     """同一事件循环并发真实的浏览器/agent ASGI 写请求（文件/WAL 引擎）。
 
     浏览器先从一致读取获得 If-Match，再 PUT /api/form-fields/{ff_id}/binding-profile。

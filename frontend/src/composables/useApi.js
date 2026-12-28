@@ -26,6 +26,29 @@ async function _parseError(r) {
 }
 
 const _REFRESHED_TOKEN_HEADER = 'x-refreshed-token';
+const _MAINTENANCE_CODES = new Set(['recovery_in_progress', 'recovery_blocked']);
+const _MAINTENANCE_SAFE_MESSAGE = '服务正在维护，本次请求未完成；请在维护结束后手动检查并重试';
+const _MAINTENANCE_WRITE_BLOCKED_MESSAGE = '服务正在维护，本次操作未提交；请在维护结束后手动检查并重试';
+
+// 已挂载的普通工作区持有者：只有它接受维护通知时才暂停共享写入并展示保护。
+// 这不是服务端准入：仅阻止浏览器本地继续发送新写入，不排队、不自动重发。
+let _maintenanceOwner = null;
+
+export function registerMaintenanceOwner(owner) {
+  _maintenanceOwner = owner;
+  return () => {
+    if (_maintenanceOwner === owner) _maintenanceOwner = null;
+  };
+}
+
+export function isMaintenanceHoldActive() {
+  return Boolean(_maintenanceOwner?.heldCode());
+}
+
+function _refusePausedWrite() {
+  const code = _maintenanceOwner?.heldCode();
+  if (code) throw _createHttpError(_MAINTENANCE_WRITE_BLOCKED_MESSAGE, 503, code);
+}
 
 // ── 部署 base ──
 // Vite 构建期注入 BASE_URL（等于 vite.config.js 的 base，默认 '/'）。
@@ -65,11 +88,30 @@ export function getApiSessionGeneration() {
 }
 
 function _buildRequestAuth(extraHeaders = {}) {
-  getApiSessionGeneration();
-  const sentToken = localStorage.getItem('crf_token');
+  // 用同一次存储读取绑定请求头、维护通知和登录状态检查。
+  const sentGeneration = getApiSessionGeneration();
+  const token = _knownSessionToken;
+
+  async function _checkStatus(r, sentToken) {
+    if (r.status === 401) {
+      if (_isCurrentSession(sentToken)) _handle401();
+      throw _createHttpError('登录已过期，请重新登录', r.status);
+    }
+    if (!r.ok) {
+      const { message, code } = await _parseError(r);
+      if (r.status === 503 && _MAINTENANCE_CODES.has(code)) {
+        // 本页续期不改变会话世代。解析响应期间若已换号，旧通知不得锁住新工作区。
+        if (getApiSessionGeneration() === sentGeneration) _maintenanceOwner?.notify(code);
+        throw _createHttpError(_MAINTENANCE_SAFE_MESSAGE, r.status, code);
+      }
+      throw _createHttpError(message || (r.status === 429 ? '操作过于频繁，请稍后重试' : '请求失败'), r.status, code);
+    }
+    if (_isCurrentSession(sentToken)) _storeRefreshedToken(r);
+  }
+
   return {
-    sentToken,
-    headers: sentToken ? { ...extraHeaders, Authorization: `Bearer ${sentToken}` } : { ...extraHeaders },
+    headers: token ? { ...extraHeaders, Authorization: `Bearer ${token}` } : { ...extraHeaders },
+    checkStatus: (r) => _checkStatus(r, token),
   };
 }
 
@@ -101,18 +143,6 @@ function _createHttpError(message, status, code) {
   error.status = status;
   if (typeof code === 'string') error.code = code;
   return error;
-}
-
-async function _checkStatus(r, sentToken) {
-  if (r.status === 401) {
-    if (_isCurrentSession(sentToken)) _handle401();
-    throw _createHttpError('登录已过期，请重新登录', r.status);
-  }
-  if (!r.ok) {
-    const { message, code } = await _parseError(r);
-    throw _createHttpError(message || (r.status === 429 ? '操作过于频繁，请稍后重试' : '请求失败'), r.status, code);
-  }
-  if (_isCurrentSession(sentToken)) _storeRefreshedToken(r);
 }
 
 // ── 内存缓存层 ──
@@ -226,7 +256,7 @@ const SYSTEM_BACKUP_TRANSPORT_CAP = 16 * 1024 ** 3 + 128 * 1024 ** 2;
 async function _downloadSystemBackup(url, writable, options = {}) {
   const { signal, onProgress, maxBytes = SYSTEM_BACKUP_TRANSPORT_CAP } = options;
   const generation = getApiSessionGeneration();
-  const { sentToken, headers } = _buildRequestAuth();
+  const { checkStatus, headers } = _buildRequestAuth();
   if (signal && signal.aborted) {
     if (writable && typeof writable.abort === 'function') {
       try {
@@ -286,7 +316,7 @@ async function _downloadSystemBackup(url, writable, options = {}) {
   if (signal) signal.addEventListener('abort', onAbort, { once: true });
   try {
     r = await fetch(target, { headers, cache: 'no-store', ...(signal ? { signal } : {}) });
-    await _checkStatus(r, sentToken);
+    await checkStatus(r);
     const contentType = r.headers.get('Content-Type') || '';
     if (!contentType.toLowerCase().includes('application/zip')) {
       throw _createHttpError('服务器未返回 ZIP 备份包，未下载文件', 422, 'SYSTEM_BACKUP_UNSUPPORTED');
@@ -346,12 +376,12 @@ async function _downloadSystemBackup(url, writable, options = {}) {
 // 旧方法默认仍返回业务响应体；新增方法将同一响应的 body/tag 作为一个整体返回。
 export const api = {
   async get(url, options = {}) {
-    const { sentToken, headers } = _buildRequestAuth();
+    const { checkStatus, headers } = _buildRequestAuth();
     const r = await fetch(apiUrl(url), {
       headers,
       ...(options.responseType === 'original' ? { cache: 'no-store' } : {}),
     });
-    await _checkStatus(r, sentToken);
+    await checkStatus(r);
     return _readResponse(r, options);
   },
 
@@ -364,10 +394,10 @@ export const api = {
     let p = _pending.get(url);
     if (!p) {
       const generation = _cacheGeneration;
-      const { sentToken, headers } = _buildRequestAuth();
+      const { checkStatus, headers } = _buildRequestAuth();
       p = fetch(apiUrl(url), { headers })
         .then(async (r) => {
-          await _checkStatus(r, sentToken);
+          await checkStatus(r);
           const envelope = await _readResponse(r, { withMetadata: true });
           if (generation === _cacheGeneration) {
             _cache.set(url, { ...envelope, ts: Date.now() });
@@ -419,17 +449,19 @@ export const api = {
   invalidateCache,
   clearAllCache,
   async post(url, data, options = {}) {
-    const { sentToken, headers } = _buildRequestAuth({ 'Content-Type': 'application/json', ...options.headers });
+    _refusePausedWrite();
+    const { checkStatus, headers } = _buildRequestAuth({ 'Content-Type': 'application/json', ...options.headers });
     const r = await fetch(apiUrl(url), {
       method: 'POST',
       headers,
       body: JSON.stringify(data),
     });
-    await _checkStatus(r, sentToken);
+    await checkStatus(r);
     _autoInvalidate(url);
     return _readResponse(r, options, { mutation: true });
   },
   async put(url, data, options = {}) {
+    _refusePausedWrite();
     const multipart = typeof FormData !== 'undefined' && data instanceof FormData;
     const extraHeaders = multipart
       ? { ...options.headers }
@@ -440,24 +472,25 @@ export const api = {
         if (key.toLowerCase() === 'content-type') delete extraHeaders[key];
       }
     }
-    const { sentToken, headers } = _buildRequestAuth(extraHeaders);
+    const { checkStatus, headers } = _buildRequestAuth(extraHeaders);
     const r = await fetch(apiUrl(url), {
       method: 'PUT',
       headers,
       body: multipart ? data : JSON.stringify(data),
     });
-    await _checkStatus(r, sentToken);
+    await checkStatus(r);
     _autoInvalidate(url);
     return _readResponse(r, options, { mutation: true });
   },
   async patch(url, data, options = {}) {
-    const { sentToken, headers } = _buildRequestAuth({ 'Content-Type': 'application/json', ...options.headers });
+    _refusePausedWrite();
+    const { checkStatus, headers } = _buildRequestAuth({ 'Content-Type': 'application/json', ...options.headers });
     const r = await fetch(apiUrl(url), {
       method: 'PATCH',
       headers,
       body: JSON.stringify(data),
     });
-    await _checkStatus(r, sentToken);
+    await checkStatus(r);
     _autoInvalidate(url);
     for (const prefix of options.invalidate || []) {
       invalidateCache(prefix);
@@ -465,15 +498,16 @@ export const api = {
     return _readResponse(r, options, { mutation: true });
   },
   async del(url, options = {}) {
+    _refusePausedWrite();
     const hasData = Object.prototype.hasOwnProperty.call(options, 'data');
-    const { sentToken, headers } = _buildRequestAuth({
+    const { checkStatus, headers } = _buildRequestAuth({
       ...(hasData ? { 'Content-Type': 'application/json' } : {}),
       ...options.headers,
     });
     const request = { method: 'DELETE', headers };
     if (hasData) request.body = JSON.stringify(options.data);
     const r = await fetch(apiUrl(url), request);
-    await _checkStatus(r, sentToken);
+    await checkStatus(r);
     _autoInvalidate(url);
     if (options.withMetadata || options.withResponse) return _readResponse(r, options, { mutation: true });
   },

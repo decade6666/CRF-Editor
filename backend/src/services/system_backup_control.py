@@ -13,6 +13,7 @@ gets durable exclusion that survives a restart.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import sqlite3
 import threading
@@ -22,6 +23,7 @@ from pathlib import Path
 from typing import Iterator
 
 from src.config import AppConfig
+from src.services import system_backup_guard as backup_guard
 from src.services import system_backup_storage as storage
 from src.services.system_backup_errors import (
     SYSTEM_BACKUP_BUSY,
@@ -148,6 +150,40 @@ def _busy() -> SystemBackupError:
 
 def _store_invalid() -> SystemBackupError:
     return SystemBackupError(SYSTEM_BACKUP_STORAGE_INVALID, "备份控制存储不可用，请联系管理员", 500)
+
+
+def _valid_generation(value: object) -> bool:
+    return type(value) is str and len(value) == 64 and all(character in "0123456789abcdef" for character in value)
+
+
+def _epoch_material(recovery_epoch: str, input_hash: str) -> str:
+    """Fixed-label binding of the recovery generation to one manual input digest."""
+    return hashlib.sha256(f"system-backup-manual-v1\n{recovery_epoch}\n{input_hash}".encode()).hexdigest()
+
+
+def claim_owner_row(connection: sqlite3.Connection, *, kind: str, run_id: str) -> None:
+    """Shared transactional owner claim used by C7 runs and C8 restore requests."""
+    row = connection.execute("SELECT kind, run_id FROM owner WHERE id = 1").fetchone()
+    existing = None if row is None else (row["kind"], row["run_id"])
+    if existing is not None and existing != (kind, run_id):
+        raise _busy()
+    # A restore would wait for a running preview too, and its drain may not outlast a long one.
+    if existing is None and backup_guard.recovery_preview_active():
+        raise _busy()
+    connection.execute(
+        "INSERT INTO owner(id, kind, run_id) VALUES(1, ?, ?)"
+        " ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, run_id = excluded.run_id",
+        (kind, run_id),
+    )
+
+
+def insert_pin_row(connection: sqlite3.Connection, *, set_id: str, purpose: str, created_at: str) -> int:
+    """Insert one source/backup pin inside the caller's transaction; return its id."""
+    cursor = connection.execute(
+        "INSERT INTO pin(set_id, purpose, created_at) VALUES(?,?,?)",
+        (set_id, purpose, created_at),
+    )
+    return int(cursor.lastrowid)
 
 
 @dataclass(frozen=True)
@@ -385,6 +421,39 @@ class ControlStore:
         if not self._initialized:
             self.initialize()
 
+    # --- recovery generation binding --------------------------------------
+
+    def _recovery_epoch_in(self, connection: sqlite3.Connection) -> str | None:
+        """Active recovery generation, or None without the table or while its counter is 0.
+
+        Reads only ``sqlite_master`` and the generation row; never creates or repairs.
+        A table without its row, a malformed generation or a bad counter is invalid storage.
+        """
+        present = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='recovery_generation'"
+        ).fetchone()
+        if present is None:
+            return None
+        row = connection.execute(
+            "SELECT active_generation, active_counter FROM recovery_generation WHERE id = 1"
+        ).fetchone()
+        if row is None:
+            raise _store_invalid()
+        generation = row["active_generation"]
+        counter = row["active_counter"]
+        if not _valid_generation(generation):
+            raise _store_invalid()
+        if type(counter) is not int or counter < 0:
+            raise _store_invalid()
+        if counter == 0:
+            return None
+        return generation
+
+    def recovery_epoch(self) -> str | None:
+        self._ensure()
+        with self._connect(write=False) as connection:
+            return self._recovery_epoch_in(connection)
+
     # --- policy -----------------------------------------------------------
 
     def _read_policy(self, connection: sqlite3.Connection) -> PolicyState:
@@ -480,14 +549,7 @@ class ControlStore:
 
     def _claim_owner(self, connection: sqlite3.Connection, *, kind: str, run_id: str) -> None:
         """Set the ONE total owner; refuse a different live owner transactionally."""
-        existing = self._active_owner(connection)
-        if existing is not None and existing != (kind, run_id):
-            raise _busy()
-        connection.execute(
-            "INSERT INTO owner(id, kind, run_id) VALUES(1, ?, ?)"
-            " ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, run_id = excluded.run_id",
-            (kind, run_id),
-        )
+        claim_owner_row(connection, kind=kind, run_id=run_id)
 
     def acquire_active_owner(self, owner: OperationOwner) -> None:
         """Claim the single active full/C8 operation owner; refuse any different live owner.
@@ -520,12 +582,14 @@ class ControlStore:
         if not isinstance(actor, Principal) or not request_id or not input_hash:
             raise _invalid()
         with self._connect(write=True) as connection:
+            epoch = self._recovery_epoch_in(connection)
+            stored_hash = input_hash if epoch is None else _epoch_material(epoch, input_hash)
             existing = connection.execute(
                 "SELECT * FROM run WHERE origin='manual' AND actor_username=? AND request_id=?",
                 (actor.username, request_id),
             ).fetchone()
             if existing is not None:
-                if existing["input_hash"] != input_hash:
+                if existing["input_hash"] != stored_hash:
                     raise SystemBackupError(
                         SYSTEM_BACKUP_REQUEST_CONFLICT, "相同请求号的输入已变化，请使用新的请求号", 409
                     )
@@ -544,7 +608,7 @@ class ControlStore:
                     actor.username,
                     actor.auth_version,
                     request_id,
-                    input_hash,
+                    stored_hash,
                     _now(),
                 ),
             )
@@ -750,19 +814,36 @@ class ControlStore:
         with self._connect(write=False) as connection:
             return connection.execute("SELECT 1 FROM pin WHERE set_id = ? LIMIT 1", (set_id,)).fetchone() is not None
 
+    def has_expired_recovery_review(self) -> bool:
+        self._ensure()
+        with self._connect(write=False) as connection:
+            known = connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'recovery_review'"
+            ).fetchone()
+            return (
+                known is not None
+                and connection.execute(
+                    "SELECT 1 FROM recovery_review WHERE expires_at <= ? LIMIT 1", (_now(),)
+                ).fetchone()
+                is not None
+            )
+
     def pin_set(self, set_id: str, *, purpose: str) -> int:
         self._ensure()
         with self._connect(write=True) as connection:
-            cursor = connection.execute(
-                "INSERT INTO pin(set_id, purpose, created_at) VALUES(?,?,?)",
-                (set_id, purpose, _now()),
-            )
-            return cursor.lastrowid
+            return insert_pin_row(connection, set_id=set_id, purpose=purpose, created_at=_now())
 
     def release_pin(self, pin_id: int) -> None:
         self._ensure()
         with self._connect(write=True) as connection:
             connection.execute("DELETE FROM pin WHERE pin_id = ?", (pin_id,))
+
+    def release_pins_with_purpose(self, purpose: str) -> int:
+        """Delete every pin with one exact purpose; return how many rows were removed."""
+        self._ensure()
+        with self._connect(write=True) as connection:
+            cursor = connection.execute("DELETE FROM pin WHERE purpose = ?", (purpose,))
+            return int(cursor.rowcount)
 
     def tombstone_set(self, set_id: str) -> None:
         """Tombstone the catalog row before an exact safe unlink; the set is no longer listed."""

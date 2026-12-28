@@ -37,7 +37,7 @@ pytestmark = pytest.mark.integration
 
 
 @pytest.fixture
-def wal_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[Engine, Path]]:
+def wal_db(raw_client: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[Engine, Path]]:
     path = tmp_path / "restore-apply.db"
     engine = open_quick_engine(path)
     with engine.connect() as connection:

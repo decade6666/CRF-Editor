@@ -31,7 +31,7 @@ from src.services.system_backup_errors import (
     SystemBackupError,
 )
 from src.services.system_backup_types import BackupLimits
-from src.utils import is_safe_file_upload
+from src.utils import is_safe_file_upload, readonly_uri
 
 PROJECT_LOGO_NAMESPACE = "logos"
 ORGANIZATION_LOGO_NAMESPACE = "organization-logos"
@@ -268,7 +268,7 @@ def _read_bitmap(source: tuple[Path, str], guard: _Guard) -> tuple[int, str]:
 
 def _connect(database: Path) -> sqlite3.Connection:
     try:
-        connection = sqlite3.connect(f"file:{database}?mode=ro", uri=True)
+        connection = sqlite3.connect(readonly_uri(database), uri=True)
     except sqlite3.Error as exc:
         raise SystemBackupError(SYSTEM_BACKUP_UNSUPPORTED, "备份数据库不可读取", 422) from exc
     connection.row_factory = sqlite3.Row

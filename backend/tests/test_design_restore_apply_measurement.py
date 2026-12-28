@@ -587,7 +587,7 @@ def _measured_apply(engine: Engine, path: Path, admin_id: int, target: str, revi
 
 @pytest.mark.parametrize(("shape", "run"), CASES, ids=[f"{shape}-r{run}" for shape, run in CASES])
 def test_should_measure_the_real_restore_at_maximum_scale(
-    shape: str, run: int, measure_path: Path, monkeypatch: pytest.MonkeyPatch
+    raw_client: Any, shape: str, run: int, measure_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     engine = _engine(measure_path)
     try:

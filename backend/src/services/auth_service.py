@@ -1,6 +1,6 @@
 """认证服务：JWT 签发/验证"""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -10,6 +10,7 @@ from passlib.exc import UnknownHashError
 
 from src.config import get_config
 from src.models.user import User
+from src.services import system_recovery_auth as recovery_auth
 
 _PASSWORD_CONTEXT = CryptContext(schemes=["pbkdf2_sha256"], deprecated="auto")
 _MIN_PASSWORD_LENGTH = 8
@@ -22,6 +23,7 @@ class TokenIdentity:
     user_id: int
     username: str
     auth_version: int
+    recovery_context: Optional[recovery_auth.RecoveryAuthContext] = field(default=None, compare=False, repr=False)
 
 
 def validate_password_policy(password: str) -> None:
@@ -70,19 +72,41 @@ def change_own_password(user: User, current_password: str, new_password: str) ->
     user.auth_version += 1
 
 
-def create_access_token(user_id: int, username: str, auth_version: int) -> str:
+def _encode_access_token(
+    user_id: int,
+    username: str,
+    auth_version: int,
+    *,
+    expected_context: Optional[recovery_auth.RecoveryAuthContext] = None,
+) -> str:
     config = get_config().auth
     expire = datetime.now(timezone.utc) + timedelta(minutes=config.access_token_expire_minutes)
-    return jwt.encode(
+    payload = recovery_auth.attach_recovery_generation_claim(
         {
             "sub": str(user_id),
             "username": username,
             "ver": auth_version,
             "exp": expire,
         },
-        config.secret_key,
-        algorithm=config.algorithm,
+        expected_context=expected_context,
     )
+    return jwt.encode(payload, config.secret_key, algorithm=config.algorithm)
+
+
+def create_access_token(user_id: int, username: str, auth_version: int) -> str:
+    return _encode_access_token(user_id, username, auth_version)
+
+
+def refresh_access_token(
+    user_id: int,
+    username: str,
+    auth_version: int,
+    *,
+    context: Optional[recovery_auth.RecoveryAuthContext],
+) -> str:
+    """使用已校验的同一运行时上下文重新签发 token；不回退到当前上下文。"""
+    validated = recovery_auth.require_recovery_auth_context(context)
+    return _encode_access_token(user_id, username, auth_version, expected_context=validated)
 
 
 def decode_token(token: str) -> TokenIdentity:
@@ -90,10 +114,20 @@ def decode_token(token: str) -> TokenIdentity:
     config = get_config().auth
     payload = jwt.decode(token, config.secret_key, algorithms=[config.algorithm])
     try:
+        context = recovery_auth.verify_recovery_generation_claim(payload)
+    except recovery_auth.RecoveryAuthError as exc:
+        if exc.code in {
+            recovery_auth.RECOVERY_AUTH_TOKEN_CLAIM_MISSING,
+            recovery_auth.RECOVERY_AUTH_TOKEN_CLAIM_MISMATCH,
+        }:
+            raise jwt.InvalidTokenError("invalid token payload") from exc
+        raise
+    try:
         return TokenIdentity(
             user_id=int(payload["sub"]),
             username=str(payload["username"]),
             auth_version=int(payload["ver"]),
+            recovery_context=context,
         )
     except (KeyError, TypeError, ValueError) as exc:
         raise jwt.InvalidTokenError("invalid token payload") from exc

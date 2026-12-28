@@ -7,10 +7,19 @@ from sqlalchemy.orm import Session
 
 from src.database import get_session
 from src.models.user import User
-from src.services.auth_service import create_access_token, decode_token
+from src.services import system_recovery_auth as recovery_auth
+from src.services.auth_service import decode_token, refresh_access_token
 
 _REFRESHED_TOKEN_HEADER = "X-Refreshed-Token"
 _oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
+
+
+def _auth_unavailable() -> HTTPException:
+    return HTTPException(
+        status_code=503,
+        detail="认证服务暂时不可用",
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 def get_current_user(
@@ -18,11 +27,13 @@ def get_current_user(
     session: Session = Depends(get_session),
     response: Response = None,
 ) -> User:
-    """从 Bearer token 解码并返回当前用户，失败返回 401。"""
+    """从 Bearer token 解码并返回当前用户，失败返回 401，运行时不可用返回 503。"""
     try:
         identity = decode_token(token)
     except jwt.PyJWTError:
         raise HTTPException(status_code=401, detail="未授权")
+    except recovery_auth.RecoveryAuthError:
+        raise _auth_unavailable()
 
     user = session.get(User, identity.user_id)
     if not user or user.username != identity.username:
@@ -30,7 +41,13 @@ def get_current_user(
     if user.auth_version != identity.auth_version:
         raise HTTPException(status_code=401, detail="未授权")
     if response is not None:
-        response.headers[_REFRESHED_TOKEN_HEADER] = create_access_token(user.id, user.username, user.auth_version)
+        try:
+            refreshed = refresh_access_token(
+                user.id, user.username, user.auth_version, context=identity.recovery_context
+            )
+        except recovery_auth.RecoveryAuthError:
+            raise _auth_unavailable()
+        response.headers[_REFRESHED_TOKEN_HEADER] = refreshed
     return user
 
 

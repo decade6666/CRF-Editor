@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { ElMessage } from 'element-plus';
 import LoginView from '../../src/components/LoginView.vue';
-import { fakeResponse, scriptFetch, settle } from './appTestHarness.js';
+import { deferred, fakeResponse, scriptFetch, settle } from './appTestHarness.js';
 
 const LOGIN_ROUTE = 'POST /api/auth/login';
 
@@ -151,6 +151,80 @@ describe('LoginView 行为', () => {
 
     expect(ElMessage.error).toHaveBeenCalledWith('网络错误，请稍后重试');
     expect(wrapper.emitted('login-success')).toBeUndefined();
+  });
+
+  it.each([
+    ['账号', 0],
+    ['密码', 1],
+  ])('%s框回车提交后，请求未完成时松键只登录一次', async (_field, index) => {
+    const pending = deferred();
+    const fetchSpy = scriptFetch({ [LOGIN_ROUTE]: () => pending.promise });
+    const wrapper = mountLogin();
+    await typeCredentials(wrapper, 'alice', 'secret');
+
+    await submit(wrapper);
+    await wrapper.findAll('input')[index].trigger('keyup.enter');
+    pending.resolve(fakeResponse({ json: { access_token: 'first' } }));
+    await settle();
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(wrapper.emitted('login-success')).toHaveLength(1);
+    expect(ElMessage.error).not.toHaveBeenCalled();
+  });
+
+  it('登录已成功再松开回车，不重复提交也不提示密码为空', async () => {
+    const fetchSpy = scriptFetch({
+      [LOGIN_ROUTE]: () => fakeResponse({ json: { access_token: 'first' } }),
+    });
+    const wrapper = mountLogin();
+    await typeCredentials(wrapper, 'alice', 'secret');
+
+    await submit(wrapper);
+    expect(wrapper.emitted('login-success')).toHaveLength(1);
+    await wrapper.findAll('input')[1].trigger('keyup.enter');
+    await settle();
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(wrapper.emitted('login-success')).toHaveLength(1);
+    expect(ElMessage.error).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['账号', 0],
+    ['密码', 1],
+  ])('%s框回车遇到立即返回的登录失败也不自动重试', async (_field, index) => {
+    const fetchSpy = scriptFetch({ [LOGIN_ROUTE]: () => loginResponse({ ok: false, status: 401 }) });
+    const wrapper = mountLogin();
+    await typeCredentials(wrapper, 'alice', 'bad');
+    const input = wrapper.findAll('input')[index];
+
+    // 模拟浏览器在回车按下未被阻止时隐式提交，并让失败响应先于松键到达。
+    const down = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    if (input.element.dispatchEvent(down)) await submit(wrapper);
+    await input.trigger('keyup.enter');
+    await settle();
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(ElMessage.error).toHaveBeenCalledTimes(1);
+    expect(wrapper.emitted('login-success')).toBeUndefined();
+  });
+
+  it('登录失败后可修改密码再次提交', async () => {
+    const fetchSpy = scriptFetch({
+      [LOGIN_ROUTE]: () => fakeResponse({ json: { access_token: 'second' } }),
+    });
+    fetchSpy.mockResolvedValueOnce(loginResponse({ ok: false, status: 401 }));
+    const wrapper = mountLogin();
+    await typeCredentials(wrapper, 'alice', 'bad');
+    await submit(wrapper);
+    expect(ElMessage.error).toHaveBeenCalledWith('用户名或密码错误');
+    expect(wrapper.emitted('login-success')).toBeUndefined();
+
+    await typeCredentials(wrapper, undefined, 'secret');
+    await submit(wrapper);
+
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(wrapper.emitted('login-success')).toHaveLength(1);
   });
 
   it('密码输入框回车触发登录', async () => {

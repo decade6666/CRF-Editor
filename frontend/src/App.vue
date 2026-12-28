@@ -30,7 +30,13 @@ import {
   Upload,
 } from '@element-plus/icons-vue';
 import draggable from 'vuedraggable';
-import { api, getAuthHeaders, apiUrl } from './composables/useApi';
+import {
+  api,
+  getAuthHeaders,
+  apiUrl,
+  getApiSessionGeneration,
+  registerMaintenanceOwner,
+} from './composables/useApi';
 import { getDownloadFilename } from './composables/exportDownloadState';
 import { createLazyTabState } from './composables/useLazyTabs';
 import { useDesignerFormSelection } from './composables/useDesignerFormSelection';
@@ -57,6 +63,173 @@ const DesignBaselinesView = defineAsyncComponent(() => import('./components/Desi
 // 登录状态
 const isCheckingAuth = ref(!!localStorage.getItem('crf_token'));
 const isLoggedIn = ref(false);
+// 身份校验保留屏：只在维护（精确 503 代码）或登录状态被替换时出现，绝不打开受保护工作区。
+const identityHold = ref(''); // '' | 'maintenance' | 'changed'
+const identityHoldMessage = computed(() =>
+  identityHold.value === 'maintenance'
+    ? '服务暂时不可用，正在进行系统维护。你的登录会话已保留，本次不会自动重试；请在维护结束后手动重新检查，或退出登录。'
+    : '登录状态已变化。请手动重新检查以继续，或退出登录。',
+);
+// 一次身份检查及其紧随的项目读取共用同一份上下文。重登、退出或卸载会使旧请求失效。
+let activeIdentityCheck = null;
+const MAINTENANCE_CODES = new Set(['recovery_in_progress', 'recovery_blocked']);
+
+function startIdentityCheck() {
+  isCheckingAuth.value = true;
+  identityHold.value = '';
+  activeIdentityCheck = { session: getApiSessionGeneration(), user: {}, maintenance: false };
+  return activeIdentityCheck;
+}
+
+function ownsSession(check) {
+  return check === activeIdentityCheck && check?.session === getApiSessionGeneration();
+}
+
+// 同一页面可能在等候回复时被其他标签页换号。绝不据旧回复删除新会话或显示旧项目。
+function confirmIdentityCheck(check) {
+  if (check !== activeIdentityCheck) return false;
+  if (ownsSession(check)) return true;
+  if (localStorage.getItem('crf_token')) showIdentityHold('changed');
+  else resetSessionState();
+  return false;
+}
+
+function acceptIdentity(check, authenticated) {
+  if (!confirmIdentityCheck(check)) return false;
+  if (check.maintenance) {
+    showIdentityHold('maintenance');
+    return false;
+  }
+  if (authenticated) {
+    currentUser.value = check.user.value;
+    rememberUsername();
+  }
+  return true;
+}
+
+// 维护保留屏：保留已存储会话，不展示服务器细节或代码，不打开登录/项目/设置/管理/编辑器。
+function showIdentityHold(kind) {
+  clearMaintenanceState();
+  identityHold.value = kind;
+  isLoggedIn.value = false;
+  isCheckingAuth.value = false;
+  currentUser.value = getEmptyUser();
+  closeSelfPasswordDialog();
+  showSettings.value = false;
+  showImportWordDialog.value = false;
+  projects.value = [];
+  selectedProject.value = null;
+  resetLazyTabs('info');
+}
+
+// 维护时不卸载工作区。写入保护直接读取此状态，不能因另一个标签页换号而解除。
+const maintenanceHold = ref(null);
+const maintenanceDialogRef = ref(null);
+const maintenanceCheck = ref(null);
+let unregisterMaintenanceOwner;
+
+function handleMaintenanceNotice(code) {
+  if (!isLoggedIn.value || isCheckingAuth.value || isAdmin.value) return;
+  const previous = maintenanceHold.value;
+  // 新通知替换对象，使较早的身份检查失效；不撤销用户正在阅读的退出确认。
+  maintenanceHold.value = {
+    code,
+    // 允许首次通知前的跨页续期；后续通知不能让检查改用另一个会话。
+    session: previous?.session ?? getApiSessionGeneration(),
+    username: currentUser.value.username,
+    confirm: previous?.confirm ?? null,
+    status: previous ? '服务仍在维护，请稍后再检查。' : '',
+  };
+}
+
+function clearMaintenanceState() {
+  maintenanceCheck.value = null;
+  maintenanceHold.value = null;
+}
+
+async function confirmMaintenanceCheck() {
+  const hold = maintenanceHold.value;
+  if (maintenanceCheck.value) return;
+  hold.confirm = null;
+  const changed = '登录状态已变化。请确认退出本页后重新验证身份。';
+  if (getApiSessionGeneration() !== hold.session) {
+    hold.status = changed;
+    return;
+  }
+  maintenanceCheck.value = hold;
+  hold.status = '正在检查登录状态…';
+  try {
+    const me = await api.get('/api/auth/me');
+    if (hold !== maintenanceHold.value) return;
+    if (getApiSessionGeneration() !== hold.session) {
+      hold.status = changed;
+    } else if (!me?.username || me.username !== hold.username || me.is_admin !== false) {
+      hold.status = '无法确认当前账号，请稍后手动检查。';
+    } else {
+      clearMaintenanceState();
+    }
+  } catch {
+    // 401 会重置登录；新的维护响应也已经换掉了原提示。
+    if (hold === maintenanceHold.value) hold.status = '无法确认登录状态，请稍后手动检查。';
+  } finally {
+    if (maintenanceCheck.value === hold) maintenanceCheck.value = null;
+  }
+}
+
+function confirmMaintenanceExit() {
+  // 退出只清除打开此工作区的会话，不清除其他标签页在维护提示前后写入的登录。
+  if (getApiSessionGeneration() !== activeIdentityCheck.session && localStorage.getItem('crf_token')) {
+    showIdentityHold('changed');
+    return;
+  }
+  rememberUsername();
+  resetSessionState();
+}
+
+function handleMaintenanceBeforeUnload(event) {
+  event.preventDefault();
+  event.returnValue = '';
+}
+
+function stopWorkspaceShortcut(event) {
+  if (event.key === 'Escape' || ((event.ctrlKey || event.metaKey) && /^[zy]$/i.test(event.key))) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+}
+
+function showMaintenanceDialog() {
+  const dialog = maintenanceDialogRef.value;
+  if (dialog && !dialog.open) {
+    dialog.showModal();
+    dialog.querySelector('button').focus();
+  }
+}
+
+watch(
+  maintenanceDialogRef,
+  (dialog, previous, onCleanup) => {
+    if (!dialog) return;
+    // 下层设置弹窗可能异步取回焦点。阻止其焦点陷阱在维护期间反复抢占。
+    function keepDialogFocus(event) {
+      if (dialog.contains(event.target)) return;
+      event.stopPropagation();
+      if (event.type === 'focusin') dialog.querySelector('button:not(:disabled)').focus();
+    }
+    document.addEventListener('focusin', keepDialogFocus, true);
+    document.addEventListener('focusout', keepDialogFocus, true);
+    showMaintenanceDialog();
+    window.addEventListener('beforeunload', handleMaintenanceBeforeUnload);
+    window.addEventListener('keydown', stopWorkspaceShortcut, true);
+    onCleanup(() => {
+      document.removeEventListener('focusin', keepDialogFocus, true);
+      document.removeEventListener('focusout', keepDialogFocus, true);
+      window.removeEventListener('beforeunload', handleMaintenanceBeforeUnload);
+      window.removeEventListener('keydown', stopWorkspaceShortcut, true);
+    });
+  },
+  { flush: 'post' },
+);
 
 function getEmptyUser() {
   return { username: '', is_admin: false };
@@ -78,12 +251,16 @@ function resetSessionState() {
   projects.value = [];
   selectedProject.value = null;
   resetLazyTabs('info');
+  clearMaintenanceState();
+  identityHold.value = '';
+  activeIdentityCheck = null;
   currentUser.value = getEmptyUser();
 }
 
 async function onLoginSuccess() {
-  isCheckingAuth.value = true;
+  const check = startIdentityCheck();
   const authenticated = await loadMe();
+  if (!acceptIdentity(check, authenticated)) return;
   if (!authenticated) {
     resetSessionState();
     return;
@@ -95,7 +272,11 @@ async function onLoginSuccess() {
     projects.value = [];
     return;
   }
-  await loadProjects();
+  try {
+    await loadProjects({ startup: true });
+  } finally {
+    confirmIdentityCheck(check);
+  }
 }
 
 function logout() {
@@ -114,13 +295,18 @@ const currentUser = ref(getEmptyUser());
 const isAdmin = computed(() => currentUser.value.is_admin);
 const activeAdminPage = ref('users'); // users | orgs | archives
 
+// 成功响应只写入本次检查的局部暂存，调用方确认会话归属后才发布到页面。
 async function loadMe() {
+  const check = activeIdentityCheck;
   try {
-    currentUser.value = await api.get('/api/auth/me');
-    rememberUsername(currentUser.value.username);
+    const currentUser = check.user;
+    currentUser.value = await api.get('/api/auth/me').catch((error) => {
+      check.maintenance = error?.status === 503 && MAINTENANCE_CODES.has(error.code);
+      throw error;
+    });
     return true;
   } catch {
-    currentUser.value = getEmptyUser();
+    if (check === activeIdentityCheck) currentUser.value = getEmptyUser();
     return false;
   }
 }
@@ -149,13 +335,48 @@ const copyingProjectId = ref(null);
 
 const { dragging: draggingProjects, handleDragEnd: handleProjectDragEnd } = useOrderableList('/api/projects/reorder');
 
-async function loadProjects() {
+let projectListRead = 0;
+let installedProjectListRead = 0;
+
+function isManualListReadCurrent(read) {
+  return (
+    isLoggedIn.value &&
+    read.id === projectListRead &&
+    read.check === activeIdentityCheck &&
+    read.session === getApiSessionGeneration() &&
+    read.selectedId === (selectedProject.value?.id ?? null)
+  );
+}
+
+async function loadProjects({ startup = isCheckingAuth.value, manualRead = null } = {}) {
+  const readId = ++projectListRead;
+  if (manualRead) {
+    manualRead.id = readId;
+    manualRead.check = activeIdentityCheck;
+    manualRead.session = getApiSessionGeneration();
+    manualRead.selectedId = selectedProject.value?.id ?? null;
+  }
   if (isAdmin.value) {
     projects.value = [];
     selectedProject.value = null;
     return;
   }
-  projects.value = await api.get('/api/projects');
+  const check = activeIdentityCheck;
+  // 启动读取绑定身份检查；普通刷新绑定发出请求时的会话，允许其他标签页续期后再次刷新。
+  const session = startup ? check.session : getApiSessionGeneration();
+  const isCurrent = () => check === activeIdentityCheck && session === getApiSessionGeneration();
+  const list = await api.get('/api/projects').catch((error) => {
+    // 只忽略过期的启动读取。其他调用方仍需知道刷新失败，不能继续执行后续操作。
+    if (!startup || isCurrent()) throw error;
+  });
+  if (!isCurrent()) return;
+  if (manualRead) {
+    if (!isManualListReadCurrent(manualRead)) return;
+  } else if (readId <= installedProjectListRead) {
+    return;
+  }
+  projects.value = list;
+  installedProjectListRead = readId;
 }
 
 async function restoreSession() {
@@ -165,8 +386,9 @@ async function restoreSession() {
     isCheckingAuth.value = false;
     return;
   }
-  isCheckingAuth.value = true;
+  const check = startIdentityCheck();
   const authenticated = await loadMe();
+  if (!acceptIdentity(check, authenticated)) return;
   if (!authenticated) {
     resetSessionState();
     return;
@@ -175,8 +397,19 @@ async function restoreSession() {
   try {
     if (!isAdmin.value) await loadProjects();
   } finally {
-    isCheckingAuth.value = false;
+    if (confirmIdentityCheck(check)) isCheckingAuth.value = false;
   }
+}
+
+function recheckIdentity() {
+  if (isCheckingAuth.value) return;
+  identityHold.value = '';
+  return restoreSession();
+}
+
+function logoutFromHold() {
+  rememberUsername();
+  resetSessionState();
 }
 
 async function onProjectDragEnd() {
@@ -184,10 +417,18 @@ async function onProjectDragEnd() {
 }
 onMounted(async () => {
   window.addEventListener('crf:auth-expired', handleAuthExpired);
+  unregisterMaintenanceOwner = registerMaintenanceOwner({
+    notify: handleMaintenanceNotice,
+    heldCode: () => maintenanceHold.value?.code,
+  });
   await restoreSession();
 });
 
 onBeforeUnmount(() => {
+  activeIdentityCheck = null;
+  unregisterMaintenanceOwner?.();
+  unregisterMaintenanceOwner = null;
+  clearMaintenanceState();
   window.removeEventListener('crf:auth-expired', handleAuthExpired);
 });
 
@@ -208,18 +449,35 @@ provide('editMode', editMode);
 const projectDbType = computed(() => selectedProject.value?.db_type || '其他');
 provide('projectDbType', projectDbType);
 
-function handleRefresh() {
+async function handleRefresh() {
+  if (maintenanceHold.value) return;
   api.clearAllCache();
   refreshKey.value++;
-  loadProjects();
-  ElMessage.success('数据已刷新');
+  const manualRead = { id: 0, check: null, session: 0, selectedId: null };
+  await loadProjects({ startup: false, manualRead }).then(
+    () => {
+      if (!isManualListReadCurrent(manualRead)) return;
+      ElMessage.success(manualRead.selectedId == null ? '数据已刷新' : '项目列表已更新');
+    },
+    (error) => {
+      if (!isManualListReadCurrent(manualRead)) return;
+      if (error?.status === 401) return;
+      if (error?.status === 503 && MAINTENANCE_CODES.has(error.code)) {
+        ElMessage.error('服务正在维护，项目列表暂未刷新，请稍后手动重试');
+        return;
+      }
+      ElMessage.error('项目列表刷新失败，请稍后手动重试');
+    },
+  );
 }
 
 async function selectProject(p) {
+  if (maintenanceHold.value) return;
   if (selectedProject.value?.id === p.id) return;
   if (isTabActivated('designer') && formDesignerTabRef.value?.canLeaveProject) {
     const canLeave = await formDesignerTabRef.value.canLeaveProject();
     if (!canLeave) return;
+    if (maintenanceHold.value) return;
   }
   selectedProject.value = p;
   resetLazyTabs('info');
@@ -409,6 +667,7 @@ const importProjectInput = ref(null);
 const importProjectLoading = ref(false);
 
 function triggerImportProject() {
+  if (maintenanceHold.value) return;
   importProjectInput.value?.click();
 }
 
@@ -416,6 +675,7 @@ async function handleImportProject(e) {
   const file = e.target.files?.[0];
   if (!file) return;
   e.target.value = '';
+  if (maintenanceHold.value) return;
   importProjectLoading.value = true;
   try {
     const form = new FormData();
@@ -752,6 +1012,16 @@ function startResize(e) {
     <el-icon class="is-loading" size="24px"><Loading /></el-icon>
     <span>正在验证登录状态...</span>
   </div>
+  <div v-else-if="identityHold" class="recovery-hold" role="status" aria-live="polite">
+    <div class="recovery-hold-card">
+      <h1 class="recovery-hold-title">暂时无法进入</h1>
+      <p class="recovery-hold-text">{{ identityHoldMessage }}</p>
+      <div class="recovery-hold-actions">
+        <el-button type="primary" @click="recheckIdentity">重新检查</el-button>
+        <el-button @click="logoutFromHold">退出登录</el-button>
+      </div>
+    </div>
+  </div>
   <LoginView v-else-if="!isLoggedIn" @login-success="onLoginSuccess" />
   <template v-else-if="isAdmin">
     <div class="header">
@@ -1068,6 +1338,47 @@ function startResize(e) {
       :project-id="selectedProject?.id ?? null"
       @open-designer="openDesignerForImportedForm"
     />
+
+    <!-- 维护保护：原生模态对话框覆盖仍挂载的工作区与传送弹层；禁止 Esc 关闭，保留草稿。 -->
+    <dialog
+      v-if="maintenanceHold"
+      ref="maintenanceDialogRef"
+      class="recovery-maintenance-dialog"
+      closedby="none"
+      aria-modal="true"
+      aria-labelledby="recovery-maintenance-title"
+      aria-describedby="recovery-maintenance-desc"
+      @cancel.prevent
+      @close="showMaintenanceDialog"
+    >
+      <h2 id="recovery-maintenance-title" class="recovery-maintenance-title">服务维护中，已暂停操作</h2>
+      <p id="recovery-maintenance-desc" class="recovery-maintenance-text">
+        草稿仍在本页，保存与刷新已暂停。维护结束后，请手动检查登录状态。系统不会自动重新提交，请先核对先前的操作结果。
+      </p>
+      <p v-if="maintenanceHold.status" class="recovery-maintenance-status" role="status">{{ maintenanceHold.status }}</p>
+      <p v-if="maintenanceHold.confirm === 'check'" class="recovery-maintenance-confirm">
+        如果登录已过期，检查后将返回登录页，未保存的输入会丢失。是否继续？
+      </p>
+      <p v-else-if="maintenanceHold.confirm === 'exit'" class="recovery-maintenance-confirm">
+        确认退出本页？未保存的输入将丢失。若其他标签页已更换会话，不会清除新会话。
+      </p>
+      <div class="recovery-maintenance-actions">
+        <template v-if="maintenanceHold.confirm === 'check'">
+          <button type="button" @click="confirmMaintenanceCheck">确认检查</button>
+          <button type="button" @click="maintenanceHold.confirm = null">取消</button>
+        </template>
+        <template v-else-if="maintenanceHold.confirm === 'exit'">
+          <button type="button" @click="confirmMaintenanceExit">确认退出</button>
+          <button type="button" @click="maintenanceHold.confirm = null">取消</button>
+        </template>
+        <template v-else>
+          <button type="button" :disabled="!!maintenanceCheck" @click="maintenanceHold.confirm = 'check'">
+            重新检查
+          </button>
+          <button type="button" @click="maintenanceHold.confirm = 'exit'">退出登录</button>
+        </template>
+      </div>
+    </dialog>
   </template>
 
   <!-- 设置弹窗（全局可用） -->
@@ -1287,6 +1598,125 @@ function startResize(e) {
   min-height: 100vh;
   color: var(--color-text-secondary);
   background: var(--el-bg-color-page, #f5f7fa);
+}
+
+/* 身份校验保留屏：维护或被取代时只展示中立说明与键盘可达按钮，不打开任何受保护内容。 */
+.recovery-hold {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 100vh;
+  padding: 24px 16px;
+  color: var(--color-text-primary);
+  background: var(--color-bg-body);
+  box-sizing: border-box;
+}
+
+.recovery-hold-card {
+  width: min(440px, 100%);
+  padding: 28px 24px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-card);
+  box-shadow: var(--shadow-raised);
+}
+
+.recovery-hold-title {
+  margin: 0 0 12px;
+  font-size: var(--font-lg);
+  line-height: var(--leading-tight);
+  color: var(--color-text-primary);
+}
+
+.recovery-hold-text {
+  margin: 0 0 20px;
+  color: var(--color-text-secondary);
+  line-height: var(--leading-normal);
+  overflow-wrap: anywhere;
+}
+
+.recovery-hold-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+@media (max-width: 480px) {
+  .recovery-hold-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .recovery-hold-actions .el-button {
+    margin-left: 0;
+    width: 100%;
+  }
+}
+
+.recovery-maintenance-dialog {
+  margin: auto;
+  width: min(520px, calc(100vw - 32px));
+  padding: 24px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-card);
+  color: var(--color-text-primary);
+  box-shadow: var(--shadow-raised);
+}
+
+.recovery-maintenance-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.recovery-maintenance-title {
+  margin: 0 0 12px;
+  font-size: var(--font-lg);
+  line-height: var(--leading-tight);
+}
+
+.recovery-maintenance-text,
+.recovery-maintenance-status,
+.recovery-maintenance-confirm {
+  margin: 0 0 12px;
+  color: var(--color-text-secondary);
+  line-height: var(--leading-normal);
+  overflow-wrap: anywhere;
+}
+
+.recovery-maintenance-status,
+.recovery-maintenance-confirm {
+  color: var(--color-text-primary);
+}
+
+.recovery-maintenance-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.recovery-maintenance-actions button {
+  padding: 6px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  background: var(--color-bg-card);
+  color: var(--color-text-primary);
+  cursor: pointer;
+}
+
+.recovery-maintenance-actions button:first-child {
+  background: var(--color-primary);
+  color: var(--color-header-text);
+}
+
+.recovery-maintenance-actions button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.recovery-maintenance-actions button:focus-visible {
+  outline: 2px solid var(--el-color-primary, #409eff);
+  outline-offset: 2px;
 }
 
 .project-item .drag-handle {

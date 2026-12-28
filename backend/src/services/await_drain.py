@@ -22,21 +22,39 @@ logger = logging.getLogger(__name__)
 _T = TypeVar("_T")
 
 
-async def await_with_drain(awaitable: Awaitable[_T]) -> _T:
-    inner = asyncio.ensure_future(awaitable)
-    try:
-        return await asyncio.shield(inner)
-    except asyncio.CancelledError as first_cancel:
-        while not inner.done():
+async def await_with_drain(awaitable: Awaitable[_T], *, track_child: bool = True) -> _T:
+    from src.services import system_maintenance
+
+    child = None
+    if track_child:
+        controller = system_maintenance.active_controller()
+        if controller is not None:
             try:
-                with anyio.CancelScope(shield=True):
-                    await asyncio.shield(inner)
-            except asyncio.CancelledError:
-                continue  # 重复的原始取消 / 作用域退出重投递：继续等待
-            except Exception:
-                break  # 普通 worker 异常：跳出排水循环，交给下方取回逻辑
-        if not inner.cancelled():
-            exc = inner.exception()
-            if exc is not None:
-                logger.warning("worker exception during cancellation drain", exc_info=exc)
-        raise first_cancel
+                child = controller.open_child_for_current("await_drain_worker")
+            except system_maintenance.AdmissionClosed:
+                close = getattr(awaitable, "close", None)
+                if callable(close):
+                    close()
+                raise
+    inner = None
+    try:
+        inner = asyncio.ensure_future(awaitable)
+        try:
+            return await asyncio.shield(inner)
+        except asyncio.CancelledError as first_cancel:
+            while not inner.done():
+                try:
+                    with anyio.CancelScope(shield=True):
+                        await asyncio.shield(inner)
+                except asyncio.CancelledError:
+                    continue  # 重复的原始取消 / 作用域退出重投递：继续等待
+                except Exception:
+                    break  # 普通 worker 异常：跳出排水循环，交给下方取回逻辑
+            if not inner.cancelled():
+                exc = inner.exception()
+                if exc is not None:
+                    logger.warning("worker exception during cancellation drain", exc_info=exc)
+            raise first_cancel
+    finally:
+        if child is not None:
+            child.close()

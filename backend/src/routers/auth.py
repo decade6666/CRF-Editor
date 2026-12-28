@@ -9,13 +9,14 @@ from sqlalchemy.orm import Session
 
 from src.config import is_production_env
 from src.database import get_session
-from src.dependencies import get_current_user
+from src.dependencies import _auth_unavailable, get_current_user
 from src.models.user import User
 from src.rate_limit import limit_auth_login, limit_self_password_change
+from src.services import system_recovery_auth as recovery_auth
 from src.services.auth_service import (
     change_own_password,
-    create_access_token,
     has_usable_password_hash,
+    refresh_access_token,
     verify_password,
 )
 from src.services.user_admin_service import is_reserved_admin_username
@@ -68,6 +69,10 @@ def _build_login_error(user: Optional[User]) -> HTTPException:
 async def login(request: Request, data: LoginRequest, session: Session = Depends(get_session)):
     """账号密码登录。"""
     limit_auth_login(request, data.username)
+    try:
+        context = recovery_auth.current_recovery_auth_context()
+    except recovery_auth.RecoveryAuthError:
+        raise _auth_unavailable()
     user = session.scalar(select(User).where(User.username == data.username))
     if not user and is_reserved_admin_username(data.username):
         user = session.scalar(select(User).where(func.trim(User.username) == data.username).order_by(User.id))
@@ -75,7 +80,11 @@ async def login(request: Request, data: LoginRequest, session: Session = Depends
         raise _build_login_error(user)
     if not verify_password(data.password, user.hashed_password):
         raise _build_login_error(None)
-    return TokenResponse(access_token=create_access_token(user.id, user.username, user.auth_version))
+    try:
+        access_token = refresh_access_token(user.id, user.username, user.auth_version, context=context)
+    except recovery_auth.RecoveryAuthError:
+        raise _auth_unavailable()
+    return TokenResponse(access_token=access_token)
 
 
 @router.put("/me/password", status_code=204)

@@ -17,15 +17,17 @@ No production token, account impersonation or Agent authority is used here.
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import contextlib
 import logging
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from src.config import AppConfig, get_config
 from src.services import system_backup_scheduler as scheduler
 from src.services import system_backup_service as engine
+from src.services import system_maintenance
 from src.services.system_backup_control import ControlStore, OperationOwner, RunView
 from src.services.system_backup_errors import (
     SYSTEM_BACKUP_BUSY,
@@ -38,6 +40,9 @@ logger = logging.getLogger("src.services.system_backup_worker")
 # Injectable seams kept as module attributes so tests supply synthetic clocks/stores.
 ControlFactory = Callable[[AppConfig], ControlStore]
 EngineRunner = Callable[..., Any]
+
+# Root maintenance ticket held by one running backup (capture, publication and cleanup).
+RUN_TICKET_KIND = "system_backup_run"
 
 
 def _default_control(config: AppConfig) -> ControlStore:
@@ -55,6 +60,12 @@ class _Job:
     run_id: str
     origin: str
     future: Any
+    ticket: Any = None
+    finished: concurrent.futures.Future = field(default_factory=concurrent.futures.Future)
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    # pending: not handed to a worker thread yet; running: queued for or running on that
+    # thread, which closes the ticket in finally; abandoned: settled before the handover.
+    state: str = "pending"
 
 
 class BackupHost:
@@ -100,7 +111,7 @@ class BackupHost:
 
     def busy(self) -> bool:
         with self._lock:
-            return self._job is not None and not self._job.future.done()
+            return self._job is not None and not self._job.finished.done()
 
     def start(self, config: AppConfig | None = None) -> None:
         """Create the durable control store and reconcile prior interrupted outcomes."""
@@ -112,7 +123,9 @@ class BackupHost:
         self.reconcile_startup()
 
     def stop_host(self) -> None:
-        self.stop.set()
+        # A submission that wins this lock publishes its job before shutdown can join it.
+        with self._lock:
+            self.stop.set()
         with _suppress_all():
             if self._loop is not None:
                 self._loop.call_soon_threadsafe(self.wake.set)
@@ -193,7 +206,10 @@ class BackupHost:
 
     def tick(self) -> None:
         """One scheduler tick: decide from durable state and claim at most one due run."""
-        if self.stop.is_set() or self.busy():
+        if self.stop.is_set():
+            return
+        self._release_expired_reviews()
+        if self.busy():
             return
         control = self.control()
         policy_state = control.get_policy()
@@ -212,14 +228,34 @@ class BackupHost:
             now_utc=now_utc,
             in_grace=in_grace,
         )
-        if decision.action == "claim" and decision.provenance is not None:
-            run = control.claim_due(local_date=decision.local_date, provenance=decision.provenance)
-            if run is not None:
-                self._submit(run.run_id, run.origin)
-        elif decision.action == "retry":
-            run = control.claim_due_retry(local_date=decision.local_date)
-            if run is not None:
-                self._submit(run.run_id, run.origin)
+        try:
+            if decision.action == "claim" and decision.provenance is not None:
+                run = control.claim_due(local_date=decision.local_date, provenance=decision.provenance)
+            elif decision.action == "retry":
+                run = control.claim_due_retry(local_date=decision.local_date)
+            else:
+                return
+        except SystemBackupError as exc:
+            # Another owner won before the claim committed. The next tick can try again.
+            if exc.code == SYSTEM_BACKUP_BUSY:
+                return
+            raise
+        if run is not None:
+            self._submit(run.run_id, run.origin)
+
+    def _release_expired_reviews(self) -> None:
+        """An expired restore preview must not keep its backup pinned until the next preview."""
+        try:
+            if self.control().has_expired_recovery_review():
+                from src.services.system_recovery_control import SystemRecoveryControl
+
+                recovery = SystemRecoveryControl(self._config)
+                try:
+                    recovery.sweep_expired_reviews()
+                finally:
+                    recovery.close()
+        except Exception:  # noqa: BLE001 - housekeeping must not stop the backup schedule
+            logger.warning("过期的恢复预览未能清理，下一轮重试", exc_info=True)
 
     def _in_grace(self) -> bool:
         if self._started_monotonic is None:
@@ -302,26 +338,81 @@ class BackupHost:
     def _submit(self, run_id: str, origin: str) -> None:
         if self._loop is None:
             raise SystemBackupError(SYSTEM_BACKUP_UNAVAILABLE, "系统备份服务当前不可用", 409)
-        with self._lock:
-            if self._job is not None and not self._job.future.done():
-                raise SystemBackupError(SYSTEM_BACKUP_BUSY, "已有备份任务在处理中，请稍后重试", 409)
-            future = asyncio.run_coroutine_threadsafe(self._run(run_id, origin), self._loop)
-            job = _Job(run_id=run_id, origin=origin, future=future)
-            self._job = job
-            future.add_done_callback(lambda _f, _job=job: self._settle(_job))
+        # A root ticket (never a child) taken before the host lock, while the caller's own
+        # request/scheduler ticket is still open: the drain refuses new work, not late work.
+        controller = system_maintenance.active_controller()
+        ticket: Any = None
+        admission_closed = False
+        if controller is not None:
+            try:
+                ticket = controller.acquire_root(RUN_TICKET_KIND)
+            except system_maintenance.AdmissionClosed:
+                admission_closed = True
+        job: _Job | None = None
+        try:
+            with self._lock:
+                # Stop takes precedence even when a previous worker is still finishing.
+                stopped = self.stop.is_set() or admission_closed
+                if not stopped and self._job is not None and not self._job.finished.done():
+                    if origin != "scheduled" or self._job.run_id == run_id:
+                        raise SystemBackupError(SYSTEM_BACKUP_BUSY, "已有备份任务在处理中，请稍后重试", 409)
+                elif not stopped:
+                    job = _Job(run_id=run_id, origin=origin, future=None, ticket=ticket)
+                    coroutine = self._run(job)
+                    try:
+                        future = asyncio.run_coroutine_threadsafe(coroutine, self._loop)
+                    except BaseException:
+                        coroutine.close()
+                        raise
+                    job.future = future
+                    self._job = job
+        except BaseException:
+            if ticket is not None:
+                ticket.close()
+            raise
+        if job is not None:
+            # A completed future may call _settle inline, which takes the same lock.
+            job.future.add_done_callback(lambda _f, _job=job: self._settle(_job))
+            return
+        if ticket is not None:
+            ticket.close()
+        if origin != "scheduled":
+            # The router owns terminalization of an unadmitted manual run.
+            raise SystemBackupError(SYSTEM_BACKUP_UNAVAILABLE, "系统备份服务当前不可用", 409)
+        # A previous worker can outlive its durable claim. Settle only this newly
+        # claimed attempt, outside the lock, without resetting the retry budget.
+        self.control().transition(
+            run_id,
+            to="interrupted",
+            error_code="SYSTEM_BACKUP_INTERRUPTED",
+            error_detail="备份已停止，未完成" if stopped else "已有备份任务仍在收尾，本次计划备份未启动",
+        )
 
     def _settle(self, job: _Job) -> None:
+        abandoned = False
+        with job.lock:
+            if job.state == "pending":
+                job.state = "abandoned"
+                abandoned = True
+        if abandoned:
+            # The worker thread never started: this caller owns the ticket's single close.
+            if job.ticket is not None:
+                job.ticket.close()
+            if not job.finished.done():
+                job.finished.set_result(None)
         with self._lock:
-            if self._job is job:
+            if self._job is job and job.finished.done():
                 self._job = None
         with _suppress_all():
             if self._loop is not None:
                 self._loop.call_soon_threadsafe(self.wake.set)
 
-    async def _run(self, run_id: str, origin: str) -> str:
+    async def _run(self, job: _Job) -> str:
         """Run one engine invocation in an executor with cancel-drain semantics."""
         from src.services.await_drain import await_with_drain
 
+        run_id = job.run_id
+        origin = job.origin
         loop = asyncio.get_running_loop()
         control = self.control()
         config = self._config
@@ -333,26 +424,42 @@ class BackupHost:
             return self._authorize_current_admin(control.get_run(run_id))
 
         def worker() -> str:
-            # Per-worker control connections; a fresh engine per run, no request session.
-            kwargs = {"stop": self.stop.is_set, "control": control}
-            if origin == "manual":
-                kwargs["authorize_manual"] = authorize_manual
-            result = self._engine_runner(config, run_id, **kwargs)
-            set_id = getattr(result, "set_id", result)
-            # D7: only a SCHEDULED run that actually completed triggers automatic retention,
-            # using the CURRENT external policy. It is part of this owned worker turn (no
-            # detached task); a cleanup failure never changes the completed backup's outcome.
-            if origin == "scheduled" and self._run_completed(control, run_id):
-                self._apply_scheduled_retention(config, control)
-            return set_id
+            with job.lock:
+                if job.state == "abandoned":
+                    return ""
+                job.state = "running"
+            try:
+                # Per-worker control connections; a fresh engine per run, no request session.
+                kwargs = {"stop": self.stop.is_set, "control": control}
+                if origin == "manual":
+                    kwargs["authorize_manual"] = authorize_manual
+                result = self._engine_runner(config, run_id, **kwargs)
+                set_id = getattr(result, "set_id", result)
+                # D7: only a SCHEDULED run that actually completed triggers automatic retention,
+                # using the CURRENT external policy. It is part of this owned worker turn (no
+                # detached task); a cleanup failure never changes the completed backup's outcome.
+                if origin == "scheduled" and self._run_completed(control, run_id):
+                    self._apply_scheduled_retention(config, control)
+                return set_id
+            finally:
+                # Only the thread that really ran the backup closes the ticket, after cleanup.
+                if job.ticket is not None:
+                    job.ticket.close()
+                if not job.finished.done():
+                    job.finished.set_result(None)
+                self._settle(job)
 
         future = loop.run_in_executor(None, worker)
+        with job.lock:
+            # A queued worker still runs after a cancel: it sees stop and settles the run.
+            if job.state == "pending":
+                job.state = "running"
         try:
             return await asyncio.shield(future)
         except asyncio.CancelledError:
             self.stop.set()
             try:
-                await await_with_drain(future)
+                await await_with_drain(future, track_child=False)
             except Exception:  # noqa: BLE001
                 logger.warning("备份任务在取消排水期间失败", exc_info=True)
             raise
@@ -366,13 +473,42 @@ class BackupHost:
             job = self._job
         if job is None:
             return
+        waiter = asyncio.wrap_future(job.finished)
+        waiter.add_done_callback(lambda done: done.cancelled() or done.exception())
         with contextlib.suppress(Exception):
-            await asyncio.wrap_future(job.future)
+            await asyncio.shield(waiter)
 
     async def shutdown(self) -> None:
         """Stop scheduling, request engine stop and drain the running job."""
         self.stop_host()
         await self.join()
+
+
+class BackupDrainAdapter:
+    """Typed stop-and-drain adapter for the backup host (not registered here).
+
+    No owner check: an accepted restore holds the durable owner slot itself. The host is
+    stopped, joined with the bounded remaining budget, and reported drained only when it
+    really owns no live job (``busy()`` is driven by the worker thread's completion).
+    """
+
+    name = "system_backup"
+
+    def __init__(self, host: BackupHost) -> None:
+        self._host = host
+
+    async def stop_and_drain(self, timeout: float) -> system_maintenance.AdapterDrainResult:
+        self._host.stop_host()
+        try:
+            await asyncio.wait_for(self._host.join(), timeout=max(0.0, float(timeout)))
+        except (asyncio.TimeoutError, TimeoutError):
+            pass
+        drained = not self._host.busy()
+        return system_maintenance.AdapterDrainResult(
+            backend=self.name,
+            drained=drained,
+            detail_code="" if drained else "timeout",
+        )
 
 
 # --- small injectable helpers ---------------------------------------------

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import stat
 import threading
@@ -50,6 +51,9 @@ from src.services.system_backup_errors import (
     SystemBackupError,
 )
 
+logger = logging.getLogger("src.services.system_backup_retention")
+
+CLEANUP_PIN_PURPOSE = "cleanup-latest-good"
 PREVIEW_TTL_SECONDS = 600.0
 MAX_PREVIEW_ROWS = 1000
 MAX_PREVIEW_BYTES = 256 * 1024
@@ -94,6 +98,26 @@ def _not_found() -> SystemBackupError:
 
 def _integrity(detail: str = "备份集缺失或校验失败，未删除任何内容") -> SystemBackupError:
     return SystemBackupError(SYSTEM_BACKUP_INTEGRITY_FAILED, detail, 422)
+
+
+class _CleanupStopped(Exception):
+    """Private cooperative stop signal; never a SystemBackupError or OSError."""
+
+
+def _stop_check(stop: Callable[[], bool]) -> Callable[[], None]:
+    def check() -> None:
+        if stop():
+            raise _CleanupStopped()
+
+    return check
+
+
+def _open_package(
+    directory: Path, expected_manifest_sha256: str, check: Callable[[], None] | None
+) -> reader.PackageReader:
+    if check is None:
+        return reader.open_package(directory, expected_manifest_sha256=expected_manifest_sha256)
+    return reader.open_package(directory, expected_manifest_sha256=expected_manifest_sha256, check=check)
 
 
 @dataclass(frozen=True)
@@ -163,6 +187,7 @@ class _StoredPreview:
     payload: dict[str, Any]
     warnings: tuple[dict[str, str], ...]
     created: float
+    recovery_epoch: str | None = None
 
 
 # --- catalog projection ----------------------------------------------------
@@ -265,7 +290,9 @@ def _set_directory(control: ControlStore, set_id: str) -> Path:
     return control.path.parent / "sets" / set_id
 
 
-def _verify_usable(control: ControlStore) -> tuple[SetDescriptor | None, set[str]]:
+def _verify_usable(
+    control: ControlStore, *, check: Callable[[], None] | None = None
+) -> tuple[SetDescriptor | None, set[str]]:
     """Content-verify every catalog-usable set; return the newest verified-good and the
     set of catalog-usable ids that FAILED verification (corrupt/missing/unknown).
 
@@ -278,9 +305,10 @@ def _verify_usable(control: ControlStore) -> tuple[SetDescriptor | None, set[str
     corrupt: set[str] = set()
     for descriptor in _usable_newest_first(control):
         try:
-            package = reader.open_package(
+            package = _open_package(
                 _set_directory(control, descriptor.set_id),
-                expected_manifest_sha256=descriptor.manifest_sha256,
+                descriptor.manifest_sha256,
+                check,
             )
         except (SystemBackupError, OSError):
             corrupt.add(descriptor.set_id)
@@ -292,7 +320,7 @@ def _verify_usable(control: ControlStore) -> tuple[SetDescriptor | None, set[str
 
 
 def build_verified_candidates(
-    control: ControlStore,
+    control: ControlStore, *, check: Callable[[], None] | None = None
 ) -> tuple[list[Candidate], SetDescriptor | None, list[dict[str, str]]]:
     """Retention eligibility over content-verified state (used by preview AND execution).
 
@@ -301,7 +329,7 @@ def build_verified_candidates(
     set can never make a sole older intact point eligible. When no safe point can be
     proven, the caller must select/delete nothing and surface the closed warning.
     """
-    last_good, corrupt = _verify_usable(control)
+    last_good, corrupt = _verify_usable(control, check=check)
     warnings: list[dict[str, str]] = []
     candidates = _candidates_with_latest(control, last_good, unverifiable=corrupt)
     if corrupt:
@@ -479,11 +507,13 @@ def build_preview(
     target_set_id: str | None = None,
     now: datetime | None = None,
     clock: Callable[[], float] = time.time,
+    check: Callable[[], None] | None = None,
 ) -> CleanupPreview:
     """Build one bounded preview bound to actor/policy/catalog and the exact candidate set."""
+    recovery_epoch = control.recovery_epoch()
     policy.validate()
     moment = now or datetime.now(timezone.utc)
-    candidates, _last_good, warnings = build_verified_candidates(control)
+    candidates, _last_good, warnings = build_verified_candidates(control, check=check)
     if operation == "delete":
         target = next((item for item in candidates if item.set_id == target_set_id), None)
         if target is None:
@@ -515,6 +545,7 @@ def build_preview(
             payload=payload,
             warnings=tuple(warnings),
             created=clock(),
+            recovery_epoch=recovery_epoch,
         )
     )
 
@@ -737,7 +768,9 @@ def _remove_set(config: AppConfig, control: ControlStore, descriptor: SetDescrip
 
 
 @contextmanager
-def _hold_last_good(config: AppConfig, control: ControlStore) -> Iterator[SetDescriptor | None]:
+def _hold_last_good(
+    config: AppConfig, control: ControlStore, *, check: Callable[[], None] | None = None
+) -> Iterator[SetDescriptor | None]:
     """Prove and durably protect the newest content-verified usable set across a clean.
 
     Holds the verified package reader lease (so a concurrent removal cannot win) AND a
@@ -745,18 +778,19 @@ def _hold_last_good(config: AppConfig, control: ControlStore) -> Iterator[SetDes
     no safe point can be established. Every release path unlatches the reader first and
     then the pin; a crash leaves the pin in place, which only over-protects.
     """
-    last_good, _corrupt = _verify_usable(control)
+    last_good, _corrupt = _verify_usable(control, check=check)
     if last_good is None:
         yield None
         return
     pin_id: int | None = None
     package: reader.PackageReader | None = None
     try:
-        pin_id = control.pin_set(last_good.set_id, purpose="cleanup-latest-good")
+        pin_id = control.pin_set(last_good.set_id, purpose=CLEANUP_PIN_PURPOSE)
         try:
-            package = reader.open_package(
+            package = _open_package(
                 _set_directory(control, last_good.set_id),
-                expected_manifest_sha256=last_good.manifest_sha256,
+                last_good.manifest_sha256,
+                check,
             )
         except (SystemBackupError, OSError):
             # Lost the verified point between checks: report no proven point.
@@ -774,10 +808,35 @@ def _hold_last_good(config: AppConfig, control: ControlStore) -> Iterator[SetDes
 def _release_pin(control: ControlStore, pin_id: int | None) -> None:
     if pin_id is None:
         return
+    for attempt in range(2):
+        try:
+            control.release_pin(pin_id)
+            return
+        except SystemBackupError as exc:
+            if attempt == 1:
+                logger.warning("system backup cleanup pin release failed: reason=%s", exc.code)
+
+
+def remove_stale_cleanup_pins(config: AppConfig) -> int:
+    """Remove leftover cleanup pins once at a normal start.
+
+    Called under the exclusive process lifecycle lock before the backup host and requests
+    start: no cleanup in this process can own a pin yet, and the lock excludes any other
+    process, so every ``cleanup-latest-good`` pin present is a crash leftover.
+    """
+    control: ControlStore | None = None
     try:
-        control.release_pin(pin_id)
-    except SystemBackupError:
-        pass
+        control = ControlStore(config)
+        return control.release_pins_with_purpose(CLEANUP_PIN_PURPOSE)
+    except SystemBackupError as exc:
+        logger.warning("system backup stale cleanup pins not removed: reason=%s", exc.code)
+        return 0
+    except Exception as exc:  # noqa: BLE001 - startup must never fail on stale pin cleanup
+        logger.warning("system backup stale cleanup pins not removed: reason=%s", type(exc).__name__)
+        return 0
+    finally:
+        if control is not None:
+            control.close()
 
 
 def cleanup(
@@ -800,6 +859,8 @@ def cleanup(
     can sacrifice the sole good point; if none can be proven, nothing is deleted.
     """
     stored = _load_preview(preview_id, preview_hash_value, actor=actor, operation=operation, clock=clock)
+    if control.recovery_epoch() != stored.recovery_epoch:
+        raise _mismatch()
     _recheck_catalog_generation(control, stored)
     if operation == "delete":
         if stored.target_set_id is None:
@@ -887,7 +948,7 @@ def protect_latest(control: ControlStore) -> int | None:
     latest, _corrupt = _verify_usable(control)
     if latest is None:
         return None
-    return control.pin_set(latest.set_id, purpose="cleanup-latest-good")
+    return control.pin_set(latest.set_id, purpose=CLEANUP_PIN_PURPOSE)
 
 
 @dataclass(frozen=True)
@@ -924,63 +985,72 @@ def run_scheduled_retention(
     the newest content-verified usable set proven+pinned+leased (D2) through the unlink. It
     never evicts a manual set, never pre-deletes to fit a capture, and selects/deletes nothing
     (with the closed ``SYSTEM_BACKUP_NO_SAFE_POINT`` warning) when no safe point can be proved.
-    A stop request between sets leaves an honest partial result.
+    A stop request between sets leaves an honest partial result; a stop while hashing ends
+    early without classifying a good set as corrupt, releasing the reader and pin first.
     """
     policy = _policy_from_control(control)
     policy.validate()
     moment = now or datetime.now(timezone.utc)
-    # Preview exactly as the confirmed endpoint would, so the same closed guards apply.
-    preview = build_preview(control, policy, actor=_SYSTEM_ACTOR, operation="cleanup", now=moment)
-    warnings: list[dict[str, str]] = list(preview.warnings)
-    eligible_ids = [item["id"] for item in preview.to_payload()["eligible"]]
-    if not eligible_ids:
+    check = _stop_check(stop) if stop is not None else None
+    warnings: list[dict[str, str]] = []
+    try:
+        # Preview exactly as the confirmed endpoint would, so the same closed guards apply.
+        preview = build_preview(control, policy, actor=_SYSTEM_ACTOR, operation="cleanup", now=moment, check=check)
+        # Nothing confirms this preview later, so it never stays stored, whatever follows.
         with _PREVIEW_LOCK:
             _PREVIEWS.pop(preview.preview_id, None)
-        safe = not any(item["code"] == "SYSTEM_BACKUP_NO_SAFE_POINT" for item in warnings)
-        return AutomaticRetentionOutcome(
-            applied=safe,
-            removed_ids=(),
-            cleanup_complete=safe,
-            warnings=tuple(warnings),
-        )
-
-    removed: list[str] = []
-    cleanup_complete = True
-    with _hold_last_good(config, control) as last_good:
-        candidates, _verified, verified_warnings = build_verified_candidates(control)
-        warnings = _merge_warnings(warnings, verified_warnings)
-        if last_good is None and candidates:
-            warnings = _merge_warnings(warnings, [_no_safe_point_warning()])
-            with _PREVIEW_LOCK:
-                _PREVIEWS.pop(preview.preview_id, None)
+        warnings = list(preview.warnings)
+        eligible_ids = [item["id"] for item in preview.to_payload()["eligible"]]
+        if not eligible_ids:
+            safe = not any(item["code"] == "SYSTEM_BACKUP_NO_SAFE_POINT" for item in warnings)
             return AutomaticRetentionOutcome(
-                applied=False, removed_ids=(), cleanup_complete=False, warnings=tuple(warnings)
+                applied=safe,
+                removed_ids=(),
+                cleanup_complete=safe,
+                warnings=tuple(warnings),
             )
-        for set_id in eligible_ids:
-            if stop is not None and stop():
-                cleanup_complete = False
-                break
-            candidate = next((item for item in candidates if item.set_id == set_id), None)
-            if candidate is None or candidate.protected_reasons or candidate.origin != "scheduled":
-                cleanup_complete = False
-                continue
-            descriptor = _descriptor_for(control, set_id)
-            if descriptor is None:
-                cleanup_complete = False
-                continue
-            try:
-                ok, _residual = _remove_set(config, control, descriptor)
-            except SystemBackupError as exc:
-                if exc.code in {"SYSTEM_BACKUP_PROTECTED", "SYSTEM_BACKUP_UNSUPPORTED"}:
+        removed: list[str] = []
+        cleanup_complete = True
+        with _hold_last_good(config, control, check=check) as last_good:
+            candidates, _verified, verified_warnings = build_verified_candidates(control, check=check)
+            warnings = _merge_warnings(warnings, verified_warnings)
+            if last_good is None and candidates:
+                warnings = _merge_warnings(warnings, [_no_safe_point_warning()])
+                return AutomaticRetentionOutcome(
+                    applied=False, removed_ids=(), cleanup_complete=False, warnings=tuple(warnings)
+                )
+            for set_id in eligible_ids:
+                if stop is not None and stop():
+                    cleanup_complete = False
+                    break
+                candidate = next((item for item in candidates if item.set_id == set_id), None)
+                if candidate is None or candidate.protected_reasons or candidate.origin != "scheduled":
                     cleanup_complete = False
                     continue
-                raise
-            if ok:
-                removed.append(set_id)
-            else:
-                cleanup_complete = False
-    with _PREVIEW_LOCK:
-        _PREVIEWS.pop(preview.preview_id, None)
+                descriptor = _descriptor_for(control, set_id)
+                if descriptor is None:
+                    cleanup_complete = False
+                    continue
+                try:
+                    ok, _residual = _remove_set(config, control, descriptor)
+                except SystemBackupError as exc:
+                    if exc.code in {"SYSTEM_BACKUP_PROTECTED", "SYSTEM_BACKUP_UNSUPPORTED"}:
+                        cleanup_complete = False
+                        continue
+                    raise
+                if ok:
+                    removed.append(set_id)
+                else:
+                    cleanup_complete = False
+    except _CleanupStopped:
+        # Raised only while hashing, so before the first deletion. The last-good context has
+        # already released its reader and pin; warnings of finished passes are kept.
+        return AutomaticRetentionOutcome(
+            applied=True,
+            removed_ids=(),
+            cleanup_complete=False,
+            warnings=tuple(warnings),
+        )
     return AutomaticRetentionOutcome(
         applied=True,
         removed_ids=tuple(removed),

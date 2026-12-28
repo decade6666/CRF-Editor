@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 import stat
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -424,16 +425,27 @@ def _open_member(base: Path, logical_name: str) -> int:
     return descriptor
 
 
-def _hash_member(base: Path, entry: manifest_module.ManifestEntry) -> None:
+def _hash_member(
+    base: Path,
+    entry: manifest_module.ManifestEntry,
+    *,
+    check: Callable[[], None] | None = None,
+) -> None:
     """Bounded fd hashing: fixed <=1MiB reads, exact size+hash, never returns bytes."""
+    if check is not None:
+        check()
     descriptor = _open_member(base, entry.logical_name)
     try:
+        if check is not None:
+            check()
         before = os.fstat(descriptor)
         if before.st_size != entry.byte_count:
             raise _integrity()
         digest = hashlib.sha256()
         total = 0
         while True:
+            if check is not None:
+                check()
             chunk = os.read(descriptor, _STREAM_CHUNK)
             if not chunk:
                 break
@@ -452,9 +464,16 @@ def _hash_member(base: Path, entry: manifest_module.ManifestEntry) -> None:
         after.st_ino,
     ):
         raise _integrity()
+    if check is not None:
+        check()
 
 
-def _verify_sealed_members(directory: Path, manifest: manifest_module.BackupManifest) -> None:
+def _verify_sealed_members(
+    directory: Path,
+    manifest: manifest_module.BackupManifest,
+    *,
+    check: Callable[[], None] | None = None,
+) -> None:
     """Verify every declared member exactly; also accept the set's own ``manifest.json``.
 
     ``system_backup_manifest.verify_members`` treats any undeclared file as corruption,
@@ -463,29 +482,63 @@ def _verify_sealed_members(directory: Path, manifest: manifest_module.BackupMani
     The recovery database is hashed through a bounded descriptor, never read whole.
     """
     expected = {entry.logical_name: entry for entry in manifest.entries}
-    base = Path(os.path.abspath(directory))
-    actual: set[str] = set()
-    for dirpath, dirnames, filenames in os.walk(base):
-        current = Path(dirpath)
-        for name in dirnames:
-            actual.add(str((current / name).relative_to(base)).replace(os.sep, "/"))
-        for name in filenames:
-            relative = str((current / name).relative_to(base)).replace(os.sep, "/")
-            if relative == "manifest.json":
-                continue
-            actual.add(relative)
-    for name, entry in expected.items():
-        if name not in actual:
-            raise _integrity("备份成员缺失")
-        _hash_member(base, entry)
     declared_dirs: set[str] = set()
     for name in expected:
+        if check is not None:
+            check()
         parts = name.split("/")
-        declared_dirs |= {"/".join(parts[: index + 1]) for index in range(len(parts) - 1)}
-    for name in actual:
-        if name in expected or name in declared_dirs:
-            continue
+        for index in range(len(parts) - 1):
+            if check is not None:
+                check()
+            declared_dirs.add("/".join(parts[: index + 1]))
+    base = Path(os.path.abspath(directory))
+    actual: set[str] = set()
+    undeclared_seen = False
+    walker = os.walk(base)
+    try:
+        for dirpath, dirnames, filenames in walker:
+            if check is not None:
+                check()
+            current = Path(dirpath)
+            kept: list[str] = []
+            for name in dirnames:
+                if check is not None:
+                    check()
+                relative = str((current / name).relative_to(base)).replace(os.sep, "/")
+                if relative in expected or relative in declared_dirs:
+                    actual.add(relative)
+                    kept.append(name)
+                else:
+                    undeclared_seen = True
+            dirnames[:] = kept
+            for name in filenames:
+                if check is not None:
+                    check()
+                relative = str((current / name).relative_to(base)).replace(os.sep, "/")
+                if relative == "manifest.json":
+                    continue
+                if relative in expected or relative in declared_dirs:
+                    actual.add(relative)
+                else:
+                    undeclared_seen = True
+    finally:
+        walker.close()
+    for name, entry in expected.items():
+        if check is not None:
+            check()
+        if name not in actual:
+            raise _integrity("备份成员缺失")
+        if check is not None:
+            check()
+            _hash_member(base, entry, check=check)
+        else:
+            _hash_member(base, entry)
+    if check is not None:
+        check()
+    if undeclared_seen:
         raise _integrity("备份包含未声明的成员")
+    if check is not None:
+        check()
 
 
 def verify_sealed_members(directory: Path, manifest: manifest_module.BackupManifest) -> None:
@@ -498,13 +551,18 @@ def open_package(
     *,
     expected_manifest_sha256: str,
     max_manifest_bytes: int | None = None,
+    check: Callable[[], None] | None = None,
 ) -> PackageReader:
     """Verify the sealed set's manifest+members and pin it under the shared read lease.
 
     The matching shared read lease is acquired BEFORE any manifest/member verification
     and held for the usable reader lifetime; every validation/cancel/error path releases
     it, so a concurrent set removal can never win between verification and the pin.
+    An optional ``check`` callback is invoked cooperatively around manifest reads and
+    member hashing; blocking syscalls between callbacks remain uninterruptible.
     """
+    if check is not None:
+        check()
     directory = Path(os.path.abspath(directory))
     if not isinstance(expected_manifest_sha256, str) or len(expected_manifest_sha256) != 64:
         raise _invalid()
@@ -526,11 +584,22 @@ def open_package(
     lease_context.__enter__()
     lease = _LeaseTicket(lease_context)
     try:
+        if check is not None:
+            check()
         blob = storage.read_file_verified(manifest_path, expected_sha256=expected_manifest_sha256, expected_bytes=size)
+        if check is not None:
+            check()
         manifest = manifest_module.parse_manifest(blob, max_bytes=cap)
+        if check is not None:
+            check()
         if manifest.set_id != directory.name:
             raise _integrity()
-        _verify_sealed_members(directory, manifest)
+        if check is not None:
+            _verify_sealed_members(directory, manifest, check=check)
+        else:
+            _verify_sealed_members(directory, manifest)
+        if check is not None:
+            check()
     except BaseException:
         lease.release()
         raise

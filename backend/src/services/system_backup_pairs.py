@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from sqlalchemy import create_engine, event, insert, text
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import URL, Engine
 from sqlalchemy.orm import Session
 
 from src.models.design_baseline import DesignBaseline, DesignBaselineArtifact
@@ -95,7 +95,7 @@ def _connect(database: Path) -> Engine:
     path = Path(database)
     if not path.is_file() or path.is_symlink():
         raise SystemBackupError(SYSTEM_BACKUP_INTEGRITY_FAILED, "备份数据库不可读取", 422)
-    engine = create_engine(f"sqlite+pysqlite:///{path}", connect_args={"check_same_thread": False})
+    engine = create_engine(URL.create("sqlite+pysqlite", database=str(path)), connect_args={"check_same_thread": False})
 
     @event.listens_for(engine, "connect")
     def _configure(connection: Any, _record: Any) -> None:
