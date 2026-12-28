@@ -349,4 +349,4 @@
 
 ## 2026-12-28 — code-slimming
 
-Word rendering now iterates rows and reuses fixed grids; ordinary Logo failures warn while frozen generation fails closed. Generation raises and failed downloads clean up in one place. Hashed build assets use immutable caching, static-only gzip remains an opt-in deployment example. Reordering reads only IDs to validate scope. Shared admin helpers preserve subscription cleanup and session guards. Historical file/worktree cleanup is not part of these code changes. Evidence and remaining limits: `.trellis/tasks/12-22-code-slimming/implement.md`.
+Word rendering now iterates rows and reuses fixed grids; ordinary Logo failures warn while frozen generation fails closed. Generation raises and failed downloads clean up in one place. Hashed build assets use immutable caching, static-only gzip remains an opt-in deployment example. Reordering reads only IDs to validate scope. Shared admin helpers preserve subscription cleanup and session guards. Historical file/worktree cleanup is not part of these code changes. Evidence and remaining limits: `.trellis/tasks/archive/2026-12/12-22-code-slimming/implement.md`.
