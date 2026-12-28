@@ -11,7 +11,7 @@ Less frontend code, one implementation of each shared behavior, and no visible c
 1. Remove the 28 custom properties in `styles/main.css` that nothing reads, in both light and dark blocks: `--color-accent-{hover,subtle}`, `--color-info{,-bg,-border,-text}`, `--color-primary-light`, `--color-{success,warning}-{bg,border,text}`, `--font-xs`, `--indigo-{50,400,500,600}`, `--radius-xl`, `--shadow-{md,lg,page}`, `--space-{xs,sm,md,lg,xl,2xl}`. Re-check each for `var()` use first, including inside other properties.
 2. One shared helper for "session expired or token replaced in another tab", used by `useQuickHistoryControls.js`, `useDesignBaselines.js`, `useQuickHistorySafety.js`, `useDesignBaselineComparison.js` and `useSystemBackups.js`. Each caller keeps its own reset steps and their order, and still unsubscribes on dispose. `App.vue` stays as is.
 3. One definition each for request-ID generation (`newRequestId` / `newBackupRequestId`), `failureText`, and the backup download size cap (`useApi.js` / `useSystemBackups.js`). Existing exported names that tests import stay available.
-4. **Only if the user approves deleting their dedicated tests:** remove `candidateDisplayText`, `DB_TYPE_OTHER`, `buildFinalProjectDeleteConfirmMessage`, `readRowHeightOverrides` and `samePolicyBody`, which only tests use. Otherwise leave them.
+4. Approved 2026-12-28, including only corresponding assertions in mixed tests: remove `candidateDisplayText`, `DB_TYPE_OTHER`, `buildFinalProjectDeleteConfirmMessage`, `readRowHeightOverrides` and `samePolicyBody`, which only tests use. Preserve live row-height clamping coverage.
 
 ## Acceptance criteria
 

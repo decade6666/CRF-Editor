@@ -17,7 +17,7 @@ Exporting a large project finishes in a fraction of the time and produces the sa
 1. Remove the repeated scans at `export_service.py` `_apply_cell_borders` loop (~2705), visit flow table (~1386–1459), `_add_log_row` / `_add_label_row` / `_add_field_row` (~1927–2008) and `_add_inline_table` (~2136–2203). Iterate the row's own cells or take the list once per table. Do not patch python-docx globally.
 2. Delete unreferenced code: `_add_fill_line_run`, `_apply_cover_page_table_style`, `render_default_html`, `WidthToken`, and unused imports and variables in the owned files.
 3. `export_project_to_word` raises on failure instead of returning `False`; it still returns `True` on success. Update both callers (`routers/export.py`, `frozen_render_service.py`). HTTP status, `detail` and `code` stay the same, and the temp file is removed on every failure path through one cleanup point.
-4. A header logo that cannot be inserted logs a warning. The export still succeeds.
+4. Only ordinary header logo insertion failures warn and continue; frozen originals must still fail. Preserve distinct generation and validation 500 bodies. User approved updating the generation-failure mock to raise, preserving assertions.
 5. Replace `getattr(x, "col", default)` with direct access only where `x` is always one of our ORM objects. Keep `or` fallbacks that handle NULL.
 
 ## Acceptance criteria

@@ -2,7 +2,7 @@
 
 Parent: `12-22-code-slimming` (ownership map and session rules).
 
-**Blocked until `11-15-system-backup-recovery` is merged into `main`.** Do not start or create a worktree before then. All names below were found on `5ef0335`; re-scan after the merge, because C8 may have started using them.
+C8 is on main via 190c762 (first-parent, archived e18a39e); no separate merge required. All names below were found on `5ef0335`; re-scan after the merge, because C8 may have started using them.
 
 ## Goal
 
@@ -10,7 +10,7 @@ Finish the cleanup in files that C8 is changing now, and settle code that only t
 
 ## Requirements
 
-1. Delete if still unreferenced: `background_jobs.py` `system_backup_available`; `system_backup_inventory.py` `_refuse_nonregular`, `_open_regular`.
+1. Keep live `system_backup_available` (background_jobs.py:382). Delete if still unreferenced: `system_backup_inventory.py` `_refuse_nonregular`, `_open_regular`.
 2. Remove unused imports and variables in the former C8 files, such as `database.py` and `routers/import_docx.py`. Remove repeated local `import logging` / `import re` in `database.py`. Migration behavior stays unchanged.
 3. Classify each item referenced only by tests as *used by C8*, *kept on purpose* or *dead*, and show the user the table. Remove a dead item and its dedicated tests only after approval:
    - `system_backup_*`: `with_changes`, `release_active_owner`, `attempts_for`, `file_bytes`, `active_projects`, `list_records`, `reset_previews`, `reset_policy_previews`, `protect_latest`, `make_tick`, `startup_grace_remaining`, `control_path`, `remove_known_tree`, `RunIdentity`, `acquire_owner`, `system_provenance_available`

@@ -9,7 +9,7 @@ Make Word export and page loads faster, and remove code and files that have no e
 - Word export, 60 forms / 1500 fields / 15 visits: 17.2 s; a prototype that caches table cells took 4.9 s with byte-identical document parts. Excludes LibreOffice page numbers.
 - First page load transfers 1705 KB uncompressed (495 KB gzipped). An unchanged asset is re-sent in full on revalidation (200, 904 KB).
 - 19 backend definitions have no reference anywhere (~222 lines); 26 more are referenced only by tests (~299 lines).
-- C8 is being written in `/home/decade/crf-editor-c8-exec` (uncommitted). It modifies the files listed under "C8 files" below.
+- C8 landed as 190c762 (archive e18a39e). All seven task directories are tracked in 6ff452c. See implement.md for the approved relay and progress.
 
 ## Children and file ownership
 
@@ -22,7 +22,7 @@ Each file has exactly one writer. A child that needs a file outside its row stop
 | `12-22-backend-cleanup` | remaining `backend/src` files named in its PRD, and their tests | now |
 | `12-22-frontend-cleanup` | `frontend/src`, `frontend/tests` | now |
 | `12-22-repo-residue` | tracked logs, plans, temp files, local settings, old worktrees; no source code | now; every deletion needs the user's confirmation |
-| `12-22-post-c8-cleanup` | C8 files and all `system_backup_*` files | only after C8 is merged into `main` |
+| `12-22-post-c8-cleanup` | C8 files and all `system_backup_*` files | now; main.py remains asset-only |
 
 **C8 files, off limits to the first five** (except `serve_asset`): `main.py`, `background_jobs.py`, `database.py`, `dependencies.py`, `routers/{agent_access,agent_tools,auth,import_docx}.py`, `services/{auth_service,await_drain,design_revision_service,docx_screenshot_service,project_profile_service,system_backup_*}.py`, and the tests C8 has modified.
 
@@ -30,8 +30,7 @@ Each file has exactly one writer. A child that needs a file outside its row stop
 
 ## Rules for every child session
 
-- These task directories are untracked in the main checkout, so a new worktree will not contain them. Read and update them at `/home/decade/CRF-Editor/.trellis/tasks/<child>/`, and run `task.py start <child>` from the main checkout. The active-task pointer is per session, so parallel sessions do not clash.
-- Code work happens in its own worktree and branch from `main`. Never edit source in the main checkout: it holds unrelated uncommitted Trellis migration changes.
+- This relay uses one dedicated integration worktree on `task/code-slimming`. Only the lead tracks tasks and integrates there. No writes in the original checkout.
 - Use `~/.venvs/crf-editor/bin/python`. Fresh frontend worktrees need `npm ci`.
 - Do not touch: permission checks, revision preconditions, backup integrity checks, transaction rollback, database migrations.
 - Commit, merge, push, worktree removal and file deletion each need the user's explicit authorization in that session.

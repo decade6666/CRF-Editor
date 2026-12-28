@@ -18,7 +18,7 @@ Less backend code to read, with identical API behavior.
 
 ## Acceptance criteria
 
-- [ ] Every deleted name has zero remaining references, re-checked against current `main` and against `/home/decade/crf-editor-c8-exec`.
+- [ ] Every deleted name has zero remaining references, re-checked against current `main` and against integrated C8 (190c762).
 - [ ] The ruff command above reports nothing for the listed files apart from intentional re-exports.
 - [ ] Reorder tests cover success, duplicate, foreign and incomplete ID lists; import tests cover all three endpoints for each error type.
 - [ ] No existing test assertion is changed or removed. Full backend suite passes; coverage is at least 80% and not below the pre-change figure.
