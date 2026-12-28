@@ -239,18 +239,16 @@ def _remove_temp_file(path: str) -> None: ...   # best-effort unlink: logs a war
 
 ### 3. Contracts
 
-- `ExportService.export_project_to_word` must keep `except ExportError: raise` **immediately before** its catch-all (`except Exception: logger.exception(...); return False`). Without it the coded error becomes `False` and the route degrades it to a generic 500.
-- The route cleans up and re-raises: `except ExportError as exc: logger.warning("导出Word文档失败：%s", exc.message); _remove_temp_file(tmp_path); raise`.
-- `except HTTPException: raise` stays first — project/permission errors keep their own status codes.
+- Word export returns `True` on success. Propagate `ExportError` unchanged before logging and re-raising unexpected failures. The route preserves HTTP exceptions and coded errors; the frozen renderer translates failures at its own boundary.
 - Response shape is `{"detail": <具体原因>, "code": <稳定错误码>}` with `exc.status_code` (400 for data incompatibility), the same shape as `ProjectImportError`. The frontend shows `err.detail` (`App.vue` exportWord: `'导出失败: ' + (err.detail || '未知错误')`). A new failure kind adds an `_EXPORT_ERROR_CODES` entry, not a new route branch.
-- Every failure path removes the temp `.docx`: `if not ok` (unlink → 500 「导出失败，请检查项目数据是否完整」), output validation failure (unlink → 500 「导出失败: <reason>」), `ExportError` (`_remove_temp_file` → re-raise), unknown exception (`_remove_temp_file` → 500 「导出失败，请稍后重试或联系管理员」). Success returns a `FileResponse` whose `BackgroundTask(os.unlink, tmp_path)` removes it after streaming.
+- Every failure path removes the temp `.docx`: generation exception (unlink → 500 「导出失败，请检查项目数据是否完整」), output validation failure (unlink → 500 「导出失败: <reason>」), `ExportError` (`_remove_temp_file` → re-raise), unknown exception (`_remove_temp_file` → 500 「导出失败，请稍后重试或联系管理员」). Success returns a `FileResponse` whose `BackgroundTask(os.unlink, tmp_path)` removes it after streaming.
 
 ### 4. Validation & Error Matrix
 
 | Condition | Expected behavior |
 | --- | --- |
 | Service raises `ExportError` (e.g. invalid `annotation_positions`) | 400, body `{"detail": "<具体原因>", "code": "EXPORT_DATA_INCOMPATIBLE"}`, temp file removed |
-| Other failures still return `False` from the service | 500 「导出失败，请检查项目数据是否完整」, temp file removed |
+| Unexpected exception from the generation call | 500 「导出失败，请检查项目数据是否完整」, temp file removed |
 | Output validation fails | 500 「导出失败: <reason>」, temp file removed |
 | Route raises `HTTPException` (401/404/…) | Passed through unchanged |
 | Any other exception | 500 「导出失败，请稍后重试或联系管理员」, stack logged once by the route, temp file removed |
@@ -295,13 +293,16 @@ except ExportError:
     raise
 except Exception:
     logger.exception("导出失败 project_id=%s", project_id)
-    return False
+    raise
 
-# Route: clean up the temp file, then re-raise; main.py formats {detail, code}
+# Route: main.py formats {detail, code}; the FileResponse owns cleanup only after successful construction.
 except ExportError as exc:
     logger.warning("导出Word文档失败：%s", exc.message)
-    _remove_temp_file(tmp_path)
     raise
+# ... other exception translations ...
+finally:
+    if response is None:
+        _remove_temp_file(tmp_path)
 ```
 
 ---

@@ -23,4 +23,13 @@ Finish the cleanup in files that C8 is changing now, and settle code that only t
 - [ ] Upgrading an old database and starting twice gives the same schema and data as before the change.
 - [ ] Full backend suite passes; coverage is at least 80% and not below the pre-change figure.
 
-## Handoff
+## Handoff — 190c762 integrated, archive e18a39e
+
+| Disposition | Names | Evidence / rationale |
+| --- | --- | --- |
+| Used by C8 | `file_bytes`, `remove_known_tree` | `system_recovery_protection.py:587`, `system_recovery_rollback_proof.py:147,178` |
+| Keep | `with_changes`, `release_active_owner`, `attempts_for`, `list_records`, `reset_previews`, `reset_policy_previews` | Policy fixtures, owner and retry probes, bounded reader and test isolation |
+| Keep | `plan_unified_table_width`, `restorable_design_hash`, `invalidate_project_design`, `windows_worker_job`, `save_config`, `decision_allows_publication` | Cross-stack parity, codec and revision contracts, platform coverage, file mutation inventory and separate release policy. No current runtime call found; do not infer safe removal. |
+| No production reference found; retirement candidates only | `active_projects`, `protect_latest`, `make_tick`, `startup_grace_remaining`, `control_path`, `RunIdentity`, `acquire_owner`, `system_provenance_available`, `policy_to_control`, `no_store`, `update_inline_mark`, `_set_task` | Test references; require separate approval before deleting any code or tests. |
+
+All 26 retained. `system_backup_available` remains live. 190 targeted cases passed, including restart and migration paths.

@@ -16,9 +16,9 @@ Returning users stop re-downloading unchanged frontend files, and first loads th
 
 ## Requirements
 
-1. A successful response for a hashed asset name sends `Cache-Control: public, max-age=31536000, immutable`. Names without a hash keep `no-cache, must-revalidate`; 400 and 404 responses never get the long cache.
+1. Approved 2026-12-28: `frontend/vite.config.js` emits `dist/asset-manifest.json`. Match only listed assets; fall back to revalidation if missing or corrupt. A successful response for a listed asset sends `Cache-Control: public, max-age=31536000, immutable`. Names without a hash keep `no-cache, must-revalidate`; 400 and 404 responses never get the long cache.
 2. Path checks and security headers in `serve_asset` stay unchanged.
-3. The Nginx example enables gzip for JavaScript, CSS, SVG and JSON only, with a minimum size, for proxied responses, in each active or commented server block that needs it. ZIP, DOCX and database downloads are not compressed.
+3. The Nginx example enables gzip for JavaScript, CSS, SVG and JSON only, with a minimum size, for proxied static assets only, never dynamic API responses, in each active or commented server block that needs it. ZIP, DOCX and database downloads are not compressed.
 4. No gzip middleware in the backend.
 5. Edit only `serve_asset` and its helper in `main.py`. Before starting, check that C8's diff to `main.py` does not touch them.
 

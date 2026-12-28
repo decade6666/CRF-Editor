@@ -18,7 +18,7 @@ Each file has exactly one writer. A child that needs a file outside its row stop
 | Child | Owns | Can start |
 |---|---|---|
 | `12-22-export-speedup` | `services/export_service.py`, `field_rendering.py`, `width_planning.py`, `frozen_render_service.py`, `routers/export.py`; `tests/test_export_*.py` | now |
-| `12-22-asset-delivery` | `backend/main.py` (`serve_asset` only), `deploy/nginx/crf-editor.conf.example`; `tests/test_utils.py`, `tests/test_app_security.py` | now |
+| `12-22-asset-delivery` | `backend/main.py` (`serve_asset` and its cache helpers only), `frontend/vite.config.js` (approved manifest), `deploy/nginx/crf-editor.conf.example`, `backend/tests/test_asset_delivery.py`; run existing utility/security tests unchanged | now |
 | `12-22-backend-cleanup` | remaining `backend/src` files named in its PRD, and their tests | now |
 | `12-22-frontend-cleanup` | `frontend/src`, `frontend/tests` | now |
 | `12-22-repo-residue` | tracked logs, plans, temp files, local settings, old worktrees; no source code | now; every deletion needs the user's confirmation |
@@ -30,18 +30,18 @@ Each file has exactly one writer. A child that needs a file outside its row stop
 
 ## Rules for every child session
 
-- This relay uses one dedicated integration worktree on `task/code-slimming`. Only the lead tracks tasks and integrates there. No writes in the original checkout.
+- This relay uses one dedicated integration worktree on `task/slim-exec`; `task/code-slimming` holds the unchanged product baseline. Only the lead tracks tasks and integrates there. No writes in the original checkout.
 - Use `~/.venvs/crf-editor/bin/python`. Fresh frontend worktrees need `npm ci`.
 - Do not touch: permission checks, revision preconditions, backup integrity checks, transaction rollback, database migrations.
 - Commit, merge, push, worktree removal and file deletion each need the user's explicit authorization in that session.
 
 ## Integration (parent session)
 
-Merge in any order among the first five; re-check `main` before each merge. After the last one: full backend and frontend suites, coverage not below baseline and at least 80%, `ruff format --check`, frontend lint and build, `research/export_check.py` against the pre-change baseline, then the shared docs and one change-log entry.
+Verify all slices together in `task/slim-exec`. Re-check `main` before any separately authorized merge and repeat acceptance on integrated `main`: full backend and frontend suites, coverage not below baseline and at least 80%, `ruff format --check`, frontend lint and build, `research/export_check.py` against the pre-change baseline, then the shared docs and one change-log entry.
 
 ## Acceptance criteria
 
-- [ ] Every child is accepted, or explicitly deferred by the user.
+- [x] All five code slices passed task-tree checks; the user explicitly deferred repository residue removal. Deployment target: Linux with browser validation; no Windows or native Office acceptance required.
 - [ ] On the integrated `main`, both eCRF and aCRF exports match the baseline part for part and take at most half the baseline time on the same machine.
 - [ ] A second page load does not re-download hashed assets.
 - [ ] Full suites, coverage, format, lint and build pass on the integrated `main`.
