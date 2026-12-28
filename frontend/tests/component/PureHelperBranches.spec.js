@@ -33,7 +33,6 @@ import {
   CANDIDATE_STATE_ADDED,
   candidateTexts,
   buildAutocompleteCandidates,
-  candidateDisplayText,
   hydrateEditorFromCandidate,
   buildCopyVariableName,
   findOidConflict,
@@ -409,8 +408,6 @@ describe('fieldDefinitionAutocomplete', () => {
 
   it('exposes candidate texts and display triples', () => {
     expect(candidateTexts(defs[0])).toEqual(['VISIT_DATE', '访视日期'])
-    expect(candidateDisplayText(defs[0])).toEqual({ oid: 'VISIT_DATE', label: '访视日期', fieldType: '日期' })
-    expect(candidateDisplayText({})).toEqual({ oid: '', label: '', fieldType: '' })
   })
 
   it('returns no candidates for blank keywords', () => {

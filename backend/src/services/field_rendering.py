@@ -4,7 +4,6 @@
 """
 
 from typing import Any, List, Optional, Tuple
-import html
 import re
 
 from src.services.width_planning import (
@@ -52,18 +51,18 @@ CHECKBOX_DEFAULT_TEXT = "✔"
 
 def resolve_checkbox_label(field_def: object) -> str:
     """返回复选控件的自定义文本，空值时回退默认字符 ✔。"""
-    return getattr(field_def, "checkbox_label", None) or CHECKBOX_DEFAULT_TEXT
+    return field_def.checkbox_label or CHECKBOX_DEFAULT_TEXT
 
 
 def is_default_value_supported(form_field) -> bool:
     """判断字段是否允许按当前上下文使用 default_value。"""
-    field_def = getattr(form_field, "field_definition", None)
+    field_def = form_field.field_definition
     if not field_def:
         return False
-    field_type = getattr(field_def, "field_type", None)
+    field_type = field_def.field_type
     if field_type == "复选":
         return False
-    if bool(getattr(form_field, "inline_mark", 0)):
+    if bool(form_field.inline_mark):
         return True
     return field_type in NON_INLINE_DEFAULT_VALUE_FIELD_TYPES
 
@@ -79,26 +78,11 @@ def extract_default_lines(form_field) -> List[str]:
     """
     if not is_default_value_supported(form_field):
         return []
-    default_value = getattr(form_field, "default_value", None) or ""
+    default_value = form_field.default_value or ""
     if not default_value:
         return []
     # 保留空行和空格，仅去除行尾的 \r（Windows换行符）
     return [line.rstrip("\r") for line in default_value.splitlines()]
-
-
-def render_default_html(form_field) -> str:
-    """将默认值渲染为 HTML 格式（多行用 <br> 分隔）
-
-    Args:
-        form_field: FormField 对象
-
-    Returns:
-        HTML 格式的默认值字符串（已转义）
-    """
-    lines = extract_default_lines(form_field)
-    if not lines:
-        return ""
-    return "<br>".join(html.escape(line) for line in lines)
 
 
 def build_inline_table_model(
@@ -122,7 +106,7 @@ def build_inline_table_model(
 
     # 第一遍：收集表头、字段定义、默认值行
     for form_field in marked_fields:
-        field_def = getattr(form_field, "field_definition", None)
+        field_def = form_field.field_definition
         field_defs.append(field_def)
 
         # 提取字段名称作为表头
@@ -152,7 +136,7 @@ def build_inline_table_model(
 
 
 def build_field_control_weight(form_field) -> float:
-    field_def = getattr(form_field, "field_definition", None)
+    field_def = form_field.field_definition
     if not field_def:
         return FILL_LINE_WEIGHT
 
@@ -163,7 +147,7 @@ def build_field_control_weight(form_field) -> float:
             FILL_LINE_WEIGHT,
         )
 
-    field_type = getattr(field_def, "field_type", None)
+    field_type = field_def.field_type
     if field_type == "复选":
         return max(
             compute_choice_atom_weight(resolve_checkbox_label(field_def)),
@@ -179,7 +163,7 @@ def build_field_control_weight(form_field) -> float:
             FILL_LINE_WEIGHT,
         )
 
-    placeholder = render_date_time_placeholder(field_type, getattr(field_def, "date_format", None))
+    placeholder = render_date_time_placeholder(field_type, field_def.date_format)
     if placeholder is not None:
         return max(compute_text_weight(placeholder), FILL_LINE_WEIGHT)
 
@@ -204,7 +188,7 @@ def build_inline_column_demands(
 
     demands = []
     for form_field in marked_fields:
-        field_def = getattr(form_field, "field_definition", None)
+        field_def = form_field.field_definition
         if not field_def:
             demands.append(("", FILL_LINE_WEIGHT))
             continue

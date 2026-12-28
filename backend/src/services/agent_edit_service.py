@@ -9,13 +9,9 @@ from __future__ import annotations
 from typing import Optional
 
 from fastapi import HTTPException
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from src.models.agent_access import AgentCredential
-from src.models.field_definition import FieldDefinition
-from src.models.form import Form
-from src.models.form_field import FormField
 from src.models.project import Project
 from src.agent_dependencies import AgentToolError
 from src.schemas.agent_tools import (
@@ -137,7 +133,6 @@ def add_form_field(
             raise HTTPException(400, "当前项目数据库类型为「其他」，不支持「多选」/「多选（纵向）」字段类型")
         definition_operation = DefinitionOperation(operation="none")
         binding = BindingOperation(mode="existing", target_field_definition_id=fd.id)
-        definition_id = fd.id
     else:
         new_def = source.new_definition
         # 新写 OID：ASCII 大写归一（与浏览器写作分支同契约）
@@ -186,7 +181,6 @@ def add_form_field(
             create_or_restore=DefinitionCreateOrRestore(definition=definition_payload),
         )
         binding = BindingOperation(mode="operation_result")
-        definition_id = None
 
     command = FieldProfileCommand(
         definition_operation=definition_operation,

@@ -828,10 +828,7 @@ def _migrate_add_user_auth_version(engine):
 def _move_orphan_projects_to_recycle_bin(engine) -> None:
     """将孤立项目（owner_id 为 NULL）自动移入回收站。"""
 
-    import logging
     from datetime import datetime
-
-    logger = logging.getLogger("src.database")
 
     insp = inspect(engine)
 
@@ -966,8 +963,6 @@ def _is_form_field_rowid_pk_compatible(engine) -> bool:
     3. 非 DESC 排序
     4. 表不是 WITHOUT ROWID
     """
-    import re
-
     insp = inspect(engine)
     if not insp.has_table("form_field"):
         return True
@@ -1010,10 +1005,6 @@ def _is_form_field_rowid_pk_compatible(engine) -> bool:
 
 def _rebuild_form_field_table(conn, *, log_message: str) -> None:
     """按规范 DDL 重建 form_field 表，保留现有数据与约束。"""
-    import logging
-
-    logger = logging.getLogger("src.database")
-
     logger.info(log_message)
 
     from src.services.design_revision_service import drop_design_triggers, reinstall_design_triggers

@@ -509,6 +509,8 @@ Keep `CRF_SERVER_HOST=0.0.0.0` in `/etc/crf-editor/crf-editor.env`, allow `CRF_S
 2. Configure the reverse proxy following `deploy/nginx/crf-editor.conf.example` (includes large upload `client_max_body_size` and long-request timeouts), run `nginx -t`, then `nginx -s reload`
 3. If ports 80/443 are already used by a panel such as 1panel / openresty, add the reverse-proxy site through the panel's website feature instead of placing Nginx config files directly
 
+Deploy `dist/asset-manifest.json` along with the build. Only listed assets receive one-year caching. If the manifest is missing, the backend requires revalidation. Deploy new filenames from each build rather than replacing files under the same name. The entry page is not cached; other assets require revalidation. The Nginx example enables gzip for JS, CSS, SVG and JSON only under static asset paths, not for dynamic APIs. Apply it manually to existing sites. Keep ZIP, DOCX and database downloads uncompressed: full backup downloads require an exact `Content-Length`.
+
 > Note: whichever option you use, stop any manually started instance (`nohup` / `python main.py`) before enabling the service, or you will hit a port conflict.
 >
 > Caution: when port 8888 is exposed directly, anyone (without signing in) can repeatedly open slow requests, making a restore fail and possibly leaving the service at the maintenance notice until a restart; prefer having the backend listen on loopback only behind Nginx, restore in a quiet period, and keep server access ready to restart the service (see [System Restore](#system-restore)).

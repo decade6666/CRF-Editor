@@ -1,5 +1,4 @@
 export const DB_TYPE_SAIMEISI = '赛美斯'
-export const DB_TYPE_OTHER = '其他'
 export const MULTISELECT_FIELD_TYPES = Object.freeze(['多选', '多选（纵向）'])
 
 /** 仅「赛美斯」允许新建/回选多选类型；缺省与 null 均视为不允许。 */

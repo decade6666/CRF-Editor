@@ -63,15 +63,6 @@ STRUCTURAL_FIELD_TYPES = {"标签", "日志行"}
 
 
 @dataclass(frozen=True)
-class WidthToken:
-    """宽度 token：表格单元格内容的语义表示。"""
-
-    kind: str  # label | control | choice_atom | literal | unit
-    text: str  # 原始文本
-    weight: float  # 计算后的权重
-
-
-@dataclass(frozen=True)
 class ColumnDemand:
     """列需求：单列的宽度需求信息。"""
 
@@ -397,9 +388,9 @@ def build_normal_table_demands(fields) -> List[ColumnDemand]:
     min_weight = WEIGHT_ASCII * 4
 
     def _is_structural(ff) -> bool:
-        field_def = getattr(ff, "field_definition", None)
-        field_type = getattr(field_def, "field_type", None) if field_def else None
-        return field_type in STRUCTURAL_FIELD_TYPES or bool(getattr(ff, "is_log_row", 0))
+        field_def = ff.field_definition
+        field_type = field_def.field_type if field_def else None
+        return field_type in STRUCTURAL_FIELD_TYPES or bool(ff.is_log_row)
 
     effective = [ff for ff in (fields or []) if ff is not None and not _is_structural(ff)]
 
@@ -415,10 +406,8 @@ def build_normal_table_demands(fields) -> List[ColumnDemand]:
     label_weight = 0.0
     control_weight = 0.0
     for ff in effective:
-        field_def = getattr(ff, "field_definition", None)
-        label_text = (
-            getattr(ff, "label_override", None) or (getattr(field_def, "label", None) if field_def else None) or ""
-        )
+        field_def = ff.field_definition
+        label_text = ff.label_override or (field_def.label if field_def else None) or ""
         label_weight = max(label_weight, compute_text_weight(label_text))
 
         control_weight = max(control_weight, build_field_control_weight(ff))

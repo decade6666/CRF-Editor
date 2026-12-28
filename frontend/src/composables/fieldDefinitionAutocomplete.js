@@ -51,14 +51,6 @@ export function buildAutocompleteCandidates({
   })
 }
 
-export function candidateDisplayText(definition) {
-  return {
-    oid: definition?.variable_name || '',
-    label: definition?.label || '',
-    fieldType: definition?.field_type || '',
-  }
-}
-
 /**
  * 点击候选后水合属性编辑器（DEC1）：仅替换候选定义级内容（9 个可编辑键）；
  * 编辑器中的展示属性（bg_color/text_color/label_bold/label_font_size，含未保存修改

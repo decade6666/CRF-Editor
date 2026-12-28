@@ -10,7 +10,6 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from . import Base
 
 if TYPE_CHECKING:
-    from .form import Form
     from .project import Project
     from .visit_form import VisitForm
 

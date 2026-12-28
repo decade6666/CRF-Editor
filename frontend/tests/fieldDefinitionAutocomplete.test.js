@@ -197,15 +197,6 @@ describe('fieldDefinitionAutocomplete pure logic', () => {
     assert.doesNotMatch(body, /fieldPropBaseline\.value\s*=/)
   })
 
-  test('candidateDisplayText exposes oid, label, and field type with empty fallbacks', async () => {
-    const { candidateDisplayText } = await loadModule()
-    assert.deepEqual(
-      candidateDisplayText({ variable_name: 'AGE', label: '年龄', field_type: '数值' }),
-      { oid: 'AGE', label: '年龄', fieldType: '数值' },
-    )
-    assert.deepEqual(candidateDisplayText(null), { oid: '', label: '', fieldType: '' })
-  })
-
   test('findOidConflict flags handwritten oid hitting another definition', async () => {
     const { findOidConflict } = await loadModule()
     const conflict = findOidConflict(DEFINITIONS, 'SEX', 1)

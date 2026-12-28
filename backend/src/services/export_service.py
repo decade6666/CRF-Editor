@@ -4,17 +4,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-import json
 import logging
-
-import math
 
 import os
 
 from pathlib import Path
 from io import BytesIO
 
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional
 
 import html
 
@@ -49,13 +46,13 @@ from docx.shared import Pt, RGBColor, Inches, Cm
 from docx.enum.text import (
     WD_ALIGN_PARAGRAPH,
     WD_LINE_SPACING,
-    WD_TAB_ALIGNMENT,
-    WD_TAB_LEADER,
 )
 
 from docx.enum.section import WD_SECTION, WD_ORIENT
 
 from docx.enum.table import WD_ALIGN_VERTICAL, WD_TABLE_ALIGNMENT, WD_ROW_HEIGHT_RULE
+
+from docx.table import _Cell
 
 from docx.oxml.ns import qn
 
@@ -311,7 +308,7 @@ class ExportService:
             project = self.project_repo.get_with_full_tree(project_id)
 
             if not project:
-                return False
+                raise ValueError(f"项目不存在: {project_id}")
 
             # 存储列宽覆盖供后续使用
             self._column_width_overrides = column_width_overrides or {}
@@ -411,7 +408,7 @@ class ExportService:
         except Exception:
             logger.exception("导出失败 project_id=%s", project_id)
 
-            return False
+            raise
 
     @staticmethod
     def _validate_output(output_path: str) -> tuple[bool, str]:
@@ -607,8 +604,8 @@ class ExportService:
             if logo_path.exists():
                 try:
                     self._add_header_logo(p, str(logo_path))
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.warning("页眉 Logo 插入失败，已跳过: %s", exc)
 
         version_parts = []
 
@@ -850,10 +847,10 @@ class ExportService:
         return normalize_annotation_key(value)
 
     def _field_annotation_text(self, field_def: Any) -> str:
-        if getattr(field_def, "field_type", None) == "标签":
+        if field_def.field_type == "标签":
             return ""
 
-        return self._annotation_text_key(getattr(field_def, "variable_name", None))
+        return self._annotation_text_key(field_def.variable_name)
 
     def _annotation_delta_y_for_key(self, key: str | None) -> int:
 
@@ -1383,10 +1380,11 @@ class ExportService:
         table = doc.add_table(rows=row_count, cols=col_count)
 
         self._apply_grid_table_style(table)
-        for row in table.rows:
+        rows = list(table.rows)
+        for row in rows:
             self._apply_exact_row_height(row)
 
-        header_tr = table.rows[0]._tr
+        header_tr = rows[0]._tr
         tr_pr = header_tr.trPr
         if tr_pr is None:
             tr_pr = OxmlElement("w:trPr")
@@ -1397,7 +1395,9 @@ class ExportService:
             tr_pr.append(tbl_header)
         tbl_header.set(qn("w:val"), "true")
 
-        header_cell_00 = table.rows[0].cells[0]
+        cells = table._cells
+        header_cells = cells[:col_count]
+        header_cell_00 = header_cells[0]
 
         header_para_00 = header_cell_00.paragraphs[0]
 
@@ -1412,7 +1412,7 @@ class ExportService:
         self._apply_cell_shading(header_cell_00, "A5C9EB")
 
         for col_idx, visit in enumerate(visits, start=1):
-            header_cell = table.rows[0].cells[col_idx]
+            header_cell = header_cells[col_idx]
 
             header_para = header_cell.paragraphs[0]
 
@@ -1427,7 +1427,8 @@ class ExportService:
             self._apply_cell_shading(header_cell, "A5C9EB")
 
         for row_idx, form in enumerate(sorted_forms, start=1):
-            name_cell = table.rows[row_idx].cells[0]
+            row_cells = cells[row_idx * col_count : (row_idx + 1) * col_count]
+            name_cell = row_cells[0]
 
             name_para = name_cell.paragraphs[0]
 
@@ -1440,7 +1441,7 @@ class ExportService:
             name_cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
 
             for col_idx, visit in enumerate(visits, start=1):
-                cross_cell = table.rows[row_idx].cells[col_idx]
+                cross_cell = row_cells[col_idx]
 
                 cross_para = cross_cell.paragraphs[0]
 
@@ -1453,10 +1454,9 @@ class ExportService:
 
                     cross_cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
 
-        for row in table.rows:
-            for cell in row.cells:
-                for paragraph in cell.paragraphs:
-                    paragraph.style = "VisitFlow"
+        for cell in cells:
+            for paragraph in cell.paragraphs:
+                paragraph.style = "VisitFlow"
 
     def _add_forms_content(self, doc: Document, project: Project, *, annotated: bool = False) -> None:
         """添加表单内容（按表单版式分派：mixed_landscape 横排 / legacy 原路径）。"""
@@ -1477,15 +1477,13 @@ class ExportService:
 
         for idx, form in enumerate(sorted_forms, start=1):
             if annotated:
-                self._current_annotation_offsets = self._load_annotation_offsets(
-                    getattr(form, "annotation_positions", None)
-                )
+                self._current_annotation_offsets = self._load_annotation_offsets(form.annotation_positions)
             else:
                 self._current_annotation_offsets = {}
 
             form_fields = sorted(form.form_fields, key=lambda ff: (ff.order_index, ff.id))
 
-            paper_orientation = getattr(form, "paper_orientation", "auto") or "auto"
+            paper_orientation = form.paper_orientation or "auto"
 
             layout = self._classify_form_layout(form_fields, paper_orientation=paper_orientation)
 
@@ -1907,39 +1905,19 @@ class ExportService:
         if not fields:
             return table
 
-        for row_idx, form_field in enumerate(fields):
+        for row, form_field in zip(table.rows, fields, strict=True):
+            self._apply_exact_row_height(row)
             field_def = form_field.field_definition
-
-            if form_field.is_log_row or (field_def and field_def.field_type == "日志行"):
-                self._add_log_row(table, row_idx, form_field, annotated=annotated)
-
-            elif field_def and field_def.field_type == "标签":
-                self._add_label_row(table, row_idx, form_field, annotated=annotated)
-
-            else:
-                self._add_field_row(table, row_idx, form_field, normal_widths, annotated=annotated)
+            field_type = field_def.field_type if field_def else None
+            is_log = bool(form_field.is_log_row or field_type == "日志行")
+            # 此时当前行必为未合并的两列；直接取本行，避免逐行重建整表网格。
+            left, right = (_Cell(tc, table) for tc in row._tr.tc_lst)
+            if is_log or field_type == "标签":
+                self._fill_structure_row_cell(left.merge(right), form_field, is_log=is_log, annotated=annotated)
+            elif field_def:
+                self._add_field_row(left, right, form_field, normal_widths, annotated=annotated)
 
         return table
-
-    def _add_log_row(self, table, row_idx: int, form_field, *, annotated: bool = False):
-        """添加日志行。"""
-
-        row = table.rows[row_idx]
-        self._apply_exact_row_height(row)
-
-        merged_cell = row.cells[0].merge(row.cells[1])
-
-        self._fill_structure_row_cell(merged_cell, form_field, is_log=True, annotated=annotated)
-
-    def _add_label_row(self, table, row_idx: int, form_field, *, annotated: bool = False):
-        """添加标签字段行。"""
-
-        row = table.rows[row_idx]
-        self._apply_exact_row_height(row)
-
-        merged_cell = row.cells[0].merge(row.cells[1])
-
-        self._fill_structure_row_cell(merged_cell, form_field, is_log=False, annotated=annotated)
 
     def _fill_structure_row_cell(self, cell: Any, form_field: Any, *, is_log: bool, annotated: bool) -> None:
         """填充日志行 / 标签行共享的结构行单元格。
@@ -1954,7 +1932,7 @@ class ExportService:
         if not is_log:
             para.style = "FormLabel"
 
-        fallback = "以下为log行" if is_log else getattr(field_def, "label", "")
+        fallback = "以下为log行" if is_log else field_def.label
 
         label = form_field.label_override or fallback
 
@@ -1992,21 +1970,11 @@ class ExportService:
                 delta_y_01cm=self._annotation_delta_y_for_key(annotation_text),
             )
 
-    def _add_field_row(self, table, row_idx: int, form_field, widths, *, annotated: bool = False):
-        """添加普通字段行。"""
-
-        row = table.rows[row_idx]
-        self._apply_exact_row_height(row)
-
+    def _add_field_row(
+        self, left_cell: _Cell, right_cell: _Cell, form_field: Any, widths: list[float], *, annotated: bool = False
+    ) -> None:
+        """填充普通字段行。"""
         field_def = form_field.field_definition
-
-        if not field_def:
-            return
-
-        left_cell = row.cells[0]
-
-        right_cell = row.cells[1]
-
         left_cell.width = Cm(widths[0])
 
         right_cell.width = Cm(widths[1])
@@ -2109,9 +2077,12 @@ class ExportService:
         headers, row_values, field_defs = build_inline_table_model(marked_fields)
 
         # 创建表格：1+max_rows行，N列
-        table = doc.add_table(rows=1 + len(row_values), cols=len(marked_fields))
+        col_count = len(marked_fields)
+        table = doc.add_table(rows=1 + len(row_values), cols=col_count)
         table.autofit = False
         self._apply_grid_table_style(table)
+        table_cells = table._cells
+        rows = list(table.rows)
 
         # 使用内容驱动的宽度规划替代等宽分配
         if available_cm is None:
@@ -2138,14 +2109,15 @@ class ExportService:
                 width = Cm(col_widths[col_idx])
             else:
                 # 回退到等宽分配
-                width = int(Cm(avail_cm) / len(marked_fields))
+                width = int(Cm(avail_cm) / col_count)
             col.width = width
-            for cell in col.cells:
+            for cell in table_cells[col_idx::col_count]:
                 cell.width = width
 
         # 第一行：表头（字段名称）
 
-        self._apply_exact_row_height(table.rows[0])
+        self._apply_exact_row_height(rows[0])
+        header_cells = table_cells[:col_count]
 
         for col_idx, label in enumerate(headers):
             field_def = field_defs[col_idx]
@@ -2153,7 +2125,7 @@ class ExportService:
             if not field_def:
                 continue
 
-            cell = table.rows[0].cells[col_idx]
+            cell = header_cells[col_idx]
 
             para = cell.paragraphs[0]
 
@@ -2192,7 +2164,8 @@ class ExportService:
         # 内容行：根据row_values生成
 
         for row_idx, row in enumerate(row_values):
-            self._apply_exact_row_height(table.rows[row_idx + 1])
+            row_cells = table_cells[(row_idx + 1) * col_count : (row_idx + 2) * col_count]
+            self._apply_exact_row_height(rows[row_idx + 1])
 
             for col_idx, cell_value in enumerate(row):
                 field_def = field_defs[col_idx]
@@ -2200,7 +2173,7 @@ class ExportService:
                 if not field_def:
                     continue
 
-                cell = table.rows[row_idx + 1].cells[col_idx]
+                cell = row_cells[col_idx]
 
                 para = cell.paragraphs[0]
 
@@ -2301,7 +2274,7 @@ class ExportService:
             return self._render_multi_choice_vertical(field_def)
 
         elif field_type in ("日期", "日期时间", "时间"):
-            return render_date_time_placeholder(field_type, getattr(field_def, "date_format", None))
+            return render_date_time_placeholder(field_type, field_def.date_format)
 
         elif field_type == "数值":
             integers = field_def.integer_digits or 10
@@ -2518,17 +2491,6 @@ class ExportService:
 
             self._set_run_font(opt_run, size=Pt(10.5))
 
-    def _add_fill_line_run(self, paragraph, length: int = 6):
-        """添加填写线 run（纯下划线字符，与文本字段填写线风格一致）"""
-
-        fill_text = "_" * length
-
-        run = paragraph.add_run(fill_text)
-
-        self._set_run_font(run, size=Pt(10.5))
-
-        return run
-
     def _apply_document_style(self, doc: Document):
         """统一文档字体：中文宋体，英文Times New Roman，并设置标题样式"""
 
@@ -2702,9 +2664,8 @@ class ExportService:
 
         # 单元格级边框作为冗余保障
 
-        for row in table.rows:
-            for cell in row.cells:
-                self._apply_cell_borders(cell)
+        for cell in table._cells:
+            self._apply_cell_borders(cell)
 
     def _apply_cell_borders(self, cell):
         """为单元格应用边框"""
@@ -2744,47 +2705,6 @@ class ExportService:
         shading_elm.set(qn("w:fill"), color_hex)
 
         cell._tc.get_or_add_tcPr().append(shading_elm)
-
-    def _apply_cover_page_table_style(self, table):
-        """封面信息表格专用样式。"""
-
-        table.style = None
-
-        table.autofit = False
-
-        tblPr = table._tbl.tblPr
-
-        if tblPr is None:
-            tblPr = OxmlElement("w:tblPr")
-
-            table._tbl.insert(0, tblPr)
-
-        tblBorders = tblPr.find(qn("w:tblBorders"))
-
-        if tblBorders is None:
-            tblBorders = OxmlElement("w:tblBorders")
-
-            tblPr.append(tblBorders)
-
-        for border_name in ["top", "left", "bottom", "right", "insideH", "insideV"]:
-            border_elm = OxmlElement(f"w:{border_name}")
-
-            border_elm.set(qn("w:val"), "nil")
-
-            border_elm.set(qn("w:sz"), "0")
-
-            tblBorders.append(border_elm)
-
-        if table.columns:
-            for col in table.columns:
-                col.width = Cm(5)
-
-        for row in table.rows:
-            for cell in row.cells:
-                for para in cell.paragraphs:
-                    para.alignment = WD_ALIGN_PARAGRAPH.CENTER
-
-                self._remove_cell_borders(cell)
 
     def _remove_cell_borders(self, cell):
         """移除单元格边框"""
@@ -2872,8 +2792,6 @@ class ExportService:
         extent = inline.find(qn("wp:extent"))
 
         graphic = inline.find(qn("a:graphic"))
-
-        docPr = inline.find(qn("wp:docPr"))
 
         if extent is not None and graphic is not None:
             cx = extent.get("cx")

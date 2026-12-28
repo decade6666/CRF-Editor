@@ -1,6 +1,6 @@
 """FormField Repository"""
 
-from typing import List, Optional
+from typing import List
 
 
 from sqlalchemy import delete, select
@@ -43,15 +43,6 @@ class FormFieldRepository(BaseRepository[FormField]):
         )
 
         return list(self.session.scalars(stmt).all())
-
-    def get_by_form_and_definition(self, form_id: int, field_definition_id: int) -> Optional[FormField]:
-        """根据表单 ID 和字段定义 ID 获取字段实例"""
-
-        stmt = select(FormField).where(
-            FormField.form_id == form_id, FormField.field_definition_id == field_definition_id
-        )
-
-        return self.session.scalar(stmt)
 
     def reorder(self, form_id: int, ordered_ids: List[int]) -> None:
         """重新排序表单字段"""

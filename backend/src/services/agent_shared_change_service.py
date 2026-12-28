@@ -36,7 +36,7 @@ from src.schemas.agent_tools import (
     SharedDefinitionPatch,
 )
 from src.services.agent_access_service import PROPOSAL_EXPIRY_MINUTES
-from src.services.agent_edit_service import _agent_user, _check_fingerprint, _validate_date_format
+from src.services.agent_edit_service import _check_fingerprint, _validate_date_format
 from src.services.agent_operation_service import bind_or_reject, canonical_input_payload, canonical_json, load_result
 from src.services.agent_state_service import (
     compute_project_fingerprint,
@@ -327,7 +327,7 @@ def apply_shared_definition_change(
     ensure_visit_form_links_in_project(session, project.id, form_ids=[form.id for form in affected_forms])
     inline_baseline = _capture_inline_baseline(session, affected_forms)
 
-    simulation = apply_shared_definition_changes(session, fd, command["patch"], affected_forms, inline_baseline)
+    apply_shared_definition_changes(session, fd, command["patch"], affected_forms, inline_baseline)
 
     after_fingerprint = compute_project_fingerprint(session, project.id)
     operation.status = "done"

@@ -60,44 +60,46 @@ def export_word(
 
     tmp = tempfile.NamedTemporaryFile(suffix=".docx", delete=False)
     tmp_path = tmp.name
-    tmp.close()
-
+    response = None
     try:
+        tmp.close()
         service = ExportService(session)
-        ok = service.export_project_to_word(
-            project_id,
-            tmp_path,
-            column_width_overrides=column_width_overrides,
-            bake_toc_page_numbers=True,
-            annotated=annotated,
-        )
-        if not ok:
-            _remove_temp_file(tmp_path)
-            raise HTTPException(500, "导出失败，请检查项目数据是否完整")
+        try:
+            service.export_project_to_word(
+                project_id,
+                tmp_path,
+                column_width_overrides=column_width_overrides,
+                bake_toc_page_numbers=True,
+                annotated=annotated,
+            )
+        except (ExportError, HTTPException):
+            raise
+        except Exception as exc:
+            raise HTTPException(500, "导出失败，请检查项目数据是否完整") from exc
 
         valid, reason = ExportService._validate_output(tmp_path)
         if not valid:
-            _remove_temp_file(tmp_path)
             raise HTTPException(500, f"导出失败: {reason}")
+
+        response = FileResponse(
+            tmp_path,
+            media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            filename=f"{project.name}_{'aCRF' if annotated else 'CRF'}.docx",
+            background=BackgroundTask(os.unlink, tmp_path),
+        )
+        return response
+    except ExportError as exc:
+        logger.warning("导出Word文档失败：%s", exc.message)
+        raise
     except HTTPException:
         raise
-    except ExportError as exc:
-        # 具体导出错误原样透出（main.py 的 export_error_handler 转成 detail + code）
-        logger.warning("导出Word文档失败：%s", exc.message)
-        _remove_temp_file(tmp_path)
-        raise
-    except Exception:
+    except Exception as exc:
         logger.exception("导出Word文档失败")
-        _remove_temp_file(tmp_path)
-        raise HTTPException(500, "导出失败，请稍后重试或联系管理员")
-
-    response = FileResponse(
-        tmp_path,
-        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        filename=f"{project.name}_{'aCRF' if annotated else 'CRF'}.docx",
-        background=BackgroundTask(os.unlink, tmp_path),
-    )
-    return response
+        raise HTTPException(500, "导出失败，请稍后重试或联系管理员") from exc
+    finally:
+        # 响应构造成功后由流式下载的后台任务接管清理。
+        if response is None:
+            _remove_temp_file(tmp_path)
 
 
 @router.get("/export/database")

@@ -7,10 +7,8 @@ from typing import Iterator
 
 from fastapi import HTTPException, Request, Response
 from sqlalchemy.engine import Engine
-from sqlalchemy.orm import Session
 
 from src.database import get_engine
-from src.models.agent_access import AgentCredential
 from src.rate_limit import InMemoryRateLimiter, RateLimitRule
 
 # agent 端点专用限流规则（隔离实例，始终启用）

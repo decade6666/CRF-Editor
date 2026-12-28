@@ -3,7 +3,7 @@
 from typing import TYPE_CHECKING, Optional
 
 
-from sqlalchemy import CheckConstraint, ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import CheckConstraint, ForeignKey, Integer, String
 
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 

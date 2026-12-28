@@ -59,6 +59,16 @@ _IMPORT_ERROR_CODES = {
 }
 
 
+def _map_import_error(exc: Exception) -> ImportError:
+    import sqlite3
+
+    if isinstance(exc, ValueError):
+        return ImportError(str(exc), _IMPORT_ERROR_CODES["SCHEMA_INCOMPATIBLE"])
+    if isinstance(exc, sqlite3.DatabaseError):
+        return ImportError(f"数据库 schema 不兼容: {exc}", _IMPORT_ERROR_CODES["DATABASE_ERROR"])
+    return ImportError(f"导入失败: {exc}", _IMPORT_ERROR_CODES["UNEXPECTED_ERROR"], 500)
+
+
 async def _save_upload_to_temp_db(file: UploadFile, user_id: int) -> Path:
     """把 .db 上传流式限长直写归属临时目录，返回路径。调用方负责删除。
 
@@ -93,7 +103,6 @@ async def import_project_db(
 ):
     limit_import_action(request, current_user.id, "project-db-import")
     """导入单项目 .db 文件。"""
-    import sqlite3
 
     dest = await _save_upload_to_temp_db(file, current_user.id)
     try:
@@ -103,12 +112,8 @@ async def import_project_db(
             run_in_threadpool(ProjectDbImportService.import_single_project, str(dest), current_user.id, session)
         )
         return {"project_id": result.project_id, "project_name": result.project_name}
-    except ValueError as e:
-        raise ImportError(str(e), _IMPORT_ERROR_CODES["SCHEMA_INCOMPATIBLE"])
-    except sqlite3.DatabaseError as e:
-        raise ImportError(f"数据库 schema 不兼容: {e}", _IMPORT_ERROR_CODES["DATABASE_ERROR"])
     except Exception as e:
-        raise ImportError(f"导入失败: {e}", _IMPORT_ERROR_CODES["UNEXPECTED_ERROR"], 500)
+        raise _map_import_error(e)
     finally:
         dest.unlink(missing_ok=True)
 
@@ -122,7 +127,6 @@ async def import_database_merge(
 ):
     """整库合并导入。"""
     limit_import_action(request, current_user.id, "database-merge-import")
-    import sqlite3
 
     dest = await _save_upload_to_temp_db(file, current_user.id)
     try:
@@ -133,12 +137,8 @@ async def import_database_merge(
             "imported": [{"id": r.project_id, "name": r.project_name} for r in report.imported],
             "renamed": report.renamed,
         }
-    except ValueError as e:
-        raise ImportError(str(e), _IMPORT_ERROR_CODES["SCHEMA_INCOMPATIBLE"])
-    except sqlite3.DatabaseError as e:
-        raise ImportError(f"数据库 schema 不兼容: {e}", _IMPORT_ERROR_CODES["DATABASE_ERROR"])
     except Exception as e:
-        raise ImportError(f"导入失败: {e}", _IMPORT_ERROR_CODES["UNEXPECTED_ERROR"], 500)
+        raise _map_import_error(e)
     finally:
         dest.unlink(missing_ok=True)
 
@@ -152,7 +152,6 @@ async def import_auto(
 ):
     """统一导入入口：自动检测 db 文件类型（单项目/多项目），调用对应服务。"""
     limit_import_action(request, current_user.id, "auto-import")
-    import sqlite3
 
     dest = await _save_upload_to_temp_db(file, current_user.id)
     try:
@@ -165,12 +164,8 @@ async def import_auto(
             "renamed": report.renamed,
             "count": len(imported),
         }
-    except ValueError as e:
-        raise ImportError(str(e), _IMPORT_ERROR_CODES["SCHEMA_INCOMPATIBLE"])
-    except sqlite3.DatabaseError as e:
-        raise ImportError(f"数据库 schema 不兼容: {e}", _IMPORT_ERROR_CODES["DATABASE_ERROR"])
     except Exception as e:
-        raise ImportError(f"导入失败: {e}", _IMPORT_ERROR_CODES["UNEXPECTED_ERROR"], 500)
+        raise _map_import_error(e)
     finally:
         dest.unlink(missing_ok=True)
 

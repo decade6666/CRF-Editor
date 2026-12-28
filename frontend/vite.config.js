@@ -25,6 +25,8 @@ export default defineConfig(({ mode }) => {
     base,
     plugins: [vue()],
     build: {
+      // 在 dist 根目录生成可见清单，供后端精确识别长期缓存资源（不对外提供）
+      manifest: 'asset-manifest.json',
       chunkSizeWarningLimit: 1100,
       rollupOptions: {
         output: {

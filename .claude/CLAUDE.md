@@ -183,6 +183,8 @@ sudo bash deploy/install-service.sh uninstall
 
 ## Change Log
 
+- `2026-12-28` (task `code-slimming`): Export, asset delivery and cleanup; see `.context/history/archives/claudemd-changelog.md`.
+
 - `2026-12-27` (task `system-backup-recovery`, C8): Administrator whole-system restore, startup recovery and single-submit login fix; accepted for the automated scope (gate round 5, `final5`); real-browser recovery passed; details in `.context/history/archives/claudemd-changelog.md`.
 
 - `2026-12-16` (task `c7-followups`): C7 fixes and C8 handoff with user-accepted known gaps; evidence in `.context/history/archives/claudemd-changelog.md`.
@@ -206,5 +208,5 @@ sudo bash deploy/install-service.sh uninstall
 
 > **Archived (2026-10-13, task `prompt-context-slimming`).** The former per-task index (67 lines) moved verbatim into `.context/history/archives/claudemd-changelog.md`, section "根 `.claude/CLAUDE.md` Change Log 索引快照" (root history was first archived 2026-10-08; module-level logs folded in 2026-10-13). Read the archive only when you need one task's history; add new entries below as single lines and do not rebuild the timeline.
 
-- `2026-10-13` (task `acrf-readable-preview`): aCRF 标注底色半透明（前端 rgba 变量 + Word 导出 DrawingML `a:alpha 25000`，剥离 alpha 后 XML 与基线字节一致；前后端透明度一致性测试）并在完整编辑模式纸面标题行显示表单 OID（新 `FormPreviewOid.vue` 纯展示组件 + `DesignerWordPreview` 第 7 个 prop `showFormOid`，设计器两实例与访视预览接线，长 OID 由 `overflow-wrap: anywhere` 在可用区内断行）；后端 1212 passed / 87%，前端 vitest 115、node:test 全绿、lint/build/parity 通过。详见 `.context/history/archives/claudemd-changelog.md`。
-- `2026-10-16` (task `weekly-ai-release`): 新增每周 AI 辅助源码发布自动化（默认关闭）：`.github/workflows/weekly-release.yml` + `backend/scripts/weekly_release.py`（净产品变更判定、限长密钥扫描 AI 载荷、封闭 schema 决策、可信三段版本算术、Release-Plan-V1 信封、原子 main+tag 推送、待恢复状态机）+ 三个测试文件；README 双语新章节、模块文档与 index.json 同步、tooling spec 发布专用例外；后端 1364 passed / 总覆盖 87%（新模块 89%），前端测试/lint/build 复验通过；同日真实 Actions dry-run 验证通过（三轮线上修复：checkout 完整历史与标签、AI 载荷预算 64→256KiB、httpx 延迟导入），真实 AI 判定 0.4.0 积压为 minor→0.5.0，聚焦套件 166 passed / 模块覆盖 91%；`WEEKLY_RELEASE_ENABLED` 仍默认关闭、未做真实发布。详见 `.context/history/archives/claudemd-changelog.md`。
+- `2026-10-13` (task `acrf-readable-preview`): See `.context/history/archives/claudemd-changelog.md`.
+- `2026-10-16` (task `weekly-ai-release`): See `.context/history/archives/claudemd-changelog.md`.

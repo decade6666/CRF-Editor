@@ -3,14 +3,15 @@
 // 都使在途响应失效；未知写入结果只按请求编号查询，绝不自动重发。真实文件选择器与浏览器交互延后 C5。
 import { computed, onScopeDispose, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { api, getApiSessionGeneration } from './useApi.js';
+import { api, getApiSessionGeneration, SYSTEM_BACKUP_DOWNLOAD_CAP } from './useApi.js';
+import { failureText, listenForAuthChange, newRequestId as newBackupRequestId } from './adminHelpers.js';
+
+export { failureText, newBackupRequestId, SYSTEM_BACKUP_DOWNLOAD_CAP };
 
 export const SYSTEM_BACKUPS_BASE = '/api/admin/system-backups';
 export const SYSTEM_BACKUP_PAGE_SIZE = 20;
 // 活动页展开时仅用于状态/进度的有界轮询间隔；不新增配置，也不是任务调度器。
 export const SYSTEM_BACKUP_POLL_INTERVAL_MS = 5000;
-// 16 GiB 载荷 + 128 MiB 头部开销：与后端传输上限一致。
-export const SYSTEM_BACKUP_DOWNLOAD_CAP = 16 * 1024 ** 3 + 128 * 1024 ** 2;
 
 export const RUN_STATUS_LABELS = Object.freeze({
   accepted: '已受理',
@@ -43,10 +44,6 @@ const isWarnings = (value) =>
   Array.isArray(value) && value.every((item) => isObject(item) && isString(item.code) && isString(item.detail));
 const isHhmm = (value) => isString(value) && HHMM.test(value);
 
-export function newBackupRequestId() {
-  return [...crypto.getRandomValues(new Uint8Array(16))].map((value) => value.toString(16).padStart(2, '0')).join('');
-}
-
 // 浏览器是否提供用户可写的文件流能力（File System Access 的用户选择可写句柄）。
 export function supportsSystemBackupDownload(scope = typeof window === 'undefined' ? {} : window) {
   return Boolean(scope && typeof scope.showSaveFilePicker === 'function');
@@ -78,7 +75,6 @@ export function isClosedRefusal(failure) {
     CLOSED_REFUSAL_PAIRS.has(`${failure.code}:${failure.status}`)
   );
 }
-export const failureText = (failure) => failure?.message || '请求失败';
 
 // ── 冻结 DTO 校验 ──
 
@@ -318,31 +314,6 @@ export function policyFormFrom(policy) {
     ageDays: String(policy.age.days),
     sizeEnabled: policy.size.enabled,
     sizeBytes: policy.size.bytes === null ? '' : String(policy.size.bytes),
-  };
-}
-
-export function samePolicyBody(left, right) {
-  return (
-    left.schedule.enabled === right.schedule.enabled &&
-    left.schedule.time === right.schedule.time &&
-    left.age.enabled === right.age.enabled &&
-    left.age.days === right.age.days &&
-    left.size.enabled === right.size.enabled &&
-    left.size.bytes === right.size.bytes
-  );
-}
-
-// 与既有留档宿主一致：会话失效或其他标签页更换令牌时清空敏感状态。
-function listenForAuthChange(handler) {
-  const listener = (event) => {
-    if (event?.type === 'storage' && event.key !== null && event.key !== 'crf_token') return;
-    handler();
-  };
-  window.addEventListener('crf:auth-expired', listener);
-  window.addEventListener('storage', listener);
-  return () => {
-    window.removeEventListener('crf:auth-expired', listener);
-    window.removeEventListener('storage', listener);
   };
 }
 

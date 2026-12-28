@@ -21,7 +21,6 @@ from src.schemas.field import (
     FieldDefinitionUpdate,
     FieldDefinitionResponse,
     FormFieldCreate,
-    FormFieldUpdate,
     FormFieldResponse,
 )
 

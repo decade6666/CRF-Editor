@@ -1,13 +1,9 @@
 """管理员路由：身份查询 + 导入功能 + 用户管理"""
 
-import os
-import sqlite3
-import tempfile
-from pathlib import Path
 from datetime import datetime
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -16,14 +12,9 @@ from src.database import get_plain_session, get_session
 from src.dependencies import get_current_user, require_admin
 from src.models.project import Project
 from src.models.user import User
-from src.services.project_import_service import (
-    DatabaseMergeService,
-    ProjectDbImportService,
-)
 from src.services.project_size_service import estimate_recycled_project_sizes
 from src.services.recycle_bin_cleanup_service import build_cleanup_plan
 from src.services.user_admin_service import UserAdminService
-from src.repositories.project_repository import ProjectRepository
 from src.schemas.admin import (
     BatchCopyRequest,
     BatchMoveRequest,
@@ -40,7 +31,6 @@ from src.schemas.admin import (
     UserResponse,
 )
 from src.schemas.project import ProjectBatchDeleteRequest, ProjectResponse
-from src.services.order_service import OrderService
 from src.services.project_clone_service import ProjectCloneService
 from src.services.unique_name import first_free_name
 

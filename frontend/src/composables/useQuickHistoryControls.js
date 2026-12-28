@@ -2,6 +2,9 @@ import { computed, onScopeDispose, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api, getApiSessionGeneration } from './useApi.js';
 import { buildPolicyBody, isPolicyResponse, policyForm, policyTightens, samePolicy } from './quickHistoryLabels.js';
+import { failureText, listenForAuthChange } from './adminHelpers.js';
+
+export { failureText, listenForAuthChange };
 
 // C6 S4a-2：全局自动快照状态/保留策略与单项目清理预估。只在管理员显式操作时读取；
 // 策略保存的 5xx/连接中断一律视为结果未确认，只读取一次服务器策略，绝不自动重发。
@@ -19,7 +22,6 @@ const REFUSED_AFTER_RESET = '策略保存请求返回前本页已重置；服务
 export const isAccessLoss = (failure) => failure?.status === 401 || failure?.status === 403;
 export const isDefiniteRefusal = (failure) =>
   Number.isInteger(failure?.status) && failure.status >= 400 && failure.status < 500;
-export const failureText = (failure) => failure?.message || '请求失败';
 
 function isQuickStatus(value) {
   return Boolean(
@@ -48,20 +50,6 @@ function isCleanupPreview(value, projectId) {
     value.full_plan &&
     value.next_batch,
   );
-}
-
-// 与既有留档宿主一致：会话失效或其他标签页更换令牌时清空敏感状态。
-export function listenForAuthChange(handler) {
-  const listener = (event) => {
-    if (event?.type === 'storage' && event.key !== null && event.key !== 'crf_token') return;
-    handler();
-  };
-  window.addEventListener('crf:auth-expired', listener);
-  window.addEventListener('storage', listener);
-  return () => {
-    window.removeEventListener('crf:auth-expired', listener);
-    window.removeEventListener('storage', listener);
-  };
 }
 
 export function useQuickHistoryStatus(active, onAccessLost = () => {}) {

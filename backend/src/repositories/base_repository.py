@@ -3,7 +3,7 @@
 from typing import Generic, List, Optional, Type, TypeVar
 
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete
 
 from sqlalchemy.orm import Session
 
@@ -27,13 +27,6 @@ class BaseRepository(Generic[T]):
         """根据 ID 获取实体"""
 
         return self.session.get(self.model, id)
-
-    def get_all(self) -> List[T]:
-        """获取所有实体"""
-
-        stmt = select(self.model)
-
-        return list(self.session.scalars(stmt).all())
 
     def create(self, entity: T) -> T:
         """创建实体"""

@@ -39,7 +39,6 @@ from src.schemas.agent_access import (
 )
 from src.schemas.agent_tools import CODE_INTERNAL, CODE_VALIDATION
 from src.services.agent_access_service import (
-    ISSUE_CREDENTIAL_RULE,
     decide_change,
     get_change,
     issue_credential,

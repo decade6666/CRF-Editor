@@ -1,6 +1,7 @@
 """FastAPI 应用入口"""
 
 import asyncio
+import json
 import logging
 import re
 
@@ -369,13 +370,59 @@ def _validate_asset_raw_path(filepath: str):
     return True, ""
 
 
+_IMMUTABLE_ASSET_CACHE_CONTROL = "public, max-age=31536000, immutable"
+
+_REVALIDATE_ASSET_CACHE_CONTROL = "no-cache, must-revalidate"
+
+_ASSET_MANIFEST_FILENAME = "asset-manifest.json"
+
+
+def _load_manifest_asset_paths(manifest_path: Path) -> frozenset[str]:
+    """读取 Vite 构建清单声明的资源相对路径；缺失、损坏或结构不符时返回空集合。"""
+
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return frozenset()
+
+    if not isinstance(manifest, dict):
+        return frozenset()
+
+    asset_paths: set[str] = set()
+    for entry in manifest.values():
+        if not isinstance(entry, dict) or not isinstance(entry.get("file"), str):
+            return frozenset()
+        extra_groups = [entry.get(key) for key in ("css", "assets") if key in entry]
+        if any(
+            not isinstance(group, list) or not all(isinstance(item, str) for item in group) for group in extra_groups
+        ):
+            return frozenset()
+        asset_paths.add(entry["file"])
+        for group in extra_groups:
+            asset_paths.update(group)
+
+    return frozenset(asset_paths)
+
+
+def _asset_cache_control(asset_path: Path) -> str:
+    """仅清单中精确声明的构建产物长期缓存，其余资源（含清单缺失或损坏时）每次重新验证。"""
+
+    static_dir = _assets_dir.parent.resolve()
+    manifest_paths = _load_manifest_asset_paths(static_dir / _ASSET_MANIFEST_FILENAME)
+    try:
+        relative_path = asset_path.resolve().relative_to(static_dir).as_posix()
+    except ValueError:
+        return _REVALIDATE_ASSET_CACHE_CONTROL
+
+    if relative_path in manifest_paths:
+        return _IMMUTABLE_ASSET_CACHE_CONTROL
+
+    return _REVALIDATE_ASSET_CACHE_CONTROL
+
+
 @app.get("/assets/{filepath:path}", include_in_schema=False)
 async def serve_asset(filepath: str):
-    """提供静态资源，添加 no-cache 头确保浏览器每次验证资源是否最新
-
-    （Vite hash命名策略：内容不变则hash不变，没有 no-cache 时浏览器可能用启发式缓存复用旧文件）
-
-    """
+    """提供静态资源：清单声明的构建产物长期缓存，其余资源每次重新验证。"""
 
     # 防止路径穿越攻击
 
@@ -393,7 +440,7 @@ async def serve_asset(filepath: str):
 
     return FileResponse(
         str(asset_path),
-        headers={"Cache-Control": "no-cache, must-revalidate"},
+        headers={"Cache-Control": _asset_cache_control(asset_path)},
     )
 
 

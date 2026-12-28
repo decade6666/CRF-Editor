@@ -1,12 +1,8 @@
 /* ——— 原子色板（Primitive Tokens）——— */
 :root {
-  --indigo-50:  #f5f8fb;
   --indigo-100: #e8f0f6;
   --indigo-200: #d2e0ea;
   --indigo-300: #b3c9d8;
-  --indigo-400: #8fb0c4;
-  --indigo-500: #6d95ae;
-  --indigo-600: #4f7893;
   --indigo-700: #355f78;
   --indigo-800: #294b61;
   --indigo-900: #1f394b;
@@ -14,12 +10,9 @@
   /* ——— 语义 Token（Semantic Tokens）——— */
   --color-primary:        var(--indigo-700);
   --color-primary-dark:   var(--indigo-800);
-  --color-primary-light:  var(--indigo-100);
   --color-primary-subtle: #edf4f7;
   --color-primary-rgb:    53, 95, 120;
   --color-accent:         #3f7b86;
-  --color-accent-hover:   #356872;
-  --color-accent-subtle:  #eef6f8;
 
   --color-sidebar-bg:     var(--indigo-900);
   --color-sidebar-item:   rgba(255,255,255,0.85);
@@ -45,19 +38,9 @@
   --color-success:        #22c55e;
   --color-warning:        #f59e0b;
   --color-danger:         #ef4444;
-  --color-info:           #06b6d4;
-  --color-success-bg:     #edf8f2;
-  --color-success-border: #bddccc;
-  --color-success-text:   #2f6b49;
-  --color-warning-bg:     #fdf5e8;
-  --color-warning-border: #e7ce9c;
-  --color-warning-text:   #7d5e25;
   --color-danger-bg:      #fcf1f2;
   --color-danger-border:  #e2bcc0;
   --color-danger-text:    #8d3f44;
-  --color-info-bg:        #edf7fa;
-  --color-info-border:    #bad8de;
-  --color-info-text:      #2f6875;
   --preview-structure-bg: #D9D9D9;
 
   /* ——— 阴影 ——— */
@@ -66,33 +49,20 @@
   --shadow-overlay: 0 18px 40px rgba(31, 57, 75, 0.12), 0 6px 18px rgba(31, 57, 75, 0.08);
   --shadow-primary: 0 12px 28px rgba(53, 95, 120, 0.16), 0 4px 12px rgba(53, 95, 120, 0.10);
   --shadow-sm:   var(--shadow-rest);
-  --shadow-md:   var(--shadow-raised);
-  --shadow-lg:   var(--shadow-overlay);
-  --shadow-page: 0 4px 24px rgba(0,0,0,0.10);
   --shadow-preview-page: 0 4px 24px rgba(0,0,0,0.10);
 
   /* ——— 圆角 ——— */
   --radius-sm: 4px;
   --radius-md: 8px;
   --radius-lg: 12px;
-  --radius-xl: 16px;
 
   /* ——— 字号与行高 ——— */
-  --font-xs: 11px;
   --font-sm: 12px;
   --font-base: 13px;
   --font-md: 14px;
   --font-lg: 18px;
   --leading-tight: 1.35;
   --leading-normal: 1.5;
-
-  /* ——— 间距 ——— */
-  --space-xs:  4px;
-  --space-sm:  8px;
-  --space-md:  12px;
-  --space-lg:  16px;
-  --space-xl:  24px;
-  --space-2xl: 32px;
 
   /* ——— 过渡 ——— */
   --transition-fast: 0.15s ease;
@@ -602,15 +572,10 @@ html[data-theme="dark"] {
   --indigo-900: #111f2a;
   --indigo-800: #1d3342;
   --indigo-700: #5f879b;
-  --indigo-600: #6f98ad;
-  --indigo-500: #89aebe;
   --color-primary-dark: #4f7488;
-  --color-primary-light: #182b37;
   --color-primary-subtle: #14232e;
   --color-primary-rgb: 95, 135, 155;
   --color-accent: #6f9ea7;
-  --color-accent-hover: #84b2ba;
-  --color-accent-subtle: #10242b;
   --color-sidebar-bg: #0d1821;
   --color-sidebar-item: rgba(226, 236, 242, 0.86);
   --color-sidebar-hover: rgba(137, 174, 190, 0.12);
@@ -625,25 +590,14 @@ html[data-theme="dark"] {
   --color-text-primary: #e2ecf2;
   --color-text-secondary: #9fb4c1;
   --color-text-muted: #7a92a0;
-  --color-success-bg: #11241c;
-  --color-success-border: #284939;
-  --color-success-text: #8bc59e;
-  --color-warning-bg: #2b2112;
-  --color-warning-border: #5d492a;
-  --color-warning-text: #dcb97b;
   --color-danger-bg: #2a1718;
   --color-danger-border: #5c3134;
   --color-danger-text: #d8a3a7;
-  --color-info-bg: #102229;
-  --color-info-border: #274955;
-  --color-info-text: #90bcc6;
   --shadow-rest: 0 1px 2px rgba(1, 5, 8, 0.24), 0 0 0 1px rgba(159, 186, 201, 0.05);
   --shadow-raised: 0 10px 24px rgba(1, 5, 8, 0.28), 0 0 0 1px rgba(159, 186, 201, 0.08);
   --shadow-overlay: 0 18px 40px rgba(1, 5, 8, 0.34), 0 0 0 1px rgba(159, 186, 201, 0.12);
   --shadow-primary: 0 12px 30px rgba(95, 135, 155, 0.16), 0 0 0 1px rgba(95, 135, 155, 0.18);
   --shadow-sm: var(--shadow-rest);
-  --shadow-md: var(--shadow-raised);
-  --shadow-lg: var(--shadow-overlay);
 }
 
 /* 顶部图标按钮 — 统一风格（白底 header 上保证对比度）*/

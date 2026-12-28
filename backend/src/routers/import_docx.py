@@ -18,10 +18,8 @@ from sqlalchemy.orm import Session
 
 from src.database import get_session
 
-from src.dependencies import get_current_user, require_admin, verify_form_owner, verify_project_owner
+from src.dependencies import get_current_user, require_admin, verify_project_owner
 from src.rate_limit import limit_import_action
-
-from src.models.project import Project
 
 from src.models.user import User
 
@@ -286,7 +284,7 @@ def execute_docx_import(
 
     limit_import_action(request, current_user.id, f"docx-execute:{project_id}")
 
-    project = verify_project_owner(project_id, current_user, session)
+    verify_project_owner(project_id, current_user, session)
 
     file_path = _owned_upload(payload.temp_id, project_id, current_user)
 

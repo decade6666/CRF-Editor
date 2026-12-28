@@ -279,7 +279,7 @@ class ProjectCloneService:
                 order_index=form_idx,
                 design_notes=form.design_notes,
                 annotation_positions=annotation_positions,
-                paper_orientation=getattr(form, "paper_orientation", "auto") or "auto",
+                paper_orientation=form.paper_orientation or "auto",
             )
             session.add(new_form)
             session.flush()

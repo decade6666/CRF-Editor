@@ -1098,31 +1098,6 @@ class DocxImportService:
     # ── 解析预览 ──
 
     @staticmethod
-    def parse_preview(file_path: str) -> List[dict]:
-        """解析Word文档，返回表单预览列表
-
-
-
-        Returns:
-
-            [{"index": 0, "name": "知情同意", "field_count": 4}, ...]
-
-        """
-
-        doc = Document(file_path)
-
-        forms = DocxImportService._extract_forms(doc)
-
-        return [
-            {
-                "index": i,
-                "name": f["name"],
-                "field_count": len([fd for fd in f["fields"] if fd.get("type") != "log_row"]),
-            }
-            for i, f in enumerate(forms)
-        ]
-
-    @staticmethod
     def parse_full(file_path: str, *, allow_multiselect: bool = True) -> List[dict]:
         """解析Word文档，返回完整的表单+字段结构。
 

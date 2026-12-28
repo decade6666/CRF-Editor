@@ -33,13 +33,6 @@ export function getProjectDeleteTargetText({ projectName = '', projectCount = 0 
   return '该项目'
 }
 
-export function buildFinalProjectDeleteConfirmMessage(options = {}) {
-  return buildFinalDeleteConfirmMessage({
-    ...options,
-    targetText: getProjectDeleteTargetText(options),
-  })
-}
-
 export async function confirmFinalProjectDelete(confirm, options = {}) {
   await confirmFinalDelete(confirm, {
     ...options,

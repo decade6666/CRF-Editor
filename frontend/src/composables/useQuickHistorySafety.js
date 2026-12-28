@@ -2,6 +2,7 @@
 import { computed, onScopeDispose, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import { api, getApiSessionGeneration } from './useApi.js';
+import { listenForAuthChange } from './adminHelpers.js';
 import {
   buildSafetyBody,
   describeSafetySaveFailure,
@@ -252,18 +253,14 @@ export function useQuickHistorySafety(active, onAccessLost = () => {}) {
   }
 
   watch(active, reset, { flush: 'sync' });
-  const listener = (event) => {
-    if (event?.type === 'storage' && event.key !== null && event.key !== 'crf_token') return;
+  const stopListening = listenForAuthChange(() => {
     reset();
     session = getApiSessionGeneration();
-  };
-  window.addEventListener('crf:auth-expired', listener);
-  window.addEventListener('storage', listener);
+  });
   onScopeDispose(() => {
     disposed = true;
     reset();
-    window.removeEventListener('crf:auth-expired', listener);
-    window.removeEventListener('storage', listener);
+    stopListening();
   });
 
   return {

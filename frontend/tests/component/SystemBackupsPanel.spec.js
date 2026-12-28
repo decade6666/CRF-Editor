@@ -1130,27 +1130,6 @@ describe('SystemBackupsPanel 冻结契约校验与策略纯规则', () => {
       expect(result.body).toBeNull();
       expect(result.errors.length).toBeGreaterThan(0);
     }
-
-    const left = policy({ size: { enabled: false, bytes: null } });
-    expect(backups.samePolicyBody(left, policy({ size: { enabled: false, bytes: null } }))).toBe(true);
-    expect(
-      backups.samePolicyBody(left, policy({ schedule: { enabled: false, time: '02:00' }, size: { enabled: false, bytes: null } })),
-    ).toBe(false);
-    expect(
-      backups.samePolicyBody(left, policy({ schedule: { enabled: true, time: '03:00' }, size: { enabled: false, bytes: null } })),
-    ).toBe(false);
-    expect(
-      backups.samePolicyBody(left, policy({ age: { enabled: false, days: 30 }, size: { enabled: false, bytes: null } })),
-    ).toBe(false);
-    expect(
-      backups.samePolicyBody(left, policy({ age: { enabled: true, days: 31 }, size: { enabled: false, bytes: null } })),
-    ).toBe(false);
-    expect(
-      backups.samePolicyBody(left, policy({ size: { enabled: true, bytes: null } })),
-    ).toBe(false);
-    expect(
-      backups.samePolicyBody(left, policy({ size: { enabled: false, bytes: 10 } })),
-    ).toBe(false);
   });
 });
 
@@ -1209,6 +1188,25 @@ describe('SystemBackups 组合函数有界读取、会话与手动请求', () =>
     expect(active.value).toBe(true);
     active.value = false;
     await settle();
+    expect(calls.get.mock.calls.length).toBeGreaterThan(0);
+  });
+
+  it('crf_token storage 更换清空状态，释放作用域后不再响应认证事件', async () => {
+    const calls = setup();
+    const { scope, state } = await expandedBackups();
+    await state.loadSets();
+    expect(state.sets.value).toHaveLength(1);
+    window.dispatchEvent(new StorageEvent('storage', { key: 'crf_token' }));
+    await settle();
+    expect(state.expanded.value).toBe(false);
+    expect(state.sets.value).toEqual([]);
+    scope.stop();
+    state.expanded.value = true;
+    state.sets.value = [{ id: 'kept' }];
+    window.dispatchEvent(new CustomEvent('crf:auth-expired'));
+    window.dispatchEvent(new StorageEvent('storage', { key: 'crf_token' }));
+    expect(state.expanded.value).toBe(true);
+    expect(state.sets.value).toEqual([{ id: 'kept' }]);
     expect(calls.get.mock.calls.length).toBeGreaterThan(0);
   });
 

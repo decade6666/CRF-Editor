@@ -12,7 +12,7 @@ from sqlalchemy import select
 from src.database import get_session
 from src.design_dependencies import DesignRoute
 
-from src.dependencies import get_current_user, verify_project_owner, verify_project_unit_owner
+from src.dependencies import get_current_user, verify_project_owner
 
 from src.models.unit import Unit
 

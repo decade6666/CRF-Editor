@@ -351,15 +351,13 @@ def render_pair_in_process(
                             document, stream, windows_toc_fallback=windows_toc_fallback
                         ),
                     )
-                    ok = service.export_project_to_word(
+                    service.export_project_to_word(
                         inputs.design.project_id,
                         str(path),
                         column_width_overrides=json.loads(inputs.layout_json),
                         bake_toc_page_numbers=bake_toc and not windows_toc_fallback,
                         annotated=kind == "acrf",
                     )
-                if not ok:
-                    raise _failure()
                 artifacts.append(inspect_original(path, kind))
             if sum(item.byte_count for item in artifacts) > MAX_PAIR_BYTES:
                 raise _failure("BASELINE_LIMIT_EXCEEDED", 413)

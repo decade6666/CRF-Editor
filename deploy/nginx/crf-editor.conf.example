@@ -15,6 +15,28 @@ server {
     # .db / .docx 项目导入与 Word 导入可能较大
     client_max_body_size 100m;
 
+    # 默认关闭压缩，仅静态资源 location 开启；避免压缩 API 等动态响应
+    # 以及 ZIP / DOCX / .db 下载，保持其 Content-Length 不变
+    gzip off;
+
+    # 仅压缩前端构建产物（/assets/ 下的 JS / CSS / SVG / JSON）
+    location /assets/ {
+        proxy_pass http://127.0.0.1:8888;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 600s;
+        proxy_send_timeout 600s;
+
+        gzip on;
+        gzip_min_length 1024;
+        gzip_proxied any;
+        gzip_vary on;
+        gzip_types application/javascript text/javascript text/css image/svg+xml application/json;
+    }
+
     location / {
         proxy_pass http://127.0.0.1:8888;
         proxy_http_version 1.1;
@@ -26,6 +48,9 @@ server {
         # Word 导出（含 LibreOffice 目录页码预计算）与导入渲染耗时较长
         proxy_read_timeout 600s;
         proxy_send_timeout 600s;
+
+        # 动态接口与 ZIP / DOCX / .db 下载不压缩，保持 Content-Length 不变
+        gzip off;
     }
 }
 
@@ -45,6 +70,28 @@ server {
 #     ssl_certificate_key /etc/nginx/ssl/crf.example.com.key;
 #     client_max_body_size 100m;
 #
+#     # 默认关闭压缩，仅静态资源 location 开启；避免压缩 API 等动态响应
+#     # 以及 ZIP / DOCX / .db 下载，保持其 Content-Length 不变
+#     gzip off;
+#
+#     # 仅压缩前端构建产物（/crf/assets/ 下的 JS / CSS / SVG / JSON）
+#     location /crf/assets/ {
+#         proxy_pass http://127.0.0.1:8888/assets/;
+#         proxy_http_version 1.1;
+#         proxy_set_header Host $host;
+#         proxy_set_header X-Real-IP $remote_addr;
+#         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+#         proxy_set_header X-Forwarded-Proto $scheme;
+#         proxy_read_timeout 600s;
+#         proxy_send_timeout 600s;
+#
+#         gzip on;
+#         gzip_min_length 1024;
+#         gzip_proxied any;
+#         gzip_vary on;
+#         gzip_types application/javascript text/javascript text/css image/svg+xml application/json;
+#     }
+#
 #     # 无尾斜杠的裸路径 301 到带尾斜杠，避免资源相对路径错乱
 #     location = /crf {
 #         return 301 /crf/;
@@ -59,6 +106,9 @@ server {
 #         proxy_set_header X-Forwarded-Proto $scheme;
 #         proxy_read_timeout 600s;
 #         proxy_send_timeout 600s;
+#
+#         # 动态接口与 ZIP / DOCX / .db 下载不压缩，保持 Content-Length 不变
+#         gzip off;
 #     }
 # }
 
@@ -79,6 +129,25 @@ server {
 #     ssl_certificate     /etc/nginx/ssl/crf.example.com.crt;
 #     ssl_certificate_key /etc/nginx/ssl/crf.example.com.key;
 #     client_max_body_size 100m;
+#     # 默认关闭压缩，仅静态资源 location 开启；避免压缩 API 等动态响应
+#     # 以及 ZIP / DOCX / .db 下载，保持其 Content-Length 不变
+#     gzip off;
+#     # 仅压缩前端构建产物（/assets/ 下的 JS / CSS / SVG / JSON）
+#     location /assets/ {
+#         proxy_pass http://127.0.0.1:8888;
+#         proxy_http_version 1.1;
+#         proxy_set_header Host $host;
+#         proxy_set_header X-Real-IP $remote_addr;
+#         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+#         proxy_set_header X-Forwarded-Proto $scheme;
+#         proxy_read_timeout 600s;
+#         proxy_send_timeout 600s;
+#         gzip on;
+#         gzip_min_length 1024;
+#         gzip_proxied any;
+#         gzip_vary on;
+#         gzip_types application/javascript text/javascript text/css image/svg+xml application/json;
+#     }
 #     location / {
 #         proxy_pass http://127.0.0.1:8888;
 #         proxy_http_version 1.1;
@@ -88,5 +157,8 @@ server {
 #         proxy_set_header X-Forwarded-Proto $scheme;
 #         proxy_read_timeout 600s;
 #         proxy_send_timeout 600s;
+#
+#         # 动态接口与 ZIP / DOCX / .db 下载不压缩，保持 Content-Length 不变
+#         gzip off;
 #     }
 # }

@@ -5,7 +5,6 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   buildFinalDeleteConfirmMessage,
-  buildFinalProjectDeleteConfirmMessage,
   confirmDelete,
   confirmFinalProjectDelete,
 } from '../src/composables/projectDeleteConfirmation.js'
@@ -29,20 +28,6 @@ function getFunctionBody(source, functionName) {
   const end = candidates.length ? Math.min(...candidates) : source.length
   return source.slice(start, end)
 }
-
-test('buildFinalProjectDeleteConfirmMessage describes recoverable named project delete', () => {
-  assert.equal(
-    buildFinalProjectDeleteConfirmMessage({ projectName: 'TEST', recoverable: true }),
-    '请再次确认：确定要删除项目 "TEST" 吗？删除后如需恢复，请联系管理员。'
-  )
-})
-
-test('buildFinalProjectDeleteConfirmMessage describes recoverable batch project delete', () => {
-  assert.equal(
-    buildFinalProjectDeleteConfirmMessage({ projectCount: 3, recoverable: true }),
-    '请再次确认：确定要删除选中的 3 个项目吗？删除后如需恢复，请联系管理员。'
-  )
-})
 
 test('buildFinalDeleteConfirmMessage describes generic delete targets', () => {
   assert.equal(

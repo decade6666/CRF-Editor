@@ -314,7 +314,7 @@ class OrderService:
     @staticmethod
     def _reorder_batch(session: Session, model_class, scope_filter, id_order_list: list, column, *, direction):
         """批量重排序（拖拽场景）- 使用两阶段算法避免唯一约束冲突。"""
-        valid_ids = {row.id for row in session.scalars(select(model_class).where(scope_filter)).all()}
+        valid_ids = set(session.scalars(select(model_class.id).where(scope_filter)).all())
 
         request_ids = set(id_order_list)
 

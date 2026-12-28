@@ -1,9 +1,10 @@
 import { describe, it, expect, vi } from 'vitest';
 import { mount, flushPromises, DOMWrapper } from '@vue/test-utils';
-import { defineComponent, h, KeepAlive, ref } from 'vue';
+import { defineComponent, effectScope, h, KeepAlive, ref } from 'vue';
 import { ElCheckbox, ElInputNumber, ElMessage, ElMessageBox, ElOption, ElPagination, ElSelect } from 'element-plus';
 import { captureDownloads } from './appTestHarness.js';
 import { api } from '../../src/composables/useApi.js';
+import { useDesignBaselines } from '../../src/composables/useDesignBaselines.js';
 import DesignBaselinesView from '../../src/components/DesignBaselinesView.vue';
 import DesignBaselineComparison from '../../src/components/DesignBaselineComparison.vue';
 import DesignBaselinePreview from '../../src/components/DesignBaselinePreview.vue';
@@ -475,6 +476,20 @@ describe('管理员正式留档工作台', () => {
     window.dispatchEvent(new StorageEvent('storage', { key: 'crf_theme', newValue: 'dark' }));
     await flushPromises();
     expect(wrapper.find('[data-test="archive-label"]').element.value).toBe('保留的输入');
+  });
+
+  it('卸载后不再响应认证事件', () => {
+    const scope = effectScope();
+    const state = scope.run(() => useDesignBaselines(ref(true)));
+    scope.stop();
+    state.projectId.value = 11;
+    state.projects.value = [{ id: 11, name: '项目A' }];
+    state.rows.value = [archive()];
+    window.dispatchEvent(new CustomEvent('crf:auth-expired'));
+    window.dispatchEvent(new StorageEvent('storage', { key: 'crf_token' }));
+    expect(state.projectId.value).toBe(11);
+    expect(state.projects.value).toHaveLength(1);
+    expect(state.rows.value).toHaveLength(1);
   });
 
   it('当前管理员权限被拒绝时立即清空历史和新建上下文', async () => {

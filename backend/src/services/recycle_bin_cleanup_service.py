@@ -14,7 +14,7 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Tuple
 
@@ -141,7 +141,6 @@ def build_cleanup_plan(
     blocked_by_retain = False
     if limit is not None:
         retain_cutoff = now - timedelta(hours=max(0, policy.min_retain_hours))
-        retained_total = 0
         for r in remaining:  # 已按 deleted_at 升序（最早在最前）
             if total <= limit:
                 break

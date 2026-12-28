@@ -49,7 +49,7 @@ SHARED_DEF_IN_FORM_MSG = "该字段已在表单中"
 def _reject_disallowed_multiselect(project, field_type: str) -> None:
     from src.services.field_type_policy import allows_multiselect, is_multiselect_field_type
 
-    if is_multiselect_field_type(field_type) and not allows_multiselect(getattr(project, "db_type", None)):
+    if is_multiselect_field_type(field_type) and not allows_multiselect(project.db_type):
         raise HTTPException(400, "当前项目数据库类型为「其他」，不支持「多选」/「多选（纵向）」字段类型")
 
 
@@ -179,7 +179,7 @@ def _apply_instance_upsert(ff: FormField, upsert_payload, final_definition: Opti
     field_type = final_type.field_type if final_type is not None else None
     if field_type is None:
         return
-    is_log_row = bool(getattr(ff, "is_log_row", 0))
+    is_log_row = bool(ff.is_log_row)
     ff.inline_mark = normalize_field_instance_inline_mark(field_type, is_log_row, ff.inline_mark)
     ff.default_value = normalize_field_instance_default_value(field_type, ff.inline_mark, ff.default_value)
 

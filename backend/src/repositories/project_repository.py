@@ -1,9 +1,8 @@
 """Project Repository"""
 
-from datetime import datetime
 from typing import List, Optional
 
-from sqlalchemy import select, func
+from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from src.models.project import Project
@@ -28,16 +27,6 @@ class ProjectRepository(BaseRepository[Project]):
         )
         return list(self.session.scalars(stmt))
 
-    def get_recycle_bin(self, owner_id: int) -> List[Project]:
-        """获取指定用户的回收站项目"""
-        stmt = (
-            select(Project)
-            .where(Project.owner_id == owner_id)
-            .where(Project.deleted_at.is_not(None))
-            .order_by(Project.deleted_at.desc())
-        )
-        return list(self.session.scalars(stmt))
-
     def reorder(self, owner_id: int, ordered_ids: List[int]) -> None:
         """重新排序项目"""
         OrderService.reorder_batch(
@@ -58,16 +47,6 @@ class ProjectRepository(BaseRepository[Project]):
         self.session.refresh(project)
         return project
 
-    def get_by_name(self, name: str) -> Optional[Project]:
-        """根据名称获取项目"""
-        stmt = select(Project).where(Project.name == name)
-        return self.session.scalar(stmt)
-
-    def get_with_visits(self, project_id: int) -> Optional[Project]:
-        """获取项目及其访视（仅一级）"""
-        stmt = select(Project).where(Project.id == project_id).options(selectinload(Project.visits))
-        return self.session.scalar(stmt)
-
     def get_with_full_tree(self, project_id: int) -> Optional[Project]:
         """获取项目的完整关系树（一次性 eager load，消除导出时的 N+1 查询）
 
@@ -81,7 +60,7 @@ class ProjectRepository(BaseRepository[Project]):
         from src.models.form import Form
         from src.models.form_field import FormField
         from src.models.field_definition import FieldDefinition
-        from src.models.codelist import CodeList, CodeListOption
+        from src.models.codelist import CodeList
 
         stmt = (
             select(Project)

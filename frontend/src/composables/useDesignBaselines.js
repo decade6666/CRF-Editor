@@ -3,6 +3,9 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import { api, getApiSessionGeneration } from './useApi.js';
 import { columnWeightsToOverrides } from './designBaselinePreview.js';
 import { isDefiniteRefusal } from './useQuickHistoryControls.js';
+import { listenForAuthChange, newRequestId } from './adminHelpers.js';
+
+export { newRequestId };
 
 const QUICK_LATE = '结果返回前本页已切换或重置';
 
@@ -19,11 +22,6 @@ function quickDeleteText(row, records) {
     `将永久删除${records}「${row.label}」（#${row.capture_seq}）的设计数据，删除后无法再查看、比较或恢复。` +
     '若这是恢复前保护快照，其恢复回执仍会保留；采集序号不会被重新使用；正在被恢复审阅使用的记录不能删除。确认删除这条快速记录？'
   );
-}
-
-// 一次性请求编号（128 位随机数，32 位小写十六进制）：正式留档生成与快速记录恢复共用，服务器按管理员去重并重放同一请求。
-export function newRequestId() {
-  return [...crypto.getRandomValues(new Uint8Array(16))].map((value) => value.toString(16).padStart(2, '0')).join('');
 }
 
 export function useDesignBaselines(active) {
@@ -403,19 +401,15 @@ export function useDesignBaselines(active) {
       void loadHistory();
     }
   });
-  const authChanged = (event) => {
-    if (event?.type === 'storage' && event.key !== null && event.key !== 'crf_token') return;
+  const stopListening = listenForAuthChange(() => {
     resetProject();
     projects.value = [];
     projectId.value = null;
-  };
-  window.addEventListener('crf:auth-expired', authChanged);
-  window.addEventListener('storage', authChanged);
+  });
   onScopeDispose(() => {
     disposed = true;
     resetProject();
-    window.removeEventListener('crf:auth-expired', authChanged);
-    window.removeEventListener('storage', authChanged);
+    stopListening();
   });
   return {
     projects,

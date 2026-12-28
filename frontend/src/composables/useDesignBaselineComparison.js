@@ -1,6 +1,7 @@
 import { computed, onScopeDispose, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import { api, getApiSessionGeneration } from './useApi.js';
+import { listenForAuthChange } from './adminHelpers.js';
 
 export const HISTORY_ORIGIN_LABELS = Object.freeze({
   manual: '手动',
@@ -319,19 +320,15 @@ export function useDesignBaselineComparison(
     if (missingAfter) after.value = null;
     if (missingBefore || missingAfter) error.value = '留档列表已变化，请重新选择已离开当前页的记录。';
   });
-  const authChanged = (event) => {
-    if (event.type === 'storage' && event.key !== null && event.key !== 'crf_token') return;
+  const stopListening = listenForAuthChange(() => {
     resetContext();
     blocked.value = true;
     session = getApiSessionGeneration();
-  };
-  window.addEventListener('crf:auth-expired', authChanged);
-  window.addEventListener('storage', authChanged);
+  });
   onScopeDispose(() => {
     disposed = true;
     resetContext();
-    window.removeEventListener('crf:auth-expired', authChanged);
-    window.removeEventListener('storage', authChanged);
+    stopListening();
   });
 
   return {

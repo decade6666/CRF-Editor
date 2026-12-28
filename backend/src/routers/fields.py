@@ -1,6 +1,6 @@
 """Fields Router - field_definitions + form_fields"""
 
-from typing import List, Optional
+from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException
 
@@ -39,8 +39,6 @@ from src.services.field_type_policy import (
     allows_multiselect,
     is_multiselect_field_type,
 )
-
-from src.repositories.base_repository import BaseRepository
 
 from src.schemas.field import (
     FieldDefinitionCreate,
@@ -90,7 +88,7 @@ def list_field_definitions(
 
 def _reject_disallowed_multiselect(project, field_type):
 
-    if is_multiselect_field_type(field_type) and not allows_multiselect(getattr(project, "db_type", None)):
+    if is_multiselect_field_type(field_type) and not allows_multiselect(project.db_type):
         raise HTTPException(400, MULTISELECT_REJECT_MSG)
 
 
@@ -109,8 +107,6 @@ def create_field_definition(
         verify_project_codelist_owner(data.codelist_id, project_id, current_user, session)
     if data.unit_id is not None:
         verify_project_unit_owner(data.unit_id, project_id, current_user, session)
-
-    repo = FieldDefinitionRepository(session)
 
     dump = data.model_dump(exclude={"order_index"})
 
@@ -142,8 +138,6 @@ def update_field_definition(
 ):
 
     project = verify_project_owner(project_id, current_user, session)
-
-    repo = FieldDefinitionRepository(session)
 
     fd = verify_field_definition_owner(fd_id, current_user, session)
 
@@ -200,8 +194,6 @@ def get_field_definition_references(
 def delete_field_definition(
     fd_id: int, session: Session = Depends(get_session), current_user: User = Depends(get_current_user)
 ):
-
-    repo = FieldDefinitionRepository(session)
 
     fd = verify_field_definition_owner(fd_id, current_user, session)
 
@@ -470,8 +462,6 @@ def copy_field_definition(
     fd_id: int, session: Session = Depends(get_session), current_user: User = Depends(get_current_user)
 ):
     """复制字段定义，variable_name 取源 OID 的 ASCII 大写形式加 _COPY 后缀（冲突时追加最小可用数字 1、2…）"""
-
-    repo = FieldDefinitionRepository(session)
 
     src = verify_field_definition_owner(fd_id, current_user, session)
 

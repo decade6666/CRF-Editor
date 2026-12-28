@@ -1,7 +1,9 @@
 import { describe, it, expect, vi } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
+import { effectScope, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import { api } from '../../src/composables/useApi.js';
+import { useQuickCleanupPreview } from '../../src/composables/useQuickHistoryControls.js';
 import QuickCleanupPreview from '../../src/components/QuickCleanupPreview.vue';
 
 const PREVIEW_URL = '/api/admin/projects/11/quick-history/cleanup-preview';
@@ -333,5 +335,25 @@ describe('当前项目的快速记录清理预估', () => {
     if (wrapper.exists()) expect(wrapper.text()).not.toContain('2026-12-04T09:09:09');
     expect(calls.get).toHaveBeenCalledTimes(1);
     expect(ElMessage.error).not.toHaveBeenCalled();
+  });
+
+  it('无关 storage 键不清空已读取的预估', async () => {
+    const calls = routes();
+    const wrapper = mountPreview();
+    await click(wrapper, '读取清理预估');
+    window.dispatchEvent(new StorageEvent('storage', { key: 'crf_theme', newValue: 'dark' }));
+    await flushPromises();
+    expect(wrapper.text()).toContain('预估时间');
+    expect(calls.get).toHaveBeenCalledTimes(1);
+  });
+
+  it('卸载后不再响应认证事件', () => {
+    const scope = effectScope();
+    const state = scope.run(() => useQuickCleanupPreview({ projectId: ref(11), active: ref(true) }));
+    scope.stop();
+    state.preview.value = cleanupPreview();
+    window.dispatchEvent(new CustomEvent('crf:auth-expired'));
+    window.dispatchEvent(new StorageEvent('storage', { key: 'crf_token' }));
+    expect(state.preview.value).not.toBe(null);
   });
 });

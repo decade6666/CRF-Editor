@@ -14,7 +14,6 @@ import {
   useRowResize,
   buildTableInstanceId,
   buildRowHeightStorageKey,
-  readRowHeightOverrides,
   getRowHeightStyle,
   getNormalRowKey,
   getInlineHeaderRowKey,
@@ -196,17 +195,17 @@ describe('useRowResize pure helpers', () => {
     expect(buildRowHeightStorageKey(7, 'normal:fieldIds=1')).toBe(`${ROW_PREFIX}7:normal:fieldIds=1`)
   })
 
-  it('readRowHeightOverrides clamps to [28,240], rounds, and drops invalid entries', () => {
+  it('useRowResize clamps stored heights to [28,240], rounds, and drops invalid entries', () => {
     localStorage.setItem(`${ROW_PREFIX}7:inst`, JSON.stringify({
       r1: 50.6, r2: 10, r3: 1000, r4: 'bad', '': 5, r5: 240,
     }))
-    expect(readRowHeightOverrides(7, 'inst')).toEqual({ r1: 51, r2: 28, r3: 240, r5: 240 })
-    expect(readRowHeightOverrides(7, 'missing')).toEqual({})
+    expect(useRowResize(7, 'inst').rowHeights).toEqual({ r1: 51, r2: 28, r3: 240, r5: 240 })
+    expect(useRowResize(7, 'missing').rowHeights).toEqual({})
     localStorage.setItem(`${ROW_PREFIX}7:arr`, JSON.stringify([30]))
-    expect(readRowHeightOverrides(7, 'arr')).toEqual({})
+    expect(useRowResize(7, 'arr').rowHeights).toEqual({})
     localStorage.setItem(`${ROW_PREFIX}7:bad`, '{oops')
-    expect(readRowHeightOverrides(7, 'bad')).toEqual({})
-    expect(readRowHeightOverrides(null, 'inst')).toEqual({})
+    expect(useRowResize(7, 'bad').rowHeights).toEqual({})
+    expect(useRowResize(null, 'inst').rowHeights).toEqual({})
   })
 
   it('getRowHeightStyle renders px styles only for finite heights', () => {

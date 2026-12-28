@@ -7,7 +7,6 @@ import {
 } from '../../src/composables/previewCellRender'
 import {
   DB_TYPE_SAIMEISI,
-  DB_TYPE_OTHER,
   allowsMultiselect,
   isMultiselectFieldType,
   buildFieldTypeOptions,
@@ -137,7 +136,6 @@ describe('previewCellRender pure helpers', () => {
 describe('fieldTypeAvailability', () => {
   it('restricts multiselect authoring to the Saimeisi database', () => {
     expect(DB_TYPE_SAIMEISI).toBe('赛美斯')
-    expect(DB_TYPE_OTHER).toBe('其他')
     expect(allowsMultiselect('赛美斯')).toBe(true)
     expect(allowsMultiselect('其他')).toBe(false)
     expect(allowsMultiselect(null)).toBe(false)

@@ -11,7 +11,6 @@ from sqlalchemy.orm import Session
 from src.config import get_config
 from src.database import get_session
 from src.dependencies import get_current_user, verify_project_owner
-from src.models.project import Project
 from src.models.user import User
 from src.schemas.template_import import (
     ImportExecuteRequest,

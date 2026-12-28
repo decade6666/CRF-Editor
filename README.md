@@ -509,6 +509,8 @@ sudo systemctl enable --now crf-editor
 2. 参考 `deploy/nginx/crf-editor.conf.example` 配置反向代理（含大文件上传 `client_max_body_size` 与长耗时接口超时），`nginx -t` 通过后 `nginx -s reload`
 3. 若服务器已用 1panel / openresty 等面板占用 80/443，请通过面板的「网站」功能添加反代站点，而不是直接放置 Nginx 配置文件
 
+部署时请一起复制 `dist/asset-manifest.json`。后端只对清单列出的静态资源设置一年缓存，清单缺失时退回重新验证；更新时请使用新构建生成的文件名，不要原地覆盖同名资源。入口页不缓存，普通资源仍需重新验证。Nginx 示例仅在静态资源路径下为 JS、CSS、SVG 和 JSON 启用 gzip，不压缩动态接口；现有站点需手动应用配置。不要对 ZIP、DOCX 或数据库下载启用压缩，完整备份下载需要准确的 `Content-Length`。
+
 > 提示：无论哪种方式，若之前用 `nohup` / `python main.py` 手动启动过实例，请先停掉再启用服务，否则会端口冲突。
 >
 > 注意：直接暴露 8888 时，任何人（无需登录）可反复发起慢请求，使回档无法进行并可能让服务停在维护提示直到重启；建议后端只监听本机回环并经 Nginx 反向代理，在空闲时段回档，并保持可随时登录服务器重启服务（详见[系统回档](#系统回档)）。

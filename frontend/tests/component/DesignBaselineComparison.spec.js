@@ -495,6 +495,17 @@ describe('管理员留档历史差异', () => {
     expect(wrapper.find('[data-test="comparison-result"]').exists()).toBe(true);
   });
 
+  it('释放作用域后不再响应认证事件', () => {
+    const { scope, state } = isolated();
+    scope.stop();
+    state.result.value = result();
+    state.error.value = 'keep';
+    window.dispatchEvent(new CustomEvent('crf:auth-expired'));
+    window.dispatchEvent(new StorageEvent('storage', { key: 'crf_token' }));
+    expect(state.result.value).not.toBe(null);
+    expect(state.error.value).toBe('keep');
+  });
+
   it('纯 composable 在释放作用域后保持已清空的公开状态，直接重复调用也不发请求', async () => {
     const get = vi.spyOn(api, 'get');
     const original = vi.spyOn(api, 'getOriginal');

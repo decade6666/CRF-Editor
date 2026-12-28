@@ -145,8 +145,8 @@ def test_export_word_generate_failure_survives_unlink_oserror(
 ) -> None:
     """生成失败分支：临时文件删除撞上 OSError 也不得把具体原因吞成通用 500。"""
 
-    def _fail_generate(*args: Any, **kwargs: Any) -> bool:
-        return False
+    def _fail_generate(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("合成生成失败")
 
     token = login_as(client, "alice")
     project_id = _create_plain_project(client, token)

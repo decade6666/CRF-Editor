@@ -1,7 +1,6 @@
 from typing import Optional, List, Literal
 from typing_extensions import Annotated
-from datetime import datetime
-from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from ._common import optional_oid_validator, required_oid_validator
 
@@ -115,25 +114,6 @@ class FormFieldCreate(BaseModel):
     text_color: Optional[HexColor] = None
     label_bold: LabelBold = 1
     label_font_size: Optional[LabelFontSize] = None
-
-
-class FormFieldUpdate(BaseModel):
-    required: Optional[int] = None
-    label_override: Optional[str] = None
-    help_text: Optional[str] = None
-    default_value: Optional[str] = None
-    inline_mark: Optional[int] = None
-    bg_color: Optional[HexColor] = None
-    text_color: Optional[HexColor] = None
-    label_bold: Optional[LabelBold] = None
-    label_font_size: Optional[LabelFontSize] = None
-
-    @field_validator("label_bold", mode="before")
-    @classmethod
-    def reject_null_label_bold(cls, value: object) -> object:
-        if value is None:
-            raise ValueError("label_bold must be 0 or 1")
-        return value
 
 
 class FormFieldResponse(BaseModel):

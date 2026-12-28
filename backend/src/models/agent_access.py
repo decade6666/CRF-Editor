@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import TYPE_CHECKING, Optional
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
@@ -100,7 +100,3 @@ class AgentAuditEvent(Base):
     result_code: Mapped[str] = mapped_column(String(32), nullable=False)
     summary_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=func.now())
-
-
-def default_expiry(hours: float) -> datetime:
-    return datetime.now() + timedelta(hours=hours)

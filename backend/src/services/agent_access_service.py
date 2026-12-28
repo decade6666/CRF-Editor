@@ -12,9 +12,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from src.agent_dependencies import (
-    AGENT_IP_RULE,
-    AGENT_READ_RULE,
-    AGENT_WRITE_RULE,
+    AGENT_READ_RULE as AGENT_READ_RULE,
+    AGENT_WRITE_RULE as AGENT_WRITE_RULE,
     AgentToolError,
     agent_limiter,
 )
@@ -188,13 +187,6 @@ def credential_scope(session: Session, credential: AgentCredential) -> tuple[Pro
     ):
         raise HTTPException(401, CREDENTIAL_DENIED_MSG)
     return project, owner
-
-
-def require_project_in_scope(session: Session, credential: AgentCredential, project_id: int) -> Project:
-    project, _owner = credential_scope(session, credential)
-    if project.id != project_id:
-        raise HTTPException(403, "凭据无权访问该项目")
-    return project
 
 
 def list_changes(session: Session, project: Project, limit: int = 50, offset: int = 0) -> list[AgentOperation]:

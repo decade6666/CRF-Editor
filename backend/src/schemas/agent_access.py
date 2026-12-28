@@ -37,35 +37,6 @@ class AgentCredentialIssuedResponse(AgentCredentialResponse):
     token: str
 
 
-class AgentChangeImpactItem(BaseModel):
-    """共享提案影响行（受影响表单/实例）。"""
-
-    form_id: int
-    form_oid: Optional[str] = None
-    form_name: str
-    visit_names: List[str] = Field(default_factory=list)
-    instance_ids: List[int] = Field(default_factory=list)
-    attribute_changes: List[dict] = Field(default_factory=list)
-
-
-class AgentChangeProposalDetail(BaseModel):
-    """完整提案详情（不可变内容 + 审批状态 + 服务端执行指示）。"""
-
-    change_id: int
-    definition_id: int
-    tool_name: str
-    status: str
-    approval_state: Optional[str] = None
-    applied: bool = False
-    patch: dict
-    impact: List[AgentChangeImpactItem] = Field(default_factory=list)
-    semantic_diff: List[dict] = Field(default_factory=list)
-    base_fingerprint: str
-    proposal_digest: str
-    expires_at: Optional[str] = None
-    created_at: str
-
-
 class AgentChangeSummary(BaseModel):
     """提案列表摘要行（applied 来自持久化应用证据，非内部命令状态）。"""
 

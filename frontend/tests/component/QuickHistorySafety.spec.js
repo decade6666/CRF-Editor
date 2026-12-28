@@ -607,6 +607,29 @@ describe('安全预算卡（H2）', () => {
     getApiSessionGeneration();
   });
 
+  it('crf_token storage 更换清空状态，无关 storage 键保留状态', async () => {
+    routes();
+    const wrapper = mountSafety();
+    await read(wrapper);
+    window.dispatchEvent(new StorageEvent('storage', { key: 'crf_theme', newValue: 'dark' }));
+    await flushPromises();
+    expect(findButton(wrapper, '重新读取安全预算')).toBeDefined();
+    window.dispatchEvent(new StorageEvent('storage', { key: 'crf_token' }));
+    await flushPromises();
+    expect(findButton(wrapper, '重新读取安全预算')).toBeUndefined();
+  });
+
+  it('卸载后不再响应认证事件', async () => {
+    routes();
+    const { wrapper, api: getApi } = await mountHarness();
+    const state = getApi();
+    wrapper.unmount();
+    state.view.value = view();
+    window.dispatchEvent(new CustomEvent('crf:auth-expired'));
+    window.dispatchEvent(new StorageEvent('storage', { key: 'crf_token' }));
+    expect(state.view.value).not.toBe(null);
+  });
+
   it('重新读取进行中再次点击只发送一次', async () => {
     const pending = deferred();
     let calls = 0;

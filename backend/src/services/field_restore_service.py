@@ -35,7 +35,7 @@ RESTORE_SNAPSHOT_NEEDS_DEFINITION_MSG = "恢复快照必须绑定字段定义"
 
 
 def _reject_disallowed_multiselect(project: Project, field_type: str) -> None:
-    if is_multiselect_field_type(field_type) and not allows_multiselect(getattr(project, "db_type", None)):
+    if is_multiselect_field_type(field_type) and not allows_multiselect(project.db_type):
         raise HTTPException(400, "当前项目数据库类型为「其他」，不支持「多选」/「多选（纵向）」字段类型")
 
 

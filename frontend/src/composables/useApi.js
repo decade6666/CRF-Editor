@@ -247,14 +247,14 @@ async function _readResponse(r, options = {}, { mutation = false } = {}) {
 
 // 系统完整备份整包下载：只在浏览器支持用户可写的文件流时由调用方使用。
 // 上限 = 16 GiB 载荷 + 128 MiB 头部开销（与后端传输上限一致）。
-const SYSTEM_BACKUP_TRANSPORT_CAP = 16 * 1024 ** 3 + 128 * 1024 ** 2;
+export const SYSTEM_BACKUP_DOWNLOAD_CAP = 16 * 1024 ** 3 + 128 * 1024 ** 2;
 
 // 逐块把已验证的 ZIP 流写入用户选定的可写 sink；绝不整块 blob/arrayBuffer，
 // 不在 URL 里放令牌，不回落未认证的原生下载。会话变化/取消/写入失败都会中止源与 sink。
 // 整个自有操作（fetch/状态/类型/长度/流复制/最终关闭）都在清理边界内：
 // 任何失败都取消响应源、abort 调用方已打开的 sink，并保留原始错误，不让清理错误覆盖或产生未处理拒绝。
 async function _downloadSystemBackup(url, writable, options = {}) {
-  const { signal, onProgress, maxBytes = SYSTEM_BACKUP_TRANSPORT_CAP } = options;
+  const { signal, onProgress, maxBytes = SYSTEM_BACKUP_DOWNLOAD_CAP } = options;
   const generation = getApiSessionGeneration();
   const { checkStatus, headers } = _buildRequestAuth();
   if (signal && signal.aborted) {

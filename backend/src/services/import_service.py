@@ -17,8 +17,6 @@ from sqlalchemy.orm import Session, sessionmaker
 
 
 from src.config import get_config
-from src.models import Base
-from src.models.project import Project
 from src.models.form import Form
 from src.models.form_field import FormField
 from src.models.field_definition import FieldDefinition
@@ -26,7 +24,6 @@ from src.models.codelist import CodeList, CodeListOption
 from src.models.unit import Unit
 from src.utils import generate_code, is_safe_path
 from src.schemas.form import preserve_annotation_positions_storage
-from src.services.order_service import OrderService
 from src.services.form_field_copy import copy_form_field
 from src.services.unique_name import first_free_name
 
@@ -68,7 +65,6 @@ class ImportService:
     @staticmethod
     def _validate_runtime_template_path(template_path: str) -> str:
         """校验模板路径安全性，相对路径基于 config.yaml 所在目录解析。"""
-        cfg = get_config()
         # 使用配置模块的路径解析逻辑：相对路径基于 config.yaml 目录
         from src.config import _CONFIG_DIR, _resolve_path
 

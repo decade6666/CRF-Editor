@@ -60,10 +60,6 @@ export function buildRowHeightStorageKey(formId, tableInstanceId) {
   return `crf:designer:row-heights:${formId}:${tableInstanceId}`
 }
 
-export function readRowHeightOverrides(formId, tableInstanceId) {
-  return readHeightMap(buildRowHeightStorageKey(formId, tableInstanceId))
-}
-
 export function getRowHeightStyle(rowHeights, rowKey) {
   const height = rowHeights?.[rowKey]
   if (!Number.isFinite(height)) return null

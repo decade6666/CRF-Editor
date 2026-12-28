@@ -114,18 +114,6 @@ def _identity(info: os.stat_result) -> tuple[int, ...]:
     return (info.st_dev, info.st_ino, info.st_size, info.st_nlink, info.st_mtime_ns, info.st_ctime_ns)
 
 
-def _refuse_nonregular(path: Path) -> None:
-    """Reject a static FIFO/device/link BEFORE any blocking open (a FIFO open hangs)."""
-    try:
-        info = os.stat(path, follow_symlinks=False)
-    except FileNotFoundError as exc:
-        raise _integrity("备份引用文件缺失") from exc
-    except OSError as exc:
-        raise _integrity() from exc
-    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-        raise _integrity()
-
-
 def _open_source(base: Path, relative: str) -> tuple[int, os.stat_result]:
     """Open an owned source through no-follow components beneath its owned base.
 
@@ -178,20 +166,6 @@ def _open_source(base: Path, relative: str) -> tuple[int, os.stat_result]:
         raise _integrity() from exc
     finally:
         os.close(current)
-    info = os.fstat(descriptor)
-    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-        os.close(descriptor)
-        raise _integrity()
-    return descriptor, info
-
-
-def _open_regular(path: Path) -> tuple[int, os.stat_result]:
-    try:
-        descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | _NONBLOCK | _BINARY)
-    except FileNotFoundError as exc:
-        raise _integrity("备份引用文件缺失") from exc
-    except OSError as exc:
-        raise _integrity() from exc
     info = os.fstat(descriptor)
     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
         os.close(descriptor)

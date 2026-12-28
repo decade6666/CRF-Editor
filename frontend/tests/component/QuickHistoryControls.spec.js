@@ -1,7 +1,9 @@
 import { describe, it, expect, vi } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
+import { effectScope, ref } from 'vue';
 import { ElButton, ElMessage, ElMessageBox, ElOption, ElPagination, ElSelect, ElSwitch } from 'element-plus';
 import { api } from '../../src/composables/useApi.js';
+import { useQuickHistoryStatus } from '../../src/composables/useQuickHistoryControls.js';
 import QuickHistoryControls from '../../src/components/QuickHistoryControls.vue';
 import QuickCleanupPreview from '../../src/components/QuickCleanupPreview.vue';
 import DesignBaselinesView from '../../src/components/DesignBaselinesView.vue';
@@ -323,6 +325,28 @@ describe('自动快照全局状态卡', () => {
     expect(wrapper.text()).toContain('自动快照状态读取失败：状态暂不可读');
     expect(calls.get).toHaveBeenCalledTimes(2);
     expect(wrapper.emitted('access-lost')).toBeUndefined();
+  });
+
+  it('无关 storage 键不清空已展开状态', async () => {
+    const calls = routes();
+    const wrapper = mountCard();
+    await expand(wrapper);
+    window.dispatchEvent(new StorageEvent('storage', { key: 'crf_theme', newValue: 'dark' }));
+    await flushPromises();
+    expect(wrapper.text()).toContain('项目A');
+    expect(calls.get).toHaveBeenCalledTimes(1);
+  });
+
+  it('卸载后不再响应认证事件', () => {
+    const scope = effectScope();
+    const state = scope.run(() => useQuickHistoryStatus(ref(true)));
+    scope.stop();
+    state.expanded.value = true;
+    state.status.value = statusPage();
+    window.dispatchEvent(new CustomEvent('crf:auth-expired'));
+    window.dispatchEvent(new StorageEvent('storage', { key: 'crf_token' }));
+    expect(state.expanded.value).toBe(true);
+    expect(state.status.value).not.toBe(null);
   });
 });
 

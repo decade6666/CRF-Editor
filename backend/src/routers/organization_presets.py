@@ -129,7 +129,7 @@ def get_preset_logo(
     if not preset.logo_path:
         raise HTTPException(404, "无Logo")
     try:
-        content = storage.read_safe(storage.ORGANIZATION_NAMESPACE, preset.logo_path)
+        storage.read_safe(storage.ORGANIZATION_NAMESPACE, preset.logo_path)
     except FileNotFoundError as exc:
         raise HTTPException(404, "文件不存在") from exc
     except ValueError as exc:
