@@ -1,5 +1,14 @@
 # C5 Execution Plan — Approved 2026-12-29
 
+## 2026-12-29 targeted follow-up — `bd36f79`, `task/c5-evidence-followup`
+
+- [x] User approved a new, isolated B11/B13/B16 run, temporary identities, backup/download, synthetic strategy setup and a separate disposable B16 full restore. Existing browsers only. No actual cleanup action, historical credentials, deployment, dependency changes, commits or closure. Current approval is for these gaps only.
+- [x] Three parallel Sonnet read-only probes. Lead owns integration, application build, acceptance and all tracked evidence. Independent test members own only their assigned private subdirectories and ports. Channel `c5-followup-bd36f79`. Separate B11 and B13 installations; prepare B16 independently and execute its restore last.
+- [x] B11 quick preview and unsaved full-set capacity preview selected one candidate each; no deletion. Both full-set previews undercounted retained bytes by 581,949 on `bd36f79` (FAIL). [Post-fix verification](research/browser-results.md#b11-修复后复测) of `b6f08f8` passed for both projections. No real age expiry or cleanup tested.
+- [x] B13: actual picker attempt BLOCKED in Headless Shell before download. Independent authenticated ZIP validation PASS (583,588 bytes, 9 members). Only a real save counts as native success.
+- [x] B16 one project-profile PUT: 503 recovery_in_progress, draft retained, name absent from both databases, fresh save 200. No inference about other requests.
+- [x] Recorded [follow-up evidence](research/browser-results.md#三项补验) and updated the parent matrix. All six ports released. C5 remains BLOCKED; original limits stand.
+
 ## 2026-12-28 integration board
 
 Base `bbbb488`, isolated branch `task/versioned-delivery-c5`. Project channel `delivery-c5-bbbb488`: coordination only, no credentials, raw traces or private evidence. Use native implementers, not extra channel workers. Historical closure is not live evidence. No changes to product code, existing tests, dependencies, CI, deployment or closed task statuses. No previous repair allowance is renewed.
