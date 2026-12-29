@@ -2,6 +2,8 @@
 
 ## C5 integrated verification — 2026-12-29
 
+[Separate B4 follow-up](../11-15-browser-delivery-regression/research/browser-results.md#b4-修复后复测) from `b31a8e0`: the full-set comparison now discards departed selections. Real Chrome switch/return and both report directions passed. User skipped B13; native saving is not a PASS. Other C5 and historical limits below stand.
+
 Approved C5 only: see `../11-15-browser-delivery-regression/implement.md`. Independent checklist and parent evidence matrix writers; lead owns isolated runtime and redacted results. Existing administrative closures, failed evidence, repair limits and production exclusions stand. See `research/delivery-matrix.md` for P-AC1–16. **BLOCKED**: see [C5 results](../11-15-browser-delivery-regression/research/browser-results.md) for the original B8 failure and remaining limits. The [post-fix B8 check](../11-15-browser-delivery-regression/research/browser-results.md#b8-修复后复测) passed at the shared preview component level only; it does not replace an authenticated rerun.
 
 [Targeted follow-up](../11-15-browser-delivery-regression/research/browser-results.md#三项补验) on `bd36f79`: B11 quick nonempty preview passed; both full-set projections failed on that baseline and [passed after the separate fix](../11-15-browser-delivery-regression/research/browser-results.md#b11-修复后复测) `b6f08f8`. Actual age expiry and cleanup execution were not tested. B13 ZIP integrity passed separately from blocked native saving. B16 observed a single project-profile PUT refused during maintenance; not an all-writer or whole-suite rerun. C5 and parent remain BLOCKED.

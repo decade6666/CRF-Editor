@@ -1,5 +1,10 @@
 # C5 Execution Plan — Approved 2026-12-29
 
+## 2026-12-29 B4 — `b31a8e0`, `fix/b4-comparison`
+
+- [x] [Separate B4 fix](../12-29-b4-comparison/prd.md): original full-set switch failure reproduced; [authenticated Chrome checks](research/browser-results.md#b4-修复后复测) covered late responses, returning to a prior selection and both report directions. No retroactive C7 acceptance.
+- [x] B13 skipped by user request, not passed. No change to earlier ZIP or native picker observations; C5 remains open.
+
 ## 2026-12-29 targeted follow-up — `bd36f79`, `task/c5-evidence-followup`
 
 - [x] User approved a new, isolated B11/B13/B16 run, temporary identities, backup/download, synthetic strategy setup and a separate disposable B16 full restore. Existing browsers only. No actual cleanup action, historical credentials, deployment, dependency changes, commits or closure. Current approval is for these gaps only.
