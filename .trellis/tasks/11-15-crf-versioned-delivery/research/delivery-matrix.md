@@ -87,4 +87,22 @@
 
 - **本轮运行证据：** 由主会话记录于 [browser-results.md](../../11-15-browser-delivery-regression/research/browser-results.md)；清单见 [acceptance-checklist.md](../../11-15-browser-delivery-regression/acceptance-checklist.md)。
 - **不计作本轮通过：** 历史关闭/行政接受、自动测试、窄浏览器 13 PASS、C8 2026-12-28 B16 抛弃实例通过，均只作为历史证据；本轮结果由 lead 以 PASS/FAIL/BLOCKED/NOT RUN/NOT APPLICABLE 单独记录。
-- **保留的未闭合限制：** C6 H3/H4 未实施、H5 未闭合，M4 与 SEC-M1/L1/L2 待人工决策，R10b/AC11b 等 Partial；C4 全前端覆盖与默认并行测试超时遗留；C7-F 即时 pre-product 覆盖下降、Bandit 发现与未运行终审；C8 未验证的真实 systemd/Windows/断电/大数据/删除错误等；各任务原始未测平台/视觉/规模/生产项均不因本矩阵关闭。
+- **2026-12-29 遗留项复核**（任务 [12-29-c6-safety-h3-h5](../../12-29-c6-safety-h3-h5/implement.md)，代码在分支 `task/c6-safety-h3-h5`，合并前不属于 `main`）。第 1、2 节保留当时的状态，后续状态以本表为准：
+
+| 遗留项 | 现状 | 依据或原因 |
+| --- | --- | --- |
+| C6 H3、M4 | 已实现 | 快速历史超过 256 MiB 或 5,000 条时，手动与自动彻底删除都拒绝，先分批清理。合成数据写锁最长 0.71 秒，不代表生产规模 |
+| C6 H4、SEC-L2 | 已实现（单进程） | 恢复预览和执行最多等 10 秒，并先于下一个后台项目 |
+| C6 H5、R10b/AC11b、R1/AC1a、快速历史到龄删除 | 已补自动测试 | [C6 证据矩阵补充](../../11-15-periodic-design-snapshots/research/c6-evidence-matrix.md#follow-up-2026-12-29-task-12-29-c6-safety-h3-h5) |
+| export-H1 | 部分关闭 | `ANALYZE` 后可以导出；UNC 只验证路径写法，未在 Windows 主机实测；生成列回退仍拒绝导出 |
+| SEC-M1 | 由 H2 全局预算约束 | 预算默认未设置，此时暂停采集；没有按用户的配额 |
+| SEC-L1 | 保留 | 删除只释放数据库内部空间，不归还磁盘；不做在线 `VACUUM` |
+| guest-only F2 | 保留 | 本机无法取得宿主机冷读或接近生产的证据 |
+| C4 前端覆盖率 | 已关闭 | 四项均高于 80%，数值见任务记录 |
+| C4 默认并行测试超时 | 空闲主机通过 | 主机同时跑后端全量时仍出现过 5 秒超时；未放宽时限 |
+| C7-F 覆盖率下降 | 见任务记录 | 后端覆盖率与基线的对比在任务记录；当时的 FAIL 作历史保留 |
+| Bandit 与终审 | 见任务记录 | 发现数、与基线的差异和审查结论在任务记录 |
+| C8 未验证项 | 保留 | 真实 systemd 重启（本会话无法使用用户级 systemd）、Windows/UNC 主机、真实断电、独立磁盘、大数据；`recovery_blocked` 与删除错误只有自动测试 |
+| B13 | 保留 | 用户选择跳过 |
+
+- 各任务原始未测的平台、视觉、规模和生产项，均不因本矩阵关闭。

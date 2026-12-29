@@ -93,3 +93,19 @@
 - Optional per-guard log label (`R/s3b-plan.md:509`).
 - No unit test pins the scale export-pair orchestration (`R/s1a-independent-review.md:30`).
 - Security hardening SEC-H1–SEC-H3 (`R/s5-progress.md` § Security and Diff Review).
+
+## Follow-up 2026-12-29 (task `12-29-c6-safety-h3-h5`)
+
+The rows above stay as the S5 record. This table gives the later state of the open ones; results and limits are in that task's `implement.md`.
+
+| Rows | Later state | Evidence |
+|---|---|---|
+| R1, AC1a | Closed (hermetic): capture and cleanup rounds leave every managed directory outside the database unchanged | `bt/test_design_quick_file_boundary.py` |
+| R5d (M4) | Closed for one purge: both callers refuse above 256 MiB or 5,000 rows, with a batched pre-cleanup. Synthetic measurement on WSL2, not production scale | `bt/test_project_purge_limit.py`; `bt/test_recycled_quick_history_api.py`; opt-in `bt/test_project_purge_measurement.py` |
+| R10b, AC11b | Closed (hermetic): a retired proposal stays rejected across a restore A→B→A cycle | `bt/test_restore_proposal_cycle.py` |
+| AC9d (export-H1) | `sqlite_stat1/3/4` are skipped, so a source is exportable after `ANALYZE`. The UNC form is checked with a pure Windows path only; the generated-column fallback still fails closed | `bt/test_database_export_product_copy.py` |
+| AC10b, SEC-M1 | Growth is bounded by the H2 global budgets, unset by default, which pauses capture. There is no per-owner quota | H2 `h2-completion.md` |
+| AC10b, SEC-L1 | Unchanged operational limit: deletion frees SQLite pages, not disk space; no online `VACUUM` | README capacity notes |
+| AC10b, SEC-L2 | Closed for one process: preview and apply wait up to 10 s and go before the next background project | `bt/test_design_restore_priority.py` |
+| R4b (F2) | Unchanged: human-accepted guest-only evidence; no host-cold or production-like run | — |
+| Age deletion | Quick history past its age is deleted by a real round, not only previewed | `bt/test_design_quick_age_execution.py` |
