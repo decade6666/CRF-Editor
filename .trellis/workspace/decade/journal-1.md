@@ -1828,3 +1828,26 @@ OID 大写功能已由用户在8888验收；独立记录测试宿主时钟回拨
 ### Status
 
 [OK] **Completed**
+
+
+## Session 50: 删除项目规则中外部 CLI 不得常规审核的限制
+<!-- trellis-session: v=2 fp=e9cf480c37bd54b4 -->
+
+**Date**: 2026-12-29
+**Task**: 删除项目规则中外部 CLI 不得常规审核的限制
+**Branch**: `main`
+
+### Summary
+
+按用户要求删除项目规则中默认禁止外部 CLI 参与常规审核的条款：更新 .claude/CLAUDE.md、.context/prefs/workflow.md 与 .trellis/spec/guides/git-and-tooling-conventions.md §5，允许外部 CLI（如 agy）作为只读委托审查代理参与常规审核；未改动代码，未运行代码测试。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `e2b4fd3` | docs(workflow): 删除项目规则中外部 CLI 不得常规审核的限制 |
+| `85ca3e4` | docs(trellis): 允许外部 CLI 作为只读审查代理参与常规审核 |
+
+### Status
+
+[OK] **Completed**
