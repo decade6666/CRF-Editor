@@ -342,6 +342,9 @@ export function useSystemBackups(active, onAccessLost = () => {}) {
   const afterId = ref('');
   const comparison = ref(null);
   const comparisonLoading = ref(false);
+  let comparisonTicket = 0;
+  let comparisonVersion = 0;
+  let comparisonOrder = null;
 
   const manualRequestId = ref('');
   const manualRunId = ref('');
@@ -381,6 +384,18 @@ export function useSystemBackups(active, onAccessLost = () => {}) {
   const current = (scope) =>
     !disposed && active.value && expanded.value && scope.session === currentSession() && scope.lifetime === lifetime;
 
+  function invalidateComparison({ clearPair = false } = {}) {
+    comparisonTicket += 1;
+    comparisonVersion += 1;
+    comparisonLoading.value = false;
+    comparison.value = null;
+    comparisonOrder = null;
+    if (clearPair) {
+      beforeId.value = '';
+      afterId.value = '';
+    }
+  }
+
   function clearSelection({ keepSet = false } = {}) {
     projectsTicket += 1;
     recordsTicket += 1;
@@ -394,9 +409,7 @@ export function useSystemBackups(active, onAccessLost = () => {}) {
     recordsTotal.value = 0;
     recordsPage.value = 1;
     selectedRecord.value = null;
-    beforeId.value = '';
-    afterId.value = '';
-    comparison.value = null;
+    invalidateComparison({ clearPair: true });
   }
 
   // 重置一切：离开/收起/会话变化/卸载；在途请求过 current 守卫后自然丢弃。
@@ -664,6 +677,7 @@ export function useSystemBackups(active, onAccessLost = () => {}) {
       projectsPage.value = result.page;
       selectedProject.value = null;
       records.value = [];
+      invalidateComparison({ clearPair: true });
     } catch (failure) {
       if (!current(scope) || ticket !== projectsTicket) return;
       if (isAccessLoss(failure)) {
@@ -675,12 +689,22 @@ export function useSystemBackups(active, onAccessLost = () => {}) {
     }
   }
 
+  function sameProject(left, right) {
+    return (
+      Boolean(left && right) &&
+      left.project_id === right.project_id &&
+      left.incarnation === right.incarnation
+    );
+  }
+
   function openProject(row) {
+    const changed = !sameProject(selectedProject.value, row);
     selectedProject.value = row;
     selectedRecord.value = null;
     records.value = [];
     recordsTotal.value = 0;
     recordsPage.value = 1;
+    if (changed) invalidateComparison({ clearPair: true });
     void loadRecords(1);
   }
 
@@ -778,14 +802,19 @@ export function useSystemBackups(active, onAccessLost = () => {}) {
     if (!base || !beforeId.value || !afterId.value || comparisonLoading.value) return;
     const scope = stamp();
     if (!current(scope)) return;
+    const ticket = ++comparisonTicket;
+    const orderedBefore = beforeId.value;
+    const orderedAfter = afterId.value;
     comparisonLoading.value = true;
     try {
-      const params = new URLSearchParams({ before_id: beforeId.value, after_id: afterId.value });
+      const params = new URLSearchParams({ before_id: orderedBefore, after_id: orderedAfter });
       if (formId) params.set('form_id', String(formId));
       if (category) params.set('category', category);
       const result = await api.get(`${base}?${params}`);
-      if (!current(scope)) return;
+      if (!current(scope) || ticket !== comparisonTicket) return;
       if (!result || !isHex64(result.result_hash)) throw new Error('比较结果格式不符，未显示');
+      comparisonVersion += 1;
+      comparisonOrder = { before: orderedBefore, after: orderedAfter };
       comparison.value = result;
     } catch (failure) {
       if (!current(scope)) return;
@@ -793,10 +822,11 @@ export function useSystemBackups(active, onAccessLost = () => {}) {
         loseAccess(failure, '备份比较被拒绝：');
         return;
       }
+      if (ticket !== comparisonTicket) return;
       error.value = `比较失败：${failureText(failure)}`;
       ElMessage.error(error.value);
     } finally {
-      if (current(scope)) comparisonLoading.value = false;
+      if (current(scope) && ticket === comparisonTicket) comparisonLoading.value = false;
     }
   }
 
@@ -807,13 +837,16 @@ export function useSystemBackups(active, onAccessLost = () => {}) {
     const scope = stamp();
     if (!current(scope)) return;
     const displayed = comparison.value;
+    const displayedVersion = comparisonVersion;
+    const order = comparisonOrder;
+    if (!order) return;
     try {
-      const params = new URLSearchParams({ before_id: beforeId.value, after_id: afterId.value });
+      const params = new URLSearchParams({ before_id: order.before, after_id: order.after });
       params.set('result_hash', displayed.result_hash);
       const report = await api.getOriginal(
         `${SYSTEM_BACKUPS_BASE}/sets/${set.id}/projects/${project.project_id}/comparison/report?${params}`,
       );
-      if (!current(scope) || comparison.value !== displayed) return;
+      if (!current(scope) || comparisonVersion !== displayedVersion || comparison.value !== displayed) return;
       const url = URL.createObjectURL(report.blob);
       try {
         const anchor = document.createElement('a');
@@ -824,10 +857,9 @@ export function useSystemBackups(active, onAccessLost = () => {}) {
         URL.revokeObjectURL(url);
       }
     } catch (failure) {
-      if (current(scope)) {
-        error.value = `修订摘要下载失败：${failureText(failure)}`;
-        ElMessage.error(error.value);
-      }
+      if (!current(scope) || comparisonVersion !== displayedVersion || comparison.value !== displayed) return;
+      error.value = `修订摘要下载失败：${failureText(failure)}`;
+      ElMessage.error(error.value);
     }
   }
 
@@ -1157,6 +1189,13 @@ export function useSystemBackups(active, onAccessLost = () => {}) {
   );
 
   watch(active, reset, { flush: 'sync' });
+  watch(
+    [beforeId, afterId],
+    () => {
+      invalidateComparison();
+    },
+    { flush: 'sync' },
+  );
   const stopListening = listenForAuthChange(() => {
     reset();
     session = getApiSessionGeneration();

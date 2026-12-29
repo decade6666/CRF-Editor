@@ -685,6 +685,7 @@
         "frontend/tests/component/RendererBranches.spec.js",
         "frontend/tests/component/ResizeComposableHelpers.spec.js",
         "frontend/tests/component/SmallComposableBranches.spec.js",
+        "frontend/tests/component/SystemBackupComparisonOwnership.spec.js",
         "frontend/tests/component/SystemBackupsHost.spec.js",
         "frontend/tests/component/SystemBackupsPanel.spec.js",
         "frontend/tests/component/SystemRecoveryJourney.spec.js",
