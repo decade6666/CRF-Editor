@@ -52,7 +52,7 @@ ACTOR = control.Principal(user_id=1, username="synthetic-admin", auth_version=3)
 NOW = datetime(2026, 12, 13, 12, 0, tzinfo=timezone.utc)
 CLEANUP_PREVIEW_HASH = "3c82630601cebfa6b465cfbf6f45f9a4d78b98b32b13258dd4aa4e3bf147b1b9"
 DELETE_PREVIEW_HASH = "e3cc1797a0419b0fc28f9e5a15b007e21a45c0e279308638e9202eaf51fb5e02"
-POLICY_PREVIEW_HASH = "ece99213a3e34f7ac87302a5867f10c81d07803480c8f39ce980e110002f9829"
+POLICY_PREVIEW_HASH = "93664f26e2a31a8964286822546b389b64e58abee2b2ee9e0f9e001399ca8a5d"
 POLICY_BODY = {
     "schedule": {"enabled": True, "time": "02:00"},
     "age": {"enabled": True, "days": 30},
@@ -1049,7 +1049,7 @@ def test_should_keep_preview_hashes_and_response_fields_unchanged(tmp_path: Path
         assert payload["eligible"] == [{"id": ids[0], "byte_count": 100}]
         assert payload["protected"] == [{"id": ids[2], "reasons": ["最近可用备份"]}]
         assert payload["eligible_bytes"] == 100
-        assert payload["projected_retained_bytes"] == 300
+        assert payload["projected_retained_bytes"] == 500
         assert payload["warnings"] == []
         assert payload["expires_at"] == "1970-01-01T00:26:40Z"
 
@@ -1076,7 +1076,7 @@ def test_should_keep_preview_hashes_and_response_fields_unchanged(tmp_path: Path
             "eligible": 1,
             "protected": 1,
             "eligible_bytes": 100,
-            "projected_retained_bytes": 300,
+            "projected_retained_bytes": 500,
             "warnings": [],
         }
 

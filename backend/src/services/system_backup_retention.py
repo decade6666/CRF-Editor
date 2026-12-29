@@ -399,6 +399,12 @@ def select_eligible(
     return eligible, protected, warnings
 
 
+def projected_retained_bytes(candidates: list[Candidate], eligible: list[Candidate]) -> int:
+    """Sum every candidate not selected for removal, exactly once, from the same list."""
+    removed = {item.set_id for item in eligible}
+    return sum(item.byte_count for item in candidates if item.set_id not in removed)
+
+
 # --- preview registry (process-local, fail-closed across a restart) ---------
 
 
@@ -465,7 +471,7 @@ def _bounded(payload: dict[str, Any]) -> None:
         raise _limit()
 
 
-def _store_preview(store: _StoredPreview) -> CleanupPreview:
+def _store_preview(store: _StoredPreview, *, retained_bytes: int = 0) -> CleanupPreview:
     preview_id = os.urandom(16).hex()
     digest = preview_hash(
         operation=store.operation,
@@ -488,7 +494,7 @@ def _store_preview(store: _StoredPreview) -> CleanupPreview:
         eligible=eligible,
         protected=protected,
         eligible_bytes=sum(item["byte_count"] for item in eligible),
-        projected_retained_bytes=sum(item.get("byte_count", 0) for item in store.payload["protected"]),
+        projected_retained_bytes=retained_bytes,
         warnings=store.warnings,
     )
 
@@ -546,7 +552,8 @@ def build_preview(
             warnings=tuple(warnings),
             created=clock(),
             recovery_epoch=recovery_epoch,
-        )
+        ),
+        retained_bytes=projected_retained_bytes(candidates, eligible),
     )
 
 

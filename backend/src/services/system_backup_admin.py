@@ -642,7 +642,8 @@ def _cleanup_projection(control: ControlStore, policy_body: dict[str, Any], mome
         size_enabled=policy_body["size"]["enabled"],
         size_bytes=policy_body["size"]["bytes"],
     )
-    eligible, protected, warnings = retention.select_eligible(retention.build_candidates(control), policy, now=moment)
+    candidates = retention.build_candidates(control)
+    eligible, protected, warnings = retention.select_eligible(candidates, policy, now=moment)
     rows = len(eligible) + len(protected)
     if rows > retention.MAX_PREVIEW_ROWS:
         raise SystemBackupError(SYSTEM_BACKUP_PREVIEW_LIMIT, "清理预览条目过多，请先手动删除或调整策略", 413)
@@ -655,7 +656,7 @@ def _cleanup_projection(control: ControlStore, policy_body: dict[str, Any], mome
         "eligible": len(eligible),
         "protected": len(protected),
         "eligible_bytes": sum(item.byte_count for item in eligible),
-        "projected_retained_bytes": sum(item.byte_count for item in protected),
+        "projected_retained_bytes": retention.projected_retained_bytes(candidates, eligible),
         "warnings": list(warnings),
     }
 
