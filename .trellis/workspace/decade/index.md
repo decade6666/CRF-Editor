@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 50
+- **Total Sessions**: 51
 - **Last Active**: 2026-12-29
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~1853 | Active |
+| `journal-1.md` | ~1896 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 51 | 2026-12-29 | C5 专项修复收尾：B8 空表单、B11 容量预览、B4 比较归属 | `30cf743`, `d88cb3a`, `90adb1e`, `b6f08f8`, `9764133`, `39bb482`, `8913456`, `00e3178` | `fix/b4-comparison` |
 | 50 | 2026-12-29 | 删除项目规则中外部 CLI 不得常规审核的限制 | `e2b4fd3`, `85ca3e4` | `main` |
 | 49 | 2026-12-29 | 清理旧平台残留并归档迁移任务 | - | `main` |
 | 48 | 2026-12-28 | Word 导出表单标题原生自动编号与兼容性验收 | `f2c64ac` | `main` |
