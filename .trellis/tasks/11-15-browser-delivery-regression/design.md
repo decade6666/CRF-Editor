@@ -2,7 +2,7 @@
 
 ## Method / Isolation
 
-Chinese checked-in checklist (proposed `docs/testing/versioned-delivery-acceptance.md`) plus private local evidence when separately authorized. Existing DevTools only, no Playwright/runner/dependency/test/CI change. Node/vitest/API/crash tests stay separate.
+Chinese checklist in `acceptance-checklist.md` (trackable without forcing ignored root docs), redacted actuals in `research/browser-results.md`, private local evidence only under the approved C5 boundary. Existing DevTools only, no Playwright/runner/dependency/test/CI change. Node/vitest/API/crash tests stay separate.
 
 `new_page.isolatedContext` schema supports named cookie/storage isolation; recheck live connection and actual isolation at execution. Owner A/B establish independent ordinary editor revisions; admin C manages another-owned project; non-admin D tests prohibited history/backup surfaces. Disposable backend/build with independent DB/uploads/temp/backup/control/config/loopback ports and permitted identities, never main assets/real service/systemd/8888. Temporary credentials require formal permission and private handling. Full recovery additionally needs specifically approved destructive disposable setup; inability to drain/restart its own process safely is a blocker.
 
