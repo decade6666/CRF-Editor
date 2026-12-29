@@ -2,7 +2,7 @@
 
 ## Goal / Status
 
-Own R6 and rendered evidence for P-AC3–P-AC8/P-AC10–P-AC15, inherit R7/R8. D6 is existing Chrome DevTools, not Playwright/unattended runner. D8 requires administrator backup/history management and ordinary-user negative cases. Planning only; no service/browser/credential/setup/cleanup/restore is executed.
+Own R6 and rendered evidence for P-AC3–P-AC8/P-AC10–P-AC15, inherit R7/R8. D6 is existing Chrome DevTools, not Playwright/unattended runner. D8 requires administrator backup/history management and ordinary-user negative cases. On 2026-12-29 the user approved the C5 plan, isolated synthetic credentials, disposable services and proxy, and sacrificial deletion, recovery and role-loss testing. See `implement.md` for limits. No production or previous test data.
 
 ## Requirements
 

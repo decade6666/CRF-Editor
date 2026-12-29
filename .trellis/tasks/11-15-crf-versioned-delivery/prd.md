@@ -2,7 +2,9 @@
 
 ## Status / Goal
 
-> **CURRENT C8 execution — 2026-12-17:** the human formally approved reviewed controlled-rollback implementation and isolated verification. Execution worktree `/home/decade/crf-editor-c8-exec`, branch `task/system-backup-recovery-exec`, basee32c466; CURRENT board `../11-15-system-backup-recovery/research/execution-state.md`. No live/production/Git lifecycle or unrelated cleanup; old planning-only statuses below remain historical. C7 accepted-limits handoff below is preserved unchanged, not relabeled technical PASS. C5/offline recovery and C6 H3–H5 remain separate.
+> **C5 approval — 2026-12-29:** Integrated verification only, per `../11-15-browser-delivery-regression/implement.md`. Historical statuses and permissions below are not current authority. C6 closed with deferred evidence and H3–H5 limits; C7 and C8 are archived. No automatic parent acceptance.
+
+> **Historical C8 execution — 2026-12-17:** the human formally approved reviewed controlled-rollback implementation and isolated verification. Execution worktree `/home/decade/crf-editor-c8-exec`, branch `task/system-backup-recovery-exec`, basee32c466; CURRENT board `../archive/2026-12/11-15-system-backup-recovery/research/execution-state.md`. No live/production/Git lifecycle or unrelated cleanup; old planning-only statuses below remain historical. C7 accepted-limits handoff below is preserved unchanged, not relabeled technical PASS. C5/offline recovery and C6 H3–H5 remain separate.
 
 > **C7 dependency handoff — 2026-12-16:** the user accepted the current follow-up state for C8 and requested commit/local merge/administrative closeout. See `../archive/2026-12/12-16-c7-followups/c8-handoff.md` and the same archive's `verification.md`: full backend/frontend tests, frontend coverage/lint/build and narrow isolated browser checks passed; backend coverage still decreases against the immediate pre-product reference and delayed history comparison can publish across set/project selection. Fresh post-product independent T/two final audits were NOT RUN after the repair stop. C7 set/manifest/control formats are unchanged; this is a user-accepted dependency handoff with known limits, not technical PASS or C8 implementation/production consent. Original C7 failed closure remains historical. The follow-up is now administratively archived with these accepted limits.
 
@@ -63,10 +65,10 @@ Source paths abbreviated after their first backend/frontend directory remain rel
 | C4 | `../archive/2026-11/11-15-edit-conflict-guard/` | Normal core-editor state/conflict/undo safety (archived; original acceptance limits retained). |
 | C5 | `../11-15-browser-delivery-regression/` | Admin/user negative cases and integrated DevTools evidence. |
 | C6 | `../11-15-periodic-design-snapshots/` | Five-minute data history, 7-day/configurable cleanup and admin atomic project-data restore. |
-| C7 | `../11-15-system-full-backups/` | Daily/manual full system sets + fresh project formal pairs; admin catalog/settings and 30-day group retention. |
-| C8 | `../11-15-system-backup-recovery/` | Admin maintenance-mode whole-system recovery and crash/auth/audit safety. |
+| C7 | `../archive/2026-12/11-15-system-full-backups/` | Daily/manual full system sets + fresh project formal pairs; admin catalog/settings and 30-day group retention. |
+| C8 | `../archive/2026-12/11-15-system-backup-recovery/` | Admin maintenance-mode whole-system recovery and crash/auth/audit safety. |
 
-Execution remains C1 → C4 → C2 → C3 → C6 → C7 → C8 → C5. Within C6, independently implement/accept `../11-29-restore-write-guard/` before enabling project restoration; its parent link is structural and it depends on integrated C4/C2/C3, not the unimplemented restore engine. Snapshot-only planning can proceed. C3 uses synthetic auto/full-group inputs before their producers exist. Parent-child links are not dependencies; overlapping DB/admin/history/job files have one sequential writer. C5 checklist can be drafted earlier, integrated execution is last.
+Execution remains C1 → C4 → C2 → C3 → C6 → C7 → C8 → C5. Within C6, independently implement/accept `../archive/2026-12/11-29-restore-write-guard/` before enabling project restoration; its parent link is structural and it depends on integrated C4/C2/C3, not the unimplemented restore engine. Snapshot-only planning can proceed. C3 uses synthetic auto/full-group inputs before their producers exist. Parent-child links are not dependencies; overlapping DB/admin/history/job files have one sequential writer. C5 checklist can be drafted earlier, integrated execution is last.
 
 ## Acceptance Criteria
 
