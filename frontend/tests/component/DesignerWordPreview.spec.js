@@ -494,4 +494,14 @@ describe('DesignerWordPreview', () => {
     expect(wrapper.find('.wp-form-oid').text()).toBe('S2');
     expect(wrapper.find('.wp-acrf-annotation').exists()).toBe(false);
   });
+
+  it('已选空表单保留 Word 的一行两列空骨架，未选择时不显示表格', async () => {
+    const { wrapper } = mountPreview({ noFields: true, groupsView: [] });
+    const tables = wrapper.findAll('.wp-main table');
+    expect(tables).toHaveLength(1);
+    expect(tables[0].findAll('tr')).toHaveLength(1);
+    expect(tables[0].findAll('td').map((cell) => cell.text())).toEqual(['', '']);
+    await wrapper.setProps({ selectedForm: null });
+    expect(wrapper.find('table').exists()).toBe(false);
+  });
 });

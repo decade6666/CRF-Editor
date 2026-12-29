@@ -93,6 +93,14 @@ function getRowHeightStyle(rowResizer, rowKey) {
       <div v-if="noFields" class="wp-empty">暂无字段</div>
       <div class="wp-body">
         <div class="wp-main">
+          <table v-if="noFields" class="wp-empty-skeleton-table">
+            <tbody>
+              <tr>
+                <td></td>
+                <td></td>
+              </tr>
+            </tbody>
+          </table>
           <template v-for="(gv, gi) in groupsView" :key="gi">
             <div v-if="gv.type === 'unified'" class="col-resize-host unified-host">
               <table class="unified-table">
