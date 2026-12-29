@@ -1764,3 +1764,67 @@ OID 大写功能已由用户在8888验收；独立记录测试宿主时钟回拨
 ### Status
 
 [OK] **Completed**
+
+
+## Session 47: 代码精简、Word 导出提速与 WSL2 浏览器验收
+<!-- trellis-session: v=2 fp=2d04ab5c4c0a0bd4 -->
+
+**Date**: 2026-12-28
+**Task**: 代码精简、Word 导出提速与 WSL2 浏览器验收
+**Branch**: `main`
+
+### Summary
+
+合并后后端 7955 通过、32 跳过，覆盖率 94.398%；前端 3325 通过。eCRF / aCRF 耗时减少 77.94% / 75.17%，各 181 个部件一致。隔离 Linux 浏览器通过，用户报告 WSL2 8888 实际部署验收通过。父任务及五个子任务已归档，历史残留另行延期。确认远端 main 为 f603df9，已清理本轮两个工作树和已合并分支。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `dfde073` | perf(editor): 提速 Word 导出和静态资源加载并精简前后端代码 |
+
+### Status
+
+[OK] **Completed**
+
+
+## Session 48: Word 导出表单标题原生自动编号与兼容性验收
+<!-- trellis-session: v=2 fp=c623b8cdf2aa3811 -->
+
+**Date**: 2026-12-28
+**Task**: Word 导出表单标题原生自动编号与兼容性验收
+**Branch**: `main`
+
+### Summary
+
+按 agy 计划由 Sonnet 将表单标题自动编号移植至现行导出链路，保留提速优化、目录页码、标注和历史文档识别。本地合并并推送 main。后端 7970 通过、32 项可选测量跳过，覆盖率 94.4101%；前端 1287 项源码测试、2038 项组件测试和构建通过。LibreOffice 验证增删与重排，未做桌面 Word 交互验收。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `f2c64ac` | fix(export): 使用 Word 原生编号自动重排表单标题并兼容旧版导出 |
+
+### Status
+
+[OK] **Completed**
+
+
+## Session 49: 清理旧平台残留并归档迁移任务
+<!-- trellis-session: v=2 fp=a9b91804a2775fa6 -->
+
+**Date**: 2026-12-29
+**Task**: 清理旧平台残留并归档迁移任务
+**Branch**: `main`
+
+### Summary
+
+按用户确认删除 22 个已跟踪旧平台残留文件（.agents/ 12 个、.gemini/ 8 个、.claude/agents/trellis-check.md、.claude/skills/trellis-before-dev/SKILL.md），并将 12-14-migrate-to-0.6.18-lean.1 标记 completed 归档到 archive/2026-12/；改动尚未提交。
+
+### Git Commits
+
+(No commits - planning session)
+
+### Status
+
+[OK] **Completed**

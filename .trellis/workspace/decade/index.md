@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 46
-- **Last Active**: 2026-12-28
+- **Total Sessions**: 49
+- **Last Active**: 2026-12-29
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~1766 | Active |
+| `journal-1.md` | ~1830 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,9 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 49 | 2026-12-29 | 清理旧平台残留并归档迁移任务 | - | `main` |
+| 48 | 2026-12-28 | Word 导出表单标题原生自动编号与兼容性验收 | `f2c64ac` | `main` |
+| 47 | 2026-12-28 | 代码精简、Word 导出提速与 WSL2 浏览器验收 | `dfde073` | `main` |
 | 46 | 2026-12-28 | C8 管理员整系统回档、保护轮换与验收收尾 | `190c762`, `ae24d06`, `ad3851d` | `task/system-backup-recovery-exec` |
 | 45 | 2026-12-16 | C7遗留修复收尾与C8依赖交接 | `6d733ba`, `666be7f`, `991e9ea` | `task/c7-followups` |
 | 44 | 2026-12-15 | C7 用户指定完成归档（保留验收未通过项） | `efba6ab5f8be554e99d30b358478bf740baf2489`, `411770a837b82df0063f51bcf9c5f3a0aca65bde` | `task/system-full-backups` |
