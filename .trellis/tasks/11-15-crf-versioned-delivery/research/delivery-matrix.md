@@ -87,7 +87,7 @@
 
 - **本轮运行证据：** 由主会话记录于 [browser-results.md](../../11-15-browser-delivery-regression/research/browser-results.md)；清单见 [acceptance-checklist.md](../../11-15-browser-delivery-regression/acceptance-checklist.md)。
 - **不计作本轮通过：** 历史关闭/行政接受、自动测试、窄浏览器 13 PASS、C8 2026-12-28 B16 抛弃实例通过，均只作为历史证据；本轮结果由 lead 以 PASS/FAIL/BLOCKED/NOT RUN/NOT APPLICABLE 单独记录。
-- **2026-12-29 遗留项复核**（任务 [12-29-c6-safety-h3-h5](../../12-29-c6-safety-h3-h5/implement.md)，代码在分支 `task/c6-safety-h3-h5`，合并前不属于 `main`）。第 1、2 节保留当时的状态，后续状态以本表为准：
+- **2026-12-29 遗留项复核**（任务 [12-29-c6-safety-h3-h5](../../archive/2026-12/12-29-c6-safety-h3-h5/implement.md)，代码为 `f970f22`，已合并 `main`，未部署）。第 1、2 节保留当时的状态，后续状态以本表为准：
 
 | 遗留项 | 现状 | 依据或原因 |
 | --- | --- | --- |

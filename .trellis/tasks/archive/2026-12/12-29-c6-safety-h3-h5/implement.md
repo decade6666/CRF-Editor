@@ -25,7 +25,7 @@ Implementers run only their own tests, never commit, never edit another slice's 
 - 2026-12-29: user approved the full plan (AskUserQuestion), including the four existing-test edits, one confirmation with batched cleanup, and temporary random credentials for an isolated synthetic browser run. No commit, merge or deploy authority.
 - 2026-12-29: slices A–D integrated; independent plan review (9 must-fix, all adopted) and diff review (1 must-fix, 4 optional, all fixed). The same reviewer re-checked the fixes and confirmed no remaining defect.
 
-# Results (2026-12-29, uncommitted worktree on `22f5990`)
+# Results (2026-12-29, committed as `f970f22`, not deployed)
 
 | Acceptance | Result |
 | --- | --- |
