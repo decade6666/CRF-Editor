@@ -27,6 +27,7 @@ from src.config import QuickHistoryPolicy, load_config
 from src.models.design_quick import DesignQuickStatus
 from src.models.project import Project
 from src.services.design_baseline_access_service import begin_snapshot
+from src.services.design_baseline_state_service import yield_to_manual
 from src.services.design_quick_capture_service import QuickUnitResult, _app_session, run_quick_project_unit
 from src.services.design_snapshot_service import SnapshotError
 
@@ -34,6 +35,7 @@ logger = logging.getLogger(__name__)
 
 ROUND_PAGE_SIZE = 100
 ROUND_KEY = "round"
+YIELD_TO_MANUAL_SECONDS = 30.0
 _FAILED_OUTCOMES = frozenset(
     {"deadline_exceeded", "failed_limit", "failed_invalid", "failed_storage", "failed_internal"}
 )
@@ -125,6 +127,9 @@ def _visit_projects(
         with session_factory() as session:
             page = _project_page(session, after_id, page_size)
         for project_id in page:
+            if _stopping(stop):
+                return "stopped"
+            yield_to_manual(stop, timeout=YIELD_TO_MANUAL_SECONDS)
             if _stopping(stop):
                 return "stopped"
             tally.add(_run_unit(unit, project_id, stop=stop, session_factory=session_factory, **unit_options))

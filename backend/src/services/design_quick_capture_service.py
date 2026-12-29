@@ -725,8 +725,9 @@ def run_quick_project_unit(
 ) -> QuickUnitResult:
     """Synchronous and worker-thread safe; each unit opens and closes its own sessions.
 
-    D2 admission: shared project lease, then the nonblocking process heavy slot;
-    either conflict returns ``skipped_busy`` without touching the database.
+    D2 admission: process heavy slot first, then the shared project lease (the
+    lease is released before the slot); either conflict returns ``skipped_busy``
+    without touching the database.
     """
     unit = _Unit(project_id, policy, session_factory, now(), clock, stop, free_bytes)
     if unit.stopping():
@@ -734,8 +735,8 @@ def run_quick_project_unit(
     unit.deadline = clock() + deadline_seconds
     with ExitStack() as admission:
         try:
-            admission.enter_context(project_history_access(project_id))
             admission.enter_context(c6_heavy_slot())
+            admission.enter_context(project_history_access(project_id))
         except SnapshotError as exc:
             if exc.code != "BASELINE_BUSY":
                 raise

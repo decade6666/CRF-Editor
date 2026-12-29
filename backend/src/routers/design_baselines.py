@@ -83,6 +83,7 @@ CONTROL_REFUSALS = {
     PROPOSAL_RETIREMENT_SUFFIX: "过期提案作废请求格式不正确，请提交空请求体",
     RESTORE_APPLY_SUFFIX: "恢复确认请求格式不正确，请检查审阅编号、确认凭据和请求编号",
     SAFETY_SUFFIX: "安全预算请求格式不正确，请完整填写两项预算字节数与确认项",
+    "/quick-history/cleanup": "快速历史清理请求格式不正确，请检查快照编号和确认项",
 }
 
 

@@ -16,7 +16,7 @@ import tempfile
 import time
 from collections import Counter
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, NamedTuple
 
 import pytest
@@ -46,6 +46,7 @@ from src.services.design_revision_service import DESIGN_TABLES, STATE_TABLE, TRI
 from src.services.design_snapshot_service import capture_project_design
 from src.services.export_service import ExportError
 from src.services.project_import_service import DatabaseMergeService, ProjectDbImportService
+from src.utils import _sqlite_readonly_uri
 from tests.quick_history_helpers import seed_quick_history
 
 KINDS = ("full", "user", "project")
@@ -679,6 +680,28 @@ def test_should_equal_the_frozen_legacy_export_logically(request: pytest.Fixture
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("kind", KINDS)
+def test_should_export_after_analyze_without_planner_stats_and_the_same_product_rows(
+    production_db: Path, kind: str
+) -> None:
+    before = _logical_image(_export(kind, production_db))
+    connection = sqlite3.connect(production_db, isolation_level=None)
+    try:
+        connection.execute("ANALYZE")
+        names = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    finally:
+        connection.close()
+    assert {"sqlite_stat1", "sqlite_stat3", "sqlite_stat4"} & names == {"sqlite_stat1"}
+
+    exported = _export(kind, production_db)
+
+    after = _logical_image(exported)
+    assert [row for row in after["schema"] if _fold(row[1]).startswith("sqlite_stat")] == []
+    assert after["rows"] == before["rows"]
+    _assert_product_only(exported)
+
+
+@pytest.mark.integration
 def test_should_omit_the_sequence_table_like_vacuum_when_only_private_tables_used_autoincrement(
     tmp_path: Path,
 ) -> None:
@@ -842,6 +865,34 @@ def test_should_refuse_a_missing_source_without_creating_it_or_leaking_its_path(
 
 
 @pytest.mark.unit
+def test_should_build_a_four_slash_uri_for_a_windows_unc_source_path() -> None:
+    unc = PureWindowsPath(r"\\server\share\crf-editor\production.db")
+
+    assert _sqlite_readonly_uri(unc) == "file:////server/share/crf-editor/production.db?mode=ro"
+
+
+@pytest.mark.integration
+def test_should_attach_the_source_through_the_shared_readonly_uri_helper(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "source #?%41.db"
+    sqlite3.connect(source).close()
+    seen: list[str] = []
+    real = exports.readonly_uri
+
+    def recording(path: Any) -> str:
+        seen.append(str(path))
+        return real(path)
+
+    monkeypatch.setattr(exports, "readonly_uri", recording)
+
+    exported = Path(exports.export_full_database(str(source)))
+
+    assert seen == [str(source)]
+    assert _logical_image(exported)["checks"][0] == [("ok",)]
+
+
+@pytest.mark.unit
 def test_should_log_only_the_error_class_and_keep_cleaning_when_a_temp_file_cannot_be_removed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -934,11 +985,26 @@ def test_should_plan_product_objects_in_vacuum_groups_excluding_private_names_ca
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("name", ["sqlite_stat1", "sqlite_stat3", "sqlite_stat4", "SQLITE_STAT1", "Sqlite_Stat4"])
+def test_should_skip_only_the_exact_planner_statistics_tables_case_insensitively(name: str) -> None:
+    from src.services.database_export_service import plan_product_copy
+
+    plan = plan_product_copy(
+        [
+            ("table", "user", "user", "CREATE TABLE user (id INTEGER PRIMARY KEY)", 2),
+            ("table", name, name, f"CREATE TABLE {name}(tbl,idx,stat)", 12),
+        ]
+    )
+
+    assert plan.tables == (("user", "CREATE TABLE user (id INTEGER PRIMARY KEY)"),)
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize(
     "row",
     [
         ("table", "notes_fts", "notes_fts", "CREATE VIRTUAL TABLE notes_fts USING fts5(body)", 0),
-        ("table", "sqlite_stat1", "sqlite_stat1", "CREATE TABLE sqlite_stat1(tbl,idx,stat)", 12),
+        ("table", "sqlite_stat9", "sqlite_stat9", "CREATE TABLE sqlite_stat9(tbl,idx,stat)", 12),
         ("table", "hostile_table", "hostile_table", "INSERT INTO hostile_table VALUES (1)", 13),
         ("index", "hostile_index", "user", "DROP TABLE user", 14),
         ("trigger", "hostile_trigger", "user", "CREATE VIEW hostile_trigger AS SELECT 1", 0),
@@ -949,7 +1015,7 @@ def test_should_plan_product_objects_in_vacuum_groups_excluding_private_names_ca
     ],
     ids=[
         "virtual",
-        "analyze-stats",
+        "unknown-sqlite-internal",
         "table-prefix",
         "index-prefix",
         "trigger-prefix",

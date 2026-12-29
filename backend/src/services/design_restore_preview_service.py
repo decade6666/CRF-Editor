@@ -29,8 +29,8 @@ from src.models.design_baseline import DesignBaseline
 from src.models.design_quick import DesignQuickReview, DesignQuickSnapshot
 from src.models.project import Project
 from src.services import design_comparison_service as comparison
+from src.services import design_baseline_state_service as baseline_state
 from src.services.design_baseline_access_service import AdminArchiveScope, begin_snapshot
-from src.services.design_baseline_state_service import c6_heavy_slot, project_history_access
 from src.services.design_history_reader import make_captured_record
 from src.services.design_quick_capture_service import is_sqlite_busy
 from src.services.design_quick_reader import decode_stored_quick_design
@@ -382,9 +382,12 @@ def _publish(scope: AdminArchiveScope, binding: ReviewBinding, response: Respons
 
 
 def preview_restore(scope: AdminArchiveScope, snapshot_id: str, *, response: Response | None = None) -> dict[str, Any]:
-    """Current-admin preview of one quick target; slot and lease are released on every path."""
+    """Current-admin preview of one quick target; slot then lease, lease released first on every path."""
     assert scope.project_id is not None
-    with project_history_access(scope.project_id), c6_heavy_slot():
+    with (
+        baseline_state.c6_heavy_slot(wait_seconds=baseline_state.MANUAL_SLOT_WAIT_SECONDS),
+        baseline_state.project_history_access(scope.project_id),
+    ):
         reviewed = _read_phase(scope, snapshot_id, response)
         preview = _preview_view(reviewed)
         review = _publish(scope, reviewed.binding, response)

@@ -446,6 +446,9 @@ class _WriterSession(Session):
 
     def begin_measured(self) -> None:
         begin_snapshot(self, write=True)
+        self.start_measured()
+
+    def start_measured(self) -> None:
         self.started = time.perf_counter()
         self.probe = _Probe(self.path)
         self.probe.thread.start()
@@ -545,6 +548,15 @@ def _purge_component(
         database=DatabaseConfig(path=str(path)), storage=StorageConfig(upload_path=str(root / "uploads"))
     )
     sessions: list[_WriterSession] = []
+
+    def start_measured_on_caller_begin(
+        connection: Any, cursor: Any, statement: str, parameters: Any, context: Any, executemany: bool
+    ) -> None:
+        if statement.strip().upper() == "BEGIN IMMEDIATE":
+            for session in sessions:
+                if session.probe is None:
+                    session.start_measured()
+
     try:
         with (
             monkeypatch.context() as patch,
@@ -555,41 +567,43 @@ def _purge_component(
             patch.setattr(admin_routes, "get_config", lambda: config)
             patch.setattr(recycle, "get_config", lambda: config)
             sampler.watch(path)
-            sampler.phase = "final-purge-caller-with-test-owned-immediate"
-            if kind == "admin":
-                from main import app
+            sampler.phase = "final-purge-caller-own-immediate"
+            event.listen(engine, "after_cursor_execute", start_measured_on_caller_begin)
+            try:
+                if kind == "admin":
+                    from main import app
 
-                def dependency() -> Iterator[_WriterSession]:
+                    def dependency() -> Iterator[_WriterSession]:
+                        with _WriterSession(engine, path) as session:
+                            sessions.append(session)
+                            yield session
+
+                    old = app.dependency_overrides.copy()
+                    app.dependency_overrides[get_plain_session] = dependency
+                    app.dependency_overrides[require_admin] = lambda: User(
+                        id=1, username="synthetic-f2-admin", is_admin=True
+                    )
+                    try:
+                        # No lifespan: normal startup must not touch unrelated runtime DBs.
+                        client = TestClient(app, raise_server_exceptions=True)
+                        assert client.delete("/api/admin/projects/2/hard-delete").status_code == 204
+                    finally:
+                        app.dependency_overrides.clear()
+                        app.dependency_overrides.update(old)
+                else:
                     with _WriterSession(engine, path) as session:
-                        session.begin_measured()
                         sessions.append(session)
-                        yield session
-
-                old = app.dependency_overrides.copy()
-                app.dependency_overrides[get_plain_session] = dependency
-                app.dependency_overrides[require_admin] = lambda: User(
-                    id=1, username="synthetic-f2-admin", is_admin=True
-                )
-                try:
-                    # No lifespan: normal startup must not touch unrelated runtime DBs.
-                    client = TestClient(app, raise_server_exceptions=True)
-                    assert client.delete("/api/admin/projects/2/hard-delete").status_code == 204
-                finally:
-                    app.dependency_overrides.clear()
-                    app.dependency_overrides.update(old)
-            else:
-                with _WriterSession(engine, path) as session:
-                    session.begin_measured()
-                    sessions.append(session)
-                    policy = RecycleBinConfig(
-                        age=RecycleBinAgeRule(enabled=True, value=1, unit="day"), min_retain_hours=0
-                    )
-                    assert (
-                        recycle.run_recycle_bin_cleanup(session, policy=policy, now=datetime(2026, 11, 30))[
-                            "purged_count"
-                        ]
-                        == 1
-                    )
+                        policy = RecycleBinConfig(
+                            age=RecycleBinAgeRule(enabled=True, value=1, unit="day"), min_retain_hours=0
+                        )
+                        assert (
+                            recycle.run_recycle_bin_cleanup(session, policy=policy, now=datetime(2026, 11, 30))[
+                                "purged_count"
+                            ]
+                            == 1
+                        )
+            finally:
+                event.remove(engine, "after_cursor_execute", start_measured_on_caller_begin)
             assert len(sessions) == 1
             result = sessions[0].measurements()
             result["residual_wal_bytes_before_dispose"] = _wal(path)
@@ -599,7 +613,7 @@ def _purge_component(
         return {
             **result,
             **sampler.result(),
-            "admission": "test-owned physical IMMEDIATE before existing caller; conservative component, not native route lock timing",
+            "admission": "caller-owned physical BEGIN IMMEDIATE; probe starts after BEGIN and before purge DML",
             **({"cold": observed} if guest_cold else {}),
         }
     finally:

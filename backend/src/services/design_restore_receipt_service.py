@@ -1,8 +1,9 @@
 """C6 S3b-3 durable restore outcomes: the receipt view, actor-bound lookup, project list and protection link.
 
 Readers only. The caller owns current-admin authorization, the shared project history lease and one
-coherent read ``BEGIN`` (``archive_scope``). While an apply holds the exclusive lease no read starts,
-so a lookup never observes an outcome in flight. Receipts reference their snapshots by scalar ids
+coherent read ``BEGIN`` (``archive_scope``). An apply waits for the heavy slot before it takes the
+exclusive lease, so a lookup can run during that wait: it then answers ``BASELINE_BUSY`` instead of
+"not committed". Once a lookup holds the shared lease no apply can commit until it ends. Receipts reference their snapshots by scalar ids
 only, so they outlive a deleted target or protection.
 """
 
@@ -17,6 +18,7 @@ from sqlalchemy import Select, exists, func, select
 from sqlalchemy.orm import Session
 
 from src.models.design_quick import DesignQuickSnapshot, DesignRestoreRequest
+from src.services import design_baseline_state_service as baseline_state
 from src.services.design_baseline_access_service import AdminArchiveScope
 from src.services.design_snapshot_service import SnapshotError
 
@@ -78,11 +80,12 @@ def request_statement(project_id: int, actor_user_id: int, request_id: str) -> S
 
 
 def find_receipt(scope: AdminArchiveScope, request_id: str) -> dict[str, Any]:
-    """Only the current admin's own committed request; anything else is the one 404 (not committed)."""
+    """The current admin's own committed request; 409 while a restore of the project is pending, else the one 404."""
+    pending = baseline_state.restore_is_pending(scope.project_id)
     statement = request_statement(scope.project_id, scope.user_id, request_id)
     row = scope.session.execute(statement).mappings().one_or_none()
     if row is None:
-        raise _request_not_found()
+        raise baseline_state.refuse_pending_restore() if pending else _request_not_found()
     return receipt_view(row)
 
 

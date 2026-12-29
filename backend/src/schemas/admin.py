@@ -52,6 +52,7 @@ class CleanupPreviewItem(BaseModel):
     deleted_at: datetime
     estimated_size_bytes: int
     matched_rules: List[str]
+    purge_block_reason: Optional[Literal["history_bytes", "history_rows"]] = None
 
 
 class UserCreateRequest(BaseModel):

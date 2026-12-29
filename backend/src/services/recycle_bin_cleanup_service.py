@@ -14,7 +14,7 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Tuple
 
@@ -23,6 +23,8 @@ from sqlalchemy.orm import Session
 
 from src.config import DAYS_PER_MONTH, DAYS_PER_YEAR, RecycleBinConfig, get_config
 from src.models.project import Project
+from src.services import project_purge_service
+from src.services.design_baseline_access_service import begin_snapshot
 from src.services.logo_storage_service import PROJECT_NAMESPACE, delete_file
 from src.services.project_purge_service import purge_project, reserve_project_history_purge
 from src.services.project_size_service import estimate_project_sizes, format_bytes
@@ -42,6 +44,9 @@ class CleanupPlan:
     total_bytes_before: int
     total_bytes_after: int
     would_converge: bool
+    blocked_ids: List[int] = field(default_factory=list)
+    blocked_rules: Dict[int, List[str]] = field(default_factory=dict)
+    blocked_reasons: Dict[int, str] = field(default_factory=dict)
 
     @property
     def all_target_ids(self) -> Tuple[int, ...]:
@@ -56,9 +61,9 @@ class CleanupPlan:
 
     def matched_rules_for(self, project_id: int) -> List[str]:
         rules: List[str] = []
-        if project_id in self.age_ids:
+        if project_id in self.age_ids or "age" in self.blocked_rules.get(project_id, ()):
             rules.append("age")
-        if project_id in self.size_ids:
+        if project_id in self.size_ids or "size" in self.blocked_rules.get(project_id, ()):
             rules.append("size")
         return rules
 
@@ -149,25 +154,48 @@ def build_cleanup_plan(
                 continue
             size_ids.append(r.id)
             total -= sizes.get(r.id, 0)
-        # total 已扣除年龄命中与容量命中，即计划执行后的剩余总量（每条只扣一次）
-        total_after = total
-    else:
-        total_after = total
 
-    if blocked_by_retain and limit is not None and total > limit:
+    works = project_purge_service.measure_purge_work(session, [*age_ids, *size_ids])
+    blocked_ids: List[int] = []
+    blocked_rules: Dict[int, List[str]] = {}
+    blocked_reasons: Dict[int, str] = {}
+    eligible_age: List[int] = []
+    eligible_size: List[int] = []
+    for pid in age_ids:
+        reason = project_purge_service.purge_block_reason(works[pid])
+        if reason is None:
+            eligible_age.append(pid)
+        else:
+            blocked_ids.append(pid)
+            blocked_rules[pid] = ["age"]
+            blocked_reasons[pid] = reason
+    for pid in size_ids:
+        reason = project_purge_service.purge_block_reason(works[pid])
+        if reason is None:
+            eligible_size.append(pid)
+        else:
+            blocked_ids.append(pid)
+            blocked_rules[pid] = ["size"]
+            blocked_reasons[pid] = reason
+    real_total_after = total_before - sum(sizes.get(pid, 0) for pid in (*eligible_age, *eligible_size))
+    would_converge = True if limit is None else (not blocked_by_retain and real_total_after <= limit)
+    if blocked_by_retain and limit is not None and real_total_after > limit:
         logger.info(
             "回收站容量规则因 min_retain_hours=%s 未能降到阈值 %s 以下，剩余约 %s；保留较新项目",
             policy.min_retain_hours,
             format_bytes(limit),
-            format_bytes(total_after),
+            format_bytes(real_total_after),
         )
 
     return CleanupPlan(
-        age_ids=age_ids,
-        size_ids=size_ids,
+        age_ids=eligible_age,
+        size_ids=eligible_size,
         total_bytes_before=total_before,
-        total_bytes_after=total_after,
-        would_converge=not blocked_by_retain if limit is not None else True,
+        total_bytes_after=real_total_after,
+        would_converge=would_converge,
+        blocked_ids=blocked_ids,
+        blocked_rules=blocked_rules,
+        blocked_reasons=blocked_reasons,
     )
 
 
@@ -190,14 +218,29 @@ def run_recycle_bin_cleanup(
     freed = 0
     age_purged = 0
     size_purged = 0
+    blocked_count = 0
+    for pid in plan.blocked_ids:
+        blocked_count += 1
+        reason = plan.blocked_reasons.get(pid, "?")
+        logger.info("回收站定时清理：项目 id=%s 快速历史超过上限 reason=%s，跳过", pid, reason)
     for pid in targets:
-        project = session.get(Project, pid)
-        if project is None or project.deleted_at is None:
-            # 计划生成后被管理员恢复或已删 -> 跳过
-            continue
         size = sizes.get(pid, 0)
         try:
             with reserve_project_history_purge(session, pid, get_config()) as history_files:
+                session.rollback()
+                begin_snapshot(session, write=True)
+                project = session.get(Project, pid, populate_existing=True)
+                if project is None or project.deleted_at is None:
+                    # 计划生成后被管理员恢复或已删 -> 回滚跳过
+                    session.rollback()
+                    continue
+                work = project_purge_service.measure_purge_work(session, [pid])[pid]
+                reason = project_purge_service.purge_block_reason(work)
+                if reason is not None:
+                    session.rollback()
+                    blocked_count += 1
+                    logger.info("回收站定时清理：项目 id=%s 快速历史超过上限 reason=%s，跳过", pid, reason)
+                    continue
                 logo_rel = purge_project(session, project)
                 session.commit()
                 # DB failure leaves originals/Logo intact; cleanup failure is observable.
@@ -228,4 +271,5 @@ def run_recycle_bin_cleanup(
         "freed_bytes": freed,
         "age_purged": age_purged,
         "size_purged": size_purged,
+        "blocked_count": blocked_count,
     }

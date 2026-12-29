@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 
 from src.models.design_quick import DesignQuickReview, DesignQuickSnapshot
 from src.services import design_quick_storage_service
+from src.services import design_baseline_state_service as baseline_state
 from src.services import design_restore_apply_service as apply
 from src.services import design_restore_preview_service as preview
 from src.services.design_baseline_state_service import c6_heavy_slot, project_history_access, project_history_removal
@@ -462,6 +463,11 @@ def test_should_reauthorize_the_writer(
 
     assert refused(restore_db, target, pinned) == (status, "HTTP")
     assert state(restore_db) == recorded[0]
+
+
+@pytest.fixture(autouse=True)
+def _short_manual_slot_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(baseline_state, "MANUAL_SLOT_WAIT_SECONDS", 0.05)
 
 
 @pytest.mark.parametrize("hold", ["removal", "reader", "slot"])

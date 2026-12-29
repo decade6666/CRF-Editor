@@ -47,7 +47,7 @@ from src.routers import (
     organization_presets,
     template_fields,
 )
-from src.routers import agent_access, agent_tools, design_baselines
+from src.routers import agent_access, agent_tools, design_baselines, recycled_quick_history
 
 from src.routers import system_backups
 from src.routers import system_recovery
@@ -304,6 +304,7 @@ app.include_router(import_docx.router, prefix="/api")
 
 app.include_router(admin_router, prefix="/api")
 app.include_router(design_baselines.router, prefix="/api")
+app.include_router(recycled_quick_history.router, prefix="/api")
 app.include_router(organization_presets.router, prefix="/api")
 
 app.include_router(agent_access.router, prefix="/api")

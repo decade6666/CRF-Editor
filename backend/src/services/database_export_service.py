@@ -18,11 +18,11 @@ import string
 import tempfile
 from dataclasses import dataclass
 from functools import cache
-from pathlib import Path
 from typing import Any, Iterable
 
 from src.services.export_service import ExportError, _EXPORT_ERROR_CODES
 from src.services.design_baseline_state_service import HISTORY_PRIVATE_TABLES
+from src.utils import readonly_uri
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +48,7 @@ _TABLE_ARG1_ACTIONS = frozenset(
 )
 _TABLE_ARG2_ACTIONS = frozenset({sqlite3.SQLITE_CREATE_INDEX, sqlite3.SQLITE_CREATE_TRIGGER})
 _EXPORT_FILE_SUFFIXES = ("", "-journal", "-wal", "-shm")
+_PLANNER_STATS_TABLES = frozenset({"sqlite_stat1", "sqlite_stat3", "sqlite_stat4"})
 _UNSUPPORTED_SCHEMA_MESSAGE = "数据库包含当前版本无法安全导出的结构对象，已拒绝导出。"
 _SOURCE_UNAVAILABLE_MESSAGE = "导出源数据库无法以只读方式打开。"
 
@@ -115,8 +116,10 @@ def _plan_group(kind: Any, name: Any, tbl_name: Any, sql: Any, rootpage: Any) ->
         return None
     if kind == "table" and _fold(name) == "sqlite_sequence":
         return "sequence"
+    if kind == "table" and _fold(name) in _PLANNER_STATS_TABLES:
+        return None  # 手工 ANALYZE 留下的查询规划器统计，不进入产品导出
     if kind == "table" and (not rootpage or _fold(name).startswith("sqlite_")):
-        raise _unsupported_schema()  # 虚拟表或未知内部表（如手工 ANALYZE 统计）
+        raise _unsupported_schema()  # 虚拟表或未知内部表
     if not isinstance(sql, str) or not sql.startswith(_DDL_PREFIXES.get(kind, ())):
         raise _unsupported_schema()
     return kind if kind in ("table", "index") else "other"
@@ -144,7 +147,7 @@ def _quote_identifier(name: str) -> str:
 
 def _attach_source(conn: sqlite3.Connection, db_path: str) -> None:
     """以只读 URI 附加源库；失败信息可能含路径，统一替换为固定文本且不保留异常链。"""
-    uri = Path(os.path.abspath(db_path)).as_uri() + "?mode=ro"
+    uri = readonly_uri(db_path)
     try:
         conn.execute("ATTACH DATABASE ? AS src", (uri,))
     except sqlite3.Error:

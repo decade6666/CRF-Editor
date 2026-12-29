@@ -19,6 +19,7 @@ DOMAIN_MODULES = frozenset(
 REALM_EXCLUDED_MODULES = {
     "admin": "administrator account/recycle/settings controls",
     "design_baselines": "current-admin private history, separate reviewed gate",
+    "recycled_quick_history": "current-admin recycled-project quick-history pre-cleanup realm, separate reviewed gate",
     "agent_access": "browser owner credential/proposal protocol",
     "agent_tools": "agent credential/fingerprint/idempotency protocol",
     "auth": "login/session/account authority",
@@ -85,7 +86,7 @@ def test_should_cover_every_router_module_once_and_reject_unlisted_realms() -> N
     actual = {path.stem for path in ROUTERS.glob("*.py") if path.stem != "__init__"}
     assert not DOMAIN_MODULES & REALM_EXCLUDED_MODULES.keys()
     assert actual == DOMAIN_MODULES | REALM_EXCLUDED_MODULES.keys()
-    assert (len(DOMAIN_MODULES), len(REALM_EXCLUDED_MODULES)) == (9, 10)
+    assert (len(DOMAIN_MODULES), len(REALM_EXCLUDED_MODULES)) == (9, 11)
     assert all(REALM_EXCLUDED_MODULES.values())
 
 

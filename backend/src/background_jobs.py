@@ -105,13 +105,15 @@ async def _recycle_bin_cleanup_loop() -> None:
         try:
             report = await _await_owned_thread(_run_cleanup_once_sync)
             purged = report.get("purged_count", 0)
-            if purged:
+            blocked = report.get("blocked_count", 0)
+            if purged or blocked:
                 from src.services.project_size_service import format_bytes
 
                 logger.info(
-                    "回收站定时清理：彻底删除 %d 个项目，释放约 %s",
+                    "回收站定时清理：彻底删除 %d 个项目，释放约 %s，跳过 %d 个快速历史超限项目",
                     purged,
                     format_bytes(report.get("freed_bytes", 0)),
+                    blocked,
                 )
         except asyncio.CancelledError:
             raise  # 必须原样上抛，否则 shutdown 卡死

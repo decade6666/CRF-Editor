@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import threading
+import time
 from typing import Iterator
 
 from sqlalchemy.engine import Engine
@@ -25,7 +26,13 @@ RENDER_CONTRACT_VERSION = "frozen-word-v1"
 _PROJECT_LOCK = threading.Lock()
 _PROJECT_READERS: dict[int, int] = {}
 _PROJECT_REMOVING: set[int] = set()
-_HEAVY_SLOT = threading.Lock()
+_PENDING_RESTORES: dict[int, int] = {}
+MANUAL_SLOT_WAIT_SECONDS = 10.0
+MAX_MANUAL_WAITERS = 4
+YIELD_TO_MANUAL_STOP_POLL_SECONDS = 0.25
+_HEAVY_CONDITION = threading.Condition()
+_HEAVY_BUSY = False
+_HEAVY_WAITERS = 0
 
 
 def _busy() -> SnapshotError:
@@ -63,14 +70,91 @@ def project_history_removal(project_id: int) -> Iterator[None]:
 
 
 @contextmanager
-def c6_heavy_slot() -> Iterator[None]:
-    """One heavy C6 operation per process; never waits, so it cannot deadlock a lease."""
-    if not _HEAVY_SLOT.acquire(blocking=False):
-        raise _busy()
+def pending_restore(project_id: int) -> Iterator[None]:
+    """Mark an admitted restore from before its slot wait until its slot and lease are released."""
+    with _PROJECT_LOCK:
+        _PENDING_RESTORES[project_id] = _PENDING_RESTORES.get(project_id, 0) + 1
     try:
         yield
     finally:
-        _HEAVY_SLOT.release()
+        with _PROJECT_LOCK:
+            remaining = _PENDING_RESTORES[project_id] - 1
+            if remaining:
+                _PENDING_RESTORES[project_id] = remaining
+            else:
+                del _PENDING_RESTORES[project_id]
+
+
+def restore_is_pending(project_id: int) -> bool:
+    with _PROJECT_LOCK:
+        return project_id in _PENDING_RESTORES
+
+
+def refuse_pending_restore() -> SnapshotError:
+    """The lookup answer while an admitted restore could still commit: unconfirmed, never "not committed"."""
+    return SnapshotError("恢复仍在等待或执行，结果尚未确认；请稍后再次查询", "BASELINE_BUSY", 409)
+
+
+def _acquire_heavy_slot(wait_seconds: float) -> None:
+    """Acquire the one process heavy slot; a bounded waiter cannot be overtaken by a nonblocking attempt."""
+    global _HEAVY_BUSY, _HEAVY_WAITERS
+    wait_seconds = max(wait_seconds, 0.0)
+    deadline = time.monotonic() + wait_seconds
+    with _HEAVY_CONDITION:
+        if not _HEAVY_BUSY and _HEAVY_WAITERS == 0:
+            _HEAVY_BUSY = True
+            return
+        if wait_seconds <= 0.0 or _HEAVY_WAITERS >= MAX_MANUAL_WAITERS:
+            raise _busy()
+        _HEAVY_WAITERS += 1
+        _HEAVY_CONDITION.notify_all()
+        try:
+            while True:
+                if not _HEAVY_BUSY:
+                    _HEAVY_BUSY = True
+                    return
+                remaining = deadline - time.monotonic()
+                if remaining <= 0.0:
+                    raise _busy()
+                _HEAVY_CONDITION.wait(remaining)
+        finally:
+            _HEAVY_WAITERS -= 1
+            _HEAVY_CONDITION.notify_all()
+
+
+def _release_heavy_slot() -> None:
+    global _HEAVY_BUSY
+    with _HEAVY_CONDITION:
+        _HEAVY_BUSY = False
+        _HEAVY_CONDITION.notify_all()
+
+
+@contextmanager
+def c6_heavy_slot(*, wait_seconds: float = 0.0) -> Iterator[None]:
+    """One heavy C6 operation per process; wait_seconds=0 keeps the nonblocking refusal."""
+    _acquire_heavy_slot(wait_seconds)
+    try:
+        yield
+    finally:
+        _release_heavy_slot()
+
+
+def yield_to_manual(stop: threading.Event | None, *, timeout: float) -> bool:
+    """Wait without holding anything until the slot is free and no restore is waiting.
+
+    Returns whether the path is clear; False on stop or after the monotonic timeout.
+    """
+    deadline = time.monotonic() + max(timeout, 0.0)
+    while True:
+        if stop is not None and stop.is_set():
+            return False
+        with _HEAVY_CONDITION:
+            if not _HEAVY_BUSY and _HEAVY_WAITERS == 0:
+                return True
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.0:
+                return False
+            _HEAVY_CONDITION.wait(min(remaining, YIELD_TO_MANUAL_STOP_POLL_SECONDS))
 
 
 def initialize_design_baselines(engine: Engine) -> None:

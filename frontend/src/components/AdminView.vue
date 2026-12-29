@@ -5,6 +5,8 @@ import { DeleteFilled, Plus, Refresh, EditPen, Key, FolderOpened, Delete } from 
 import { api } from '../composables/useApi'
 import { formatBytes } from '../composables/byteSize'
 import { confirmDelete, confirmFinalProjectDelete } from '../composables/projectDeleteConfirmation'
+import { purgeBlockReasonLabel } from '../composables/useRecycledHistoryCleanup'
+import RecycledHistoryCleanupDialog from './RecycledHistoryCleanupDialog.vue'
 
 const adminApiBase = '/api/admin'
 
@@ -13,6 +15,8 @@ const loadingUsers = ref(false)
 const showRecycleBin = ref(false)
 const recycleBinProjects = ref([])
 const loadingRecycle = ref(false)
+const showHistoryCleanup = ref(false)
+const historyCleanupProject = ref(null)
 
 const showCleanupPolicy = ref(false)
 const loadingCleanupPolicy = ref(false)
@@ -312,6 +316,40 @@ async function openRecycleBin() {
   await Promise.all([loadRecycleBin(), loadCleanupPolicy()])
 }
 
+function hasQuickHistoryFields(row) {
+  return row?.quick_history_bytes != null || row?.quick_history_count != null
+}
+
+function openHistoryCleanup(project) {
+  historyCleanupProject.value = { id: project.id, name: project.name }
+  showHistoryCleanup.value = true
+}
+
+function onHistoryCleanupChanged() {
+  loadRecycleBin()
+}
+
+// 后端 409 的 detail 是对象时，useApi 会回传原始 JSON 文本；这里换成可读中文提示。
+function mapHardDeleteError(error) {
+  if (!error || typeof error !== 'object') return error
+  const raw = typeof error.message === 'string' ? error.message.trim() : ''
+  let detail = null
+  if (raw.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(raw)
+      detail = parsed && typeof parsed.detail === 'object' && parsed.detail ? parsed.detail : parsed
+    } catch {
+      detail = null
+    }
+  }
+  if (detail && typeof detail.message === 'string' && detail.message) {
+    error.message = detail.message
+  } else if (error.code === 'PURGE_HISTORY_LIMIT' && (raw.startsWith('{') || !raw)) {
+    error.message = '该项目的快速历史过大，需先清理快速历史后再彻底删除'
+  }
+  return error
+}
+
 async function restoreProject(project) {
   try {
     await api.post(`${adminApiBase}/projects/${project.id}/restore`)
@@ -334,7 +372,9 @@ async function hardDeleteProject(project) {
     ElMessage.success('已彻底删除')
     await Promise.all([loadRecycleBin(), loadUsers(), loadCleanupPolicy()])
   } catch (e) {
+    mapHardDeleteError(e)
     if (e !== 'cancel') ElMessage.error('删除失败: ' + e.message)
+    if (e && typeof e === 'object' && e.status === 409) await loadRecycleBin()
   }
 }
 
@@ -507,7 +547,7 @@ onMounted(() => {
       </template>
     </el-dialog>
 
-    <el-dialog v-model="showRecycleBin" title="项目回收站" width="860px" append-to-body>
+    <el-dialog v-model="showRecycleBin" title="项目回收站" width="min(1020px, calc(100vw - 24px))" append-to-body>
       <div class="tab-header">
         <span class="workspace-subtitle">仅显示已软删除项目</span>
         <div class="tab-header-actions">
@@ -515,19 +555,37 @@ onMounted(() => {
           <el-button @click="loadRecycleBin" :loading="loadingRecycle">刷新</el-button>
         </div>
       </div>
-      <el-table :data="recycleBinProjects" v-loading="loadingRecycle" border>
-        <el-table-column prop="name" label="项目名称" />
+      <el-table :data="recycleBinProjects" v-loading="loadingRecycle" border class="recycle-bin-table">
+        <el-table-column prop="name" label="项目名称" min-width="150" />
         <el-table-column prop="owner_id" label="所有者ID" width="100" />
         <el-table-column label="大小（估算）" width="120">
           <template #default="{ row }">
             {{ formatBytes(row.estimated_size_bytes) }}
           </template>
         </el-table-column>
-        <el-table-column prop="deleted_at" label="删除时间" width="180" />
-        <el-table-column label="操作" width="180">
+        <el-table-column label="快速历史" min-width="130">
           <template #default="{ row }">
-            <el-button size="small" type="success" @click="restoreProject(row)">恢复</el-button>
-            <el-button size="small" type="danger" @click="hardDeleteProject(row)">彻底删除</el-button>
+            <template v-if="hasQuickHistoryFields(row)">
+              <div>{{ formatBytes(row.quick_history_bytes) }}</div>
+              <div v-if="Number.isSafeInteger(row.quick_history_count)">{{ row.quick_history_count }} 条</div>
+            </template>
+            <span v-else>-</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="deleted_at" label="删除时间" width="180" />
+        <el-table-column label="操作" width="256">
+          <template #default="{ row }">
+            <div class="recycle-actions">
+              <el-button size="small" type="success" @click="restoreProject(row)">恢复</el-button>
+              <template v-if="row.purge_block_reason">
+                <el-button size="small" type="danger" @click="openHistoryCleanup(row)">清理快速历史</el-button>
+                <el-button size="small" type="danger" disabled>彻底删除</el-button>
+              </template>
+              <el-button v-else size="small" type="danger" @click="hardDeleteProject(row)">彻底删除</el-button>
+            </div>
+            <div v-if="row.purge_block_reason" class="purge-block-reason">
+              {{ purgeBlockReasonLabel(row.purge_block_reason) }}
+            </div>
           </template>
         </el-table-column>
       </el-table>
@@ -541,7 +599,15 @@ onMounted(() => {
       </el-empty>
     </el-dialog>
 
-    <el-dialog v-model="showCleanupPolicy" title="回收站清理策略" width="520px" append-to-body>
+    <RecycledHistoryCleanupDialog
+      :model-value="showHistoryCleanup"
+      :project-id="historyCleanupProject?.id ?? null"
+      :project-name="historyCleanupProject?.name ?? ''"
+      @update:model-value="showHistoryCleanup = $event"
+      @changed="onHistoryCleanupChanged"
+    />
+
+    <el-dialog v-model="showCleanupPolicy" title="回收站清理策略" width="min(520px, calc(100vw - 24px))" append-to-body>
       <div v-loading="loadingCleanupPolicy">
         <el-form label-width="120px">
           <el-form-item label="启用过期清理">
@@ -599,14 +665,23 @@ onMounted(() => {
         </div>
 
         <el-table v-if="cleanupPreviewItems.length" :data="cleanupPreviewItems" border max-height="240">
-          <el-table-column prop="name" label="项目名称" />
+          <el-table-column prop="name" label="项目名称" min-width="120" />
           <el-table-column prop="owner_username" label="所有者" width="100" />
           <el-table-column label="大小（估算）" width="120">
             <template #default="{ row }">{{ formatBytes(row.estimated_size_bytes) }}</template>
           </el-table-column>
           <el-table-column prop="deleted_at" label="删除时间" width="180" />
+          <el-table-column label="是否删除" min-width="180">
+            <template #default="{ row }">
+              <template v-if="row.purge_block_reason">
+                <el-tag type="warning" size="small">不会删除</el-tag>
+                <span class="preview-block-reason">{{ purgeBlockReasonLabel(row.purge_block_reason) }}</span>
+              </template>
+              <span v-else>将删除</span>
+            </template>
+          </el-table-column>
           <el-table-column label="命中规则" width="120">
-            <template #default="{ row }">{{ row.matched_rules.join(', ') }}</template>
+            <template #default="{ row }">{{ (row.matched_rules || []).join(', ') }}</template>
           </el-table-column>
         </el-table>
       </div>
@@ -678,5 +753,27 @@ onMounted(() => {
 }
 .empty-state {
   margin-top: 12px;
+}
+.recycle-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.recycle-actions .el-button {
+  margin-left: 0;
+}
+.purge-block-reason {
+  margin-top: 4px;
+  color: var(--color-danger);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.preview-block-reason {
+  margin-left: 6px;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+.recycle-bin-table {
+  width: 100%;
 }
 </style>

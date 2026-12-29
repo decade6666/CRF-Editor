@@ -1,7 +1,7 @@
 """管理员路由：身份查询 + 导入功能 + 用户管理"""
 
 from datetime import datetime
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select
@@ -12,6 +12,7 @@ from src.database import get_plain_session, get_session
 from src.dependencies import get_current_user, require_admin
 from src.models.project import Project
 from src.models.user import User
+from src.services import project_purge_service
 from src.services.project_size_service import estimate_recycled_project_sizes
 from src.services.recycle_bin_cleanup_service import build_cleanup_plan
 from src.services.user_admin_service import UserAdminService
@@ -52,6 +53,9 @@ class RecycleBinProjectResponse(ProjectResponse):
     owner_id: Optional[int] = None
     owner_username: Optional[str] = None
     estimated_size_bytes: int = 0
+    quick_history_bytes: int = 0
+    quick_history_count: int = 0
+    purge_block_reason: Optional[Literal["history_bytes", "history_rows"]] = None
 
 
 @router.get("/admin/projects/recycle-bin", response_model=List[RecycleBinProjectResponse])
@@ -70,15 +74,22 @@ def list_recycle_bin(
     )
     rows = session.execute(stmt).all()
     sizes = estimate_recycled_project_sizes(session)
-    return [
-        RecycleBinProjectResponse(
-            **ProjectResponse.model_validate(project).model_dump(),
-            owner_id=project.owner_id,
-            owner_username=username,
-            estimated_size_bytes=sizes.get(project.id, 0),
+    works = project_purge_service.measure_purge_work(session, [project.id for project, _username in rows])
+    result: List[RecycleBinProjectResponse] = []
+    for project, username in rows:
+        work = works[project.id]
+        result.append(
+            RecycleBinProjectResponse(
+                **ProjectResponse.model_validate(project).model_dump(),
+                owner_id=project.owner_id,
+                owner_username=username,
+                estimated_size_bytes=sizes.get(project.id, 0),
+                quick_history_bytes=work.stored_bytes,
+                quick_history_count=work.snapshots + work.reviews + work.receipts,
+                purge_block_reason=project_purge_service.purge_block_reason(work),
+            )
         )
-        for project, username in rows
-    ]
+    return result
 
 
 @router.post("/admin/projects/batch-delete", status_code=204)
@@ -165,6 +176,7 @@ def hard_delete_project(
     _: User = Depends(require_admin),
 ):
     """彻底删除项目。"""
+    from src.services.design_baseline_access_service import begin_snapshot
     from src.services.logo_storage_service import PROJECT_NAMESPACE, delete_file
     from src.services.project_purge_service import purge_project, reserve_project_history_purge
     from src.services.design_snapshot_service import SnapshotError
@@ -178,6 +190,24 @@ def hard_delete_project(
     # Reserve active history first; DB commit must succeed before any file cleanup.
     try:
         with reserve_project_history_purge(session, project_id, get_config()) as history_files:
+            session.rollback()
+            begin_snapshot(session, write=True)
+            project = session.get(Project, project_id, populate_existing=True)
+            if project is None:
+                session.rollback()
+                raise HTTPException(404, "项目不存在")
+            if project.deleted_at is None:
+                session.rollback()
+                raise HTTPException(400, "仅可彻底删除回收站中的项目")
+            work = project_purge_service.measure_purge_work(session, [project_id])[project_id]
+            reason = project_purge_service.purge_block_reason(work)
+            if reason is not None:
+                session.rollback()
+                if reason == "history_rows" and work.receipts > project_purge_service.PURGE_MAX_HISTORY_ROWS:
+                    message = "该项目的恢复回执数量超过上限，清理快速历史无法解决"
+                else:
+                    message = "该项目的快速历史过大，需先清理快速历史后再彻底删除"
+                raise SnapshotError(message, "PURGE_HISTORY_LIMIT", 409)
             logo_rel = purge_project(session, project)
             session.commit()
             history_files.cleanup_after_commit()
@@ -310,19 +340,21 @@ def preview_cleanup(
     from src.services.project_size_service import estimate_project_sizes
 
     plan = build_cleanup_plan(session)
-    targets = plan.all_target_ids
-    if not targets:
+    targets = list(plan.all_target_ids)
+    blocked = [pid for pid in plan.blocked_ids if pid not in targets]
+    ids = targets + blocked
+    if not ids:
         return []
-    sizes = estimate_project_sizes(session, list(targets))
+    sizes = estimate_project_sizes(session, ids)
     # 取项目名与所有者
     rows = session.execute(
-        select(Project, User.username).outerjoin(User, User.id == Project.owner_id).where(Project.id.in_(list(targets)))
+        select(Project, User.username).outerjoin(User, User.id == Project.owner_id).where(Project.id.in_(ids))
     ).all()
     info = {}
     for project, username in rows:
         info[project.id] = (project.name, username, project.deleted_at)
     result: List[CleanupPreviewItem] = []
-    for pid in targets:
+    for pid in ids:
         name, owner_username, deleted_at = info.get(pid, ("?", None, None))
         if deleted_at is None:
             continue
@@ -337,6 +369,7 @@ def preview_cleanup(
                 deleted_at=cleanup_deleted_at,
                 estimated_size_bytes=sizes.get(pid, 0),
                 matched_rules=plan.matched_rules_for(pid),
+                purge_block_reason=plan.blocked_reasons.get(pid),
             )
         )
     return result

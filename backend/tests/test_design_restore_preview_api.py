@@ -27,6 +27,7 @@ from src.models.visit_form import VisitForm
 from src.services import design_comparison_service as comparison
 from src.services import design_restore_preview_service as preview
 from src.services.agent_state_service import compute_project_fingerprint
+from src.services import design_baseline_state_service as baseline_state
 from src.services.design_baseline_access_service import begin_snapshot
 from src.services.design_baseline_state_service import c6_heavy_slot, project_history_removal
 from src.services.design_comparison_service import IDENTITY_WARNING, UNAVAILABLE_WARNING
@@ -50,6 +51,11 @@ EXCLUSIONS = [
 ]
 CONTROL_LIMIT = 64 * 1024
 BODY_REFUSAL = "恢复预览请求格式不正确，请检查快照编号并提交空请求体"
+
+
+@pytest.fixture(autouse=True)
+def _short_manual_slot_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(baseline_state, "MANUAL_SLOT_WAIT_SECONDS", 0.05)
 
 
 def _preview(

@@ -30,8 +30,8 @@ from sqlalchemy.orm import Session
 from src.models import Base
 from src.models.agent_access import AgentAuditEvent, AgentOperation
 from src.models.design_quick import DesignQuickReview, DesignQuickSnapshot, DesignRestoreRequest
+from src.services import design_baseline_state_service as baseline_state
 from src.services.design_baseline_access_service import AdminArchiveScope, begin_snapshot
-from src.services.design_baseline_state_service import c6_heavy_slot, project_history_removal
 from src.services.design_quick_capture_service import database_free_bytes
 from src.services.design_quick_codec import EncodedQuickDesign, encode_quick_design
 from src.services.design_quick_reader import decode_stored_quick_design
@@ -780,7 +780,11 @@ def apply_restore(
     project_id, session = scope.project_id, scope.session
     token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
     request = _Request(review_id, token_hash, request_id, _input_hash(project_id, snapshot_id, review_id, token_hash))
-    with project_history_removal(project_id), c6_heavy_slot():
+    with (
+        baseline_state.pending_restore(project_id),
+        baseline_state.c6_heavy_slot(wait_seconds=baseline_state.MANUAL_SLOT_WAIT_SECONDS),
+        baseline_state.project_history_removal(project_id),
+    ):
         try:
             prepared = _read_phase(scope, snapshot_id, request, response)
             if isinstance(prepared, dict):

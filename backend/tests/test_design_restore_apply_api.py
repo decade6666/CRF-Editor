@@ -23,6 +23,7 @@ from src.config import AppConfig
 from src.database import get_plain_session
 from src.models.design_quick import DesignRestoreRequest
 from src.routers import design_baselines as routes
+from src.services import design_baseline_state_service as baseline_state
 from src.services.auth_service import create_access_token
 from src.services.design_baseline_state_service import c6_heavy_slot, project_history_removal
 from src.services.design_revision_service import REVISION_HEADER
@@ -59,6 +60,11 @@ CONTROL_LIMIT = 64 * 1024
 SECOND = "fedcba9876543210" * 2
 VALID = {"review_id": "a" * 32, "token": "b" * 64, "request_id": REQUEST}
 ITEM_KEYS = ("request_id", "committed_at", "actor_username", "target", "resulting_revision", "retired_proposals")
+
+
+@pytest.fixture(autouse=True)
+def _short_manual_slot_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(baseline_state, "MANUAL_SLOT_WAIT_SECONDS", 0.05)
 
 
 @dataclass(frozen=True)

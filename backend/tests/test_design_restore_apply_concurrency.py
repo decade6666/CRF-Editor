@@ -13,6 +13,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from src import database
+from src.services import design_baseline_state_service as baseline_state
 from src.services import design_comparison_service as comparison
 from src.services import design_restore_apply_service as apply
 from src.services import design_restore_preview_service as preview
@@ -34,6 +35,11 @@ from tests.restore_apply_helpers import (
 )
 
 pytestmark = pytest.mark.integration
+
+
+@pytest.fixture(autouse=True)
+def _short_manual_slot_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(baseline_state, "MANUAL_SLOT_WAIT_SECONDS", 0.05)
 
 
 @pytest.fixture
