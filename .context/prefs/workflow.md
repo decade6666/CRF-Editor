@@ -47,7 +47,7 @@
 - Code changes are implemented in a dedicated git worktree + task branch, merged locally into `main` after checks pass, then the worktree and the branch are removed — each step only with the explicit authorization in the next bullet.
 - Operation-specific authorization: commit, local merge, push, worktree removal/branch deletion, forced removal and cleanup each need explicit coverage in the user's request or separate confirmation. Checks passing, task completion and an approved relay cycle never supply that consent.
 - Changes under `.trellis/` (task archives, journal, spec) get standalone commits and are never mixed with project code commits.
-- Sub-agent work follows the ownership contract in `.trellis/spec/guides/git-and-tooling-conventions.md` §5; external CLIs (Codex / Antigravity) are not part of the default flow.
+- Sub-agent work follows the ownership contract in `.trellis/spec/guides/git-and-tooling-conventions.md` §5.
 
 ## Context Logging (decision records)
 
